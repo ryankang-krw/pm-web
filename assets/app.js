@@ -155,6 +155,7 @@
 
   async function apiFetch(path, options) {
     var opts = options || {};
+    var timeoutMs = opts.timeout || 15000;
     var headers = { Accept: "application/json" };
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     if (opts.auth !== false && state.session && state.session.token) {
@@ -162,7 +163,7 @@
     }
 
     var controller = typeof AbortController === "function" ? new AbortController() : null;
-    var timer = controller ? setTimeout(function () { controller.abort(); }, 15000) : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs) : null;
     var response;
     try {
       response = await fetch(state.settings.relayUrl + path, {
@@ -175,9 +176,10 @@
         signal: controller ? controller.signal : undefined
       });
     } catch (err) {
-      throw ApiError("릴레이 서버에 연결할 수 없습니다. 주소와 네트워크를 확인해 주세요.", {
-        code: "network_error"
-      });
+      throw ApiError(
+        "릴레이 서버에 연결할 수 없습니다. 주소·네트워크를 확인하거나 잠시 후 다시 시도해 주세요(무료 플랜은 첫 요청이 느릴 수 있습니다).",
+        { code: "network_error" }
+      );
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -202,7 +204,7 @@
 
   var api = {
     health: function () {
-      return apiFetch("/health", { auth: false });
+      return apiFetch("/health", { auth: false, timeout: 45000 });
     },
     authGoogle: function (idToken) {
       return apiFetch("/api/auth/google", { method: "POST", auth: false, body: { id_token: idToken } });
@@ -594,6 +596,8 @@
     }
   }
 
+  var lastNetworkToastAt = 0;
+
   function handleApiError(err, contextLabel) {
     if (!err) return;
     if (err.status === 401) {
@@ -604,6 +608,11 @@
       var seconds = Math.max(1, Math.round(err.retryAfter || 60));
       toast("요청이 너무 잦습니다. " + seconds + "초 후에 다시 시도할게요.", "warn");
       return;
+    }
+    if (err.code === "network_error") {
+      var now = Date.now();
+      if (now - lastNetworkToastAt < 25000) return;
+      lastNetworkToastAt = now;
     }
     toast((contextLabel ? contextLabel + ": " : "") + err.message, "error");
   }
