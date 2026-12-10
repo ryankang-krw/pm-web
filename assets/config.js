@@ -10,5 +10,5 @@
  */
 window.PM_CONFIG = {
   RELAY_URL: "https://pm-4zqv.onrender.com",
-  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_ID: "324944354448-k59p96vj7q8vjojf1o1cim99q9gmjfi8.apps.googleusercontent.com"
 };
