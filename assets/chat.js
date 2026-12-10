@@ -55,9 +55,31 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" }
   };
 
-  /* 릴레이의 reply 에는 작성자 필드가 없어서, 지시를 보낸 통로(source)로 상대를 구분합니다. */
-  chat.partnerForSource = function (source) {
-    return String(source || "").indexOf("pickle") !== -1 ? chat.PARTNERS.pickle : chat.PARTNERS.muse;
+  /*
+   * 릴레이(/api/muse-chat/send → /reply)는 어떤 통로로 들어온 지시든 메타 뮤즈가 답합니다.
+   * source 는 "지시가 들어온 통로"일 뿐 답변 작성자가 아니므로, 답장(theirsRow)과
+   * 답변 대기(typingRow)의 상대는 항상 ✨ 메타 뮤즈입니다.
+   * (source 에 "pickle" 이 들어 있어도 마찬가지 — 그건 피클AI가 뮤즈에게 보낸 메시지입니다.)
+   */
+  chat.partnerForSource = function () {
+    return chat.PARTNERS.muse;
+  };
+
+  /* 내 쪽(오른쪽 노란 말풍선)에 붙일 보낸이 라벨. 사용자가 쓴 메시지가 아니면 알려 줍니다. */
+  chat.senderLabel = function (pair) {
+    var source = String((pair && pair.source) || "");
+    if (source === "pickle") {
+      var pickle = chat.PARTNERS.pickle;
+      var muse = chat.PARTNERS.muse;
+      return { text: pickle.avatar + " " + pickle.name + " → " + muse.avatar + " " + muse.name, tone: "pickle" };
+    }
+    return null;
+  };
+
+  /* 메타 뮤즈가 직접 피드에 남긴 글인지. 이미 완성된 발언이라 "내가 보낸 지시 → 답변" 쌍이 아닙니다. */
+  chat.isPartnerPost = function (pair) {
+    var source = String((pair && pair.source) || "");
+    return source === "muse" && !!(pair && pair.reply);
   };
 
   chat.stateLabel = function (pair) {
@@ -89,14 +111,31 @@
     meta.appendChild(make("span", "msg-time", chat.timeLabel(pair.createdAt)));
 
     row.appendChild(meta);
-    row.appendChild(make("div", "bubble bubble--mine", pair.message));
+
+    /* 사용자가 쓴 메시지가 아니면(예: 피클AI → 메타 뮤즈) 말풍선 위에 보낸이를 작게 밝힙니다. */
+    var tail = make("div", "msg-tail");
+    var label = chat.senderLabel(pair);
+    if (label) {
+      tail.appendChild(
+        make("span", "msg-sender" + (label.tone ? " msg-sender--" + label.tone : ""), label.text)
+      );
+    }
+    tail.appendChild(make("div", "bubble bubble--mine", pair.message));
+    row.appendChild(tail);
     return row;
   }
 
+  /* 메타 뮤즈가 스스로 피드에 남긴 글(/api/agent-chat/post)
+   * — message 는 제목, reply 가 본문입니다. 제목이 있으면 말풍선 위에 작게 붙입니다. */
+  function postNote(pair) {
+    var source = String((pair && pair.source) || "");
+    if (source !== "muse" || !pair.reply) return null;
+    if (!pair.message || pair.message === pair.reply) return null;
+    return pair.message;
+  }
+
   function theirsRow(pair, opts) {
-    var partner =
-      (typeof opts.partner === "function" ? opts.partner(pair) : null) ||
-      chat.partnerForSource(pair.source);
+    var partner = chat.partnerForSource(pair.source);
 
     var row = make("div", "msg msg--theirs");
     var avatar = make("span", "msg-avatar", partner.avatar);
@@ -104,6 +143,8 @@
 
     var body = make("div", "msg-body");
     body.appendChild(make("span", "msg-name", partner.name));
+    var note = postNote(pair);
+    if (note) body.appendChild(make("p", "msg-note", note));
 
     var line = make("div", "msg-line");
     line.appendChild(make("div", "bubble bubble--theirs", pair.reply));
@@ -125,7 +166,7 @@
    * pairs: [{
    *   id, message, createdAt, reply, repliedAt, source, status: "sending"|"pending"|"done"|"failed", acked
    * }]
-   * options: { chip(pair) -> {text, tone} | null, partner(pair) -> partner | null, alwaysBottom }
+   * options: { chip(pair) -> {text, tone} | null, alwaysBottom }
    */
   chat.renderPairs = function (container, pairs, options) {
     if (!container) return;
@@ -140,6 +181,11 @@
       if (key && key !== lastKey) {
         frag.appendChild(dateSeparator(pair.createdAt));
         lastKey = key;
+      }
+      /* 메타 뮤즈가 피드에 직접 남긴 글은 이미 완성된 발언이라 오른쪽 내 말풍선을 그리지 않습니다. */
+      if (chat.isPartnerPost(pair)) {
+        frag.appendChild(theirsRow(pair, opts));
+        return;
       }
       frag.appendChild(mineRow(pair, opts));
       if (pair.reply) frag.appendChild(theirsRow(pair, opts));

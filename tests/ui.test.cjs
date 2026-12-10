@@ -158,6 +158,10 @@ async function createEnv(config) {
 
   SCRIPTS.forEach(function (file) {
     win.eval(fs.readFileSync(path.join(ROOT, file), "utf8"));
+    /* 기본 설정 파일에 클라이언트 ID가 들어 있어도, 테스트는 필요한 경우 빈 값으로 재현합니다. */
+    if (file === "assets/config.js" && cfg.clientId !== undefined) {
+      win.PM_CONFIG.GOOGLE_CLIENT_ID = cfg.clientId;
+    }
   });
 
   await wait(50);
@@ -185,7 +189,7 @@ async function test(name, fn) {
   console.log("[UI] 로그인 · 대시보드 · 에이전트 채팅방");
 
   await test("클라이언트 ID가 없으면 설정 안내 배너와 입력칸을 보여준다", async function () {
-    const env = await createEnv({ session: false });
+    const env = await createEnv({ session: false, clientId: "" });
     try {
       assert.strictEqual(env.doc.getElementById("auth-gate").hidden, false, "로그인 화면이 보여야 합니다");
       assert.strictEqual(env.doc.getElementById("app").hidden, true, "앱은 숨겨져야 합니다");
@@ -203,7 +207,7 @@ async function test(name, fn) {
   });
 
   await test("배너에서 클라이언트 ID를 저장하면 GIS 를 불러오고 배너가 사라진다", async function () {
-    const env = await createEnv({ session: false });
+    const env = await createEnv({ session: false, clientId: "" });
     try {
       const input = env.doc.getElementById("banner-client-id");
       input.value = "1234567890-example.apps.googleusercontent.com";
@@ -489,6 +493,119 @@ async function test(name, fn) {
         env.doc.getElementById("toasts").textContent.indexOf("4,000자") !== -1,
         "길이 안내 토스트가 있어야 합니다"
       );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("공용 렌더러: 답장·대기 상대는 source 와 무관하게 ✨ 메타 뮤즈", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      assert.strictEqual(chat.partnerForSource("dashboard").name, "메타 뮤즈");
+      assert.strictEqual(chat.partnerForSource("pickle").name, "메타 뮤즈", "pickle 통로도 답장은 메타 뮤즈입니다");
+      assert.strictEqual(chat.partnerForSource("dashboard-pickle").name, "메타 뮤즈");
+      assert.strictEqual(chat.senderLabel({ source: "pickle" }).text, "🥒 피클AI → ✨ 메타 뮤즈");
+      assert.strictEqual(chat.senderLabel({ source: "pickle" }).tone, "pickle");
+      assert.strictEqual(chat.senderLabel({ source: "agent-chat" }), null, "내가 쓴 메시지에는 라벨이 없어야 합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: source=pickle 답장·대기 표시는 ✨ 메타 뮤즈, 내 말풍선에는 🥒 피클AI 라벨", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_pickle_done",
+          message: "상태 점검해줘",
+          reply: "점검을 마쳤습니다.",
+          source: "pickle",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(5),
+          replied_at: isoAgo(4)
+        },
+        {
+          id: "msg_pickle_pending",
+          message: "다음 작업 알려줘",
+          reply: null,
+          source: "pickle",
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(1),
+          replied_at: null
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+
+      const list = env.doc.getElementById("agent-list");
+      const replies = list.querySelectorAll(".msg--theirs:not(.msg--typing)");
+      assert.strictEqual(replies.length, 1, "답장 말풍선이 1개여야 합니다");
+      assert.strictEqual(replies[0].querySelector(".msg-name").textContent, "메타 뮤즈", "답장 작성자는 메타 뮤즈입니다");
+      assert.strictEqual(replies[0].querySelector(".msg-avatar").textContent, "✨");
+
+      const typing = list.querySelector(".msg--typing");
+      assert.ok(typing, "답변 대기 표시가 없습니다");
+      assert.strictEqual(typing.querySelector(".msg-name").textContent, "메타 뮤즈", "대기 표시도 메타 뮤즈여야 합니다");
+      assert.strictEqual(typing.querySelector(".msg-avatar").textContent, "✨");
+
+      Array.prototype.forEach.call(list.querySelectorAll(".msg-name"), function (node) {
+        assert.ok(node.textContent.indexOf("피클AI") === -1, "상대 이름에 피클AI가 나오면 안 됩니다");
+      });
+
+      const senders = list.querySelectorAll(".msg--mine .msg-sender");
+      assert.strictEqual(senders.length, 2, "피클AI가 보낸 메시지에는 보낸이 라벨이 붙어야 합니다");
+      assert.strictEqual(senders[0].textContent, "🥒 피클AI → ✨ 메타 뮤즈");
+      const firstBubble = list.querySelector(".msg--mine .bubble--mine");
+      assert.strictEqual(firstBubble.textContent, "상태 점검해줘");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: source=muse 공지 글은 왼쪽 ✨ 메타 뮤즈 말풍선만 그린다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_muse_post",
+          message: "오늘 점검을 모두 마쳤습니다.",
+          reply: "오늘 점검을 모두 마쳤습니다.",
+          source: "muse",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(6),
+          replied_at: isoAgo(6)
+        },
+        {
+          id: "msg_muse_report",
+          message: "일일 브리핑",
+          reply: "일정 3건과 미확인 메일 2건을 정리했습니다.",
+          source: "muse",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(2),
+          replied_at: isoAgo(2)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+
+      const list = env.doc.getElementById("agent-list");
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0, "뮤즈 공지에 오른쪽 내 말풍선을 그리면 안 됩니다");
+      assert.strictEqual(list.querySelectorAll(".bubble--mine").length, 0);
+      assert.strictEqual(list.querySelectorAll(".msg--theirs:not(.msg--typing)").length, 2, "왼쪽 뮤즈 말풍선 2개");
+      const bubbles = list.querySelectorAll(".bubble--theirs");
+      assert.strictEqual(bubbles.length, 2);
+      assert.strictEqual(bubbles[0].textContent, "오늘 점검을 모두 마쳤습니다.", "같은 내용이 중복되지 않아야 합니다");
+      assert.strictEqual(bubbles[1].textContent, "일정 3건과 미확인 메일 2건을 정리했습니다.");
+      const notes = list.querySelectorAll(".msg-note");
+      assert.strictEqual(notes.length, 1, "제목이 있는 공지는 제목을 한 번만 보여 줍니다");
+      assert.strictEqual(notes[0].textContent, "일일 브리핑");
+      assert.strictEqual(list.textContent.split("오늘 점검을 모두 마쳤습니다.").length - 1, 1);
     } finally {
       env.win.close();
     }
