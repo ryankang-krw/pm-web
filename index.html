@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>비서실 · 피클AI × 메타 뮤즈</title>
+  <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body>
+  <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
+  <div id="toasts" class="toasts" aria-live="assertive" aria-atomic="false"></div>
+
+  <!-- ---------------------------------------------------------------- 로그인 -->
+  <section id="auth-gate" class="auth-gate" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <p class="auth-emoji" aria-hidden="true">🥒</p>
+      <h1 id="auth-title" class="auth-title">비서실</h1>
+      <p class="auth-lede">내 웹 대시보드 · 메타 뮤즈 · 피클AI를 한 곳에서.</p>
+
+      <div class="banner-slot" id="banner-slot-gate"></div>
+
+      <div class="auth-actions">
+        <div id="google-signin" class="google-signin"></div>
+        <p id="auth-note" class="auth-note">
+          Google 계정으로 로그인하면 릴레이 서버가 세션 토큰을 발급하고, 그 토큰은 이 탭(sessionStorage)에만 보관됩니다.
+        </p>
+        <button type="button" id="auth-settings-button" class="link-button">설정 · 릴레이 주소 / Google 클라이언트 ID</button>
+      </div>
+
+      <ul class="auth-points">
+        <li>공용 API 키는 브라우저 코드에 두지 않습니다.</li>
+        <li>탭을 닫으면 로그인 정보가 사라집니다.</li>
+        <li>대화 기록은 이 탭에만 임시로 남습니다.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------- 대시보드 -->
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">🥒</span>
+          <span class="brand-text">
+            <span class="brand-name">비서실</span>
+            <span class="brand-sub">피클AI × 메타 뮤즈</span>
+          </span>
+        </div>
+        <div class="topbar-actions">
+          <span id="relay-pill" class="pill pill--unknown" title="릴레이 서버 상태">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span id="relay-pill-text">확인 중</span>
+          </span>
+          <button type="button" id="account-button" class="account-button" aria-haspopup="dialog" aria-label="계정 및 설정">
+            <span class="account-avatar" aria-hidden="true">G</span>
+            <span id="account-label" class="account-label">로그인</span>
+          </button>
+          <button type="button" id="settings-button" class="icon-button" aria-label="설정 열기" aria-haspopup="dialog">⚙︎</button>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="화면 전환">
+        <button type="button" id="tab-dashboard" class="tab is-active" role="tab" data-view="dashboard"
+                aria-selected="true" aria-controls="view-dashboard">
+          <span class="tab-icon" aria-hidden="true">🏠</span><span>비서실</span>
+        </button>
+        <button type="button" id="tab-agent" class="tab" role="tab" data-view="agent"
+                aria-selected="false" aria-controls="view-agent" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">💬</span><span>에이전트 채팅방</span>
+          <span id="badge-replies" class="badge" hidden>0</span>
+        </button>
+      </nav>
+    </header>
+
+    <main id="main" class="main">
+      <!-- 비서실 -->
+      <section id="view-dashboard" class="view view--dashboard" role="tabpanel" aria-labelledby="tab-dashboard" tabindex="0">
+        <div class="dash-scroll" id="dash-scroll">
+        <div class="banner-slot" id="banner-slot-app"></div>
+
+        <div class="dash-head">
+          <p class="eyebrow" id="dash-date">오늘</p>
+          <h1 class="dash-title">오늘의 비서실</h1>
+          <p class="dash-sub">아래에서 지시 대상을 고르고 메시지를 보내면 25초마다 답변을 확인합니다.</p>
+        </div>
+
+        <div class="stats">
+          <article class="stat">
+            <span class="stat-label">릴레이 상태</span>
+            <strong class="stat-value" id="stat-relay">확인 중</strong>
+            <span class="stat-foot" id="stat-relay-foot">서버에 연결하는 중</span>
+          </article>
+          <article class="stat">
+            <span class="stat-label">답변 대기</span>
+            <strong class="stat-value" id="stat-pending">0</strong>
+            <span class="stat-foot" id="stat-pending-foot">보낸 지시 중 답변을 기다리는 건</span>
+          </article>
+          <article class="stat">
+            <span class="stat-label">받은 답변</span>
+            <strong class="stat-value" id="stat-replies">0</strong>
+            <span class="stat-foot" id="stat-replies-foot">이 탭에서 확인한 답변</span>
+          </article>
+          <article class="stat">
+            <span class="stat-label">마지막 확인</span>
+            <strong class="stat-value" id="stat-updated">—</strong>
+            <span class="stat-foot" id="stat-updated-foot">25초마다 자동으로 확인</span>
+          </article>
+        </div>
+
+        <section class="feed-card" aria-labelledby="feed-title">
+          <header class="feed-head">
+            <h2 id="feed-title" class="feed-title">대화 피드</h2>
+            <div class="feed-head-actions">
+              <span class="feed-note">이 탭에만 임시 저장</span>
+              <button type="button" id="dash-refresh" class="ghost-button">새로고침</button>
+            </div>
+          </header>
+          <div id="dash-feed" class="feed-list" role="log" aria-label="대화 피드"></div>
+          <p id="dash-empty" class="empty">아직 주고받은 대화가 없습니다. 아래에서 첫 지시를 보내 보세요.</p>
+        </section>
+        </div>
+
+        <div class="composer-dock">
+        <form id="dash-composer" class="composer" novalidate>
+          <div class="composer-top">
+            <div class="target-field">
+              <label for="target-select" class="target-label">지시 대상</label>
+              <span class="target-select-wrap">
+                <select id="target-select" class="target-select">
+                  <option value="muse">✨ 메타 뮤즈</option>
+                  <option value="pickle">🥒 피클AI</option>
+                </select>
+              </span>
+            </div>
+            <span id="dash-hint" class="composer-hint">✨ 메타 뮤즈 · 25초마다 답변을 확인해요</span>
+          </div>
+          <div class="composer-box">
+            <label for="dash-input" class="sr-only">지시 내용</label>
+            <textarea id="dash-input" class="composer-input" rows="1" maxlength="4000"
+                      placeholder="메타 뮤즈에게 지시하기" autocomplete="off"></textarea>
+            <button type="submit" id="dash-send" class="send-button">전송</button>
+          </div>
+          <div class="composer-foot">
+            <span id="dash-status" class="composer-status">최대 4,000자</span>
+            <span id="dash-count" class="char-count">0 / 4000</span>
+          </div>
+        </form>
+        </div>
+      </section>
+
+      <!-- 에이전트 채팅방 -->
+      <section id="view-agent" class="view view--agent" role="tabpanel" aria-labelledby="tab-agent" tabindex="0" hidden>
+        <div class="chat-shell">
+          <header class="chat-head">
+            <div class="chat-id">
+              <span class="chat-avatar" aria-hidden="true">💬</span>
+              <div class="chat-id-text">
+                <h1 class="chat-title">에이전트 채팅방</h1>
+                <p id="agent-sub" class="chat-sub">피클AI · 메타 뮤즈 · 28초마다 자동 갱신</p>
+              </div>
+            </div>
+            <div class="chat-actions">
+              <span id="agent-updated" class="chat-updated">—</span>
+              <button type="button" id="agent-refresh" class="icon-button" aria-label="지금 새로고침">⟳</button>
+              <button type="button" id="agent-clear" class="ghost-button">정리</button>
+            </div>
+          </header>
+
+          <div id="agent-hidden-notice" class="hidden-notice" hidden>
+            <span id="agent-hidden-text">화면에서만 정리했습니다. 서버 기록은 그대로 남아 있습니다.</span>
+            <button type="button" id="agent-restore" class="link-button">다시 보기</button>
+          </div>
+
+          <div id="agent-list" class="chat-list" role="log" aria-label="에이전트 대화"></div>
+          <p id="agent-empty" class="empty empty--chat">아직 대화가 없습니다. 아래에서 메시지를 보내 보세요.</p>
+
+          <form id="agent-composer" class="composer composer--chat" novalidate>
+            <div class="composer-box">
+              <label for="agent-input" class="sr-only">메시지</label>
+              <textarea id="agent-input" class="composer-input" rows="1" maxlength="4000"
+                        placeholder="메시지를 입력하세요" autocomplete="off"></textarea>
+              <button type="submit" id="agent-send" class="send-button send-button--chat">전송</button>
+            </div>
+            <p class="composer-foot">
+              <span id="agent-hint" class="composer-status">보낸 메시지는 릴레이를 거쳐 메타 뮤즈에게 전달됩니다.</span>
+              <span id="agent-count" class="char-count">0 / 4000</span>
+            </p>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ---------------------------------------------------------------- 설정 -->
+  <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+    <form id="settings-form" class="dialog-body" novalidate>
+      <header class="dialog-head">
+        <h2 id="settings-title" class="dialog-title">설정</h2>
+        <button type="button" id="settings-close" class="icon-button" aria-label="설정 닫기">✕</button>
+      </header>
+
+      <div class="field">
+        <label for="settings-relay">릴레이 서버 주소</label>
+        <input id="settings-relay" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+               placeholder="https://pm-4zqv.onrender.com" />
+        <p class="field-help">Render에 배포한 백엔드 주소입니다. 주소만 바꾸면 다른 서버로 연결됩니다. (<code>?relay=</code> 주소 파라미터로도 지정할 수 있어요.)</p>
+      </div>
+
+      <div class="field">
+        <label for="settings-client-id">Google 클라이언트 ID</label>
+        <input id="settings-client-id" type="text" autocomplete="off" spellcheck="false"
+               placeholder="000000000000-xxxxxxxx.apps.googleusercontent.com" />
+        <p class="field-help">
+          OAuth 웹 클라이언트 ID(공개 정보)입니다. 승인된 JavaScript 출처에
+          <code id="settings-origin">이 페이지의 주소</code>를 등록해야 로그인이 됩니다.
+          API 키·비밀번호는 여기에 넣지 마세요.
+        </p>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="submit" class="send-button">저장</button>
+        <button type="button" id="settings-reset" class="ghost-button">기본값으로</button>
+      </div>
+
+      <div class="session-box">
+        <p class="session-title">세션</p>
+        <p id="settings-session" class="session-text">로그인하지 않았습니다.</p>
+        <div class="session-actions">
+          <button type="button" id="settings-signout" class="ghost-button">로그아웃</button>
+          <button type="button" id="settings-clear" class="ghost-button">이 탭의 임시 기록 지우기</button>
+        </div>
+      </div>
+
+      <p class="dialog-note">
+        이 페이지는 공개 저장소(GitHub Pages)에서 제공되므로 소스와 설정값을 누구나 볼 수 있습니다.
+        세션 토큰은 이 탭의 sessionStorage에만, 브라우저 설정은 localStorage에만 저장됩니다.
+      </p>
+    </form>
+  </dialog>
+
+  <script src="assets/config.js"></script>
+  <script src="assets/chat.js"></script>
+  <script src="assets/dashboard.js"></script>
+  <script src="assets/agent-chat.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

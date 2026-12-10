@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+/*
+ * 정적 검사
+ *  1) JavaScript 문법 (node --check)
+ *  2) index.html 구조 · 중복 id · JS가 참조하는 id 존재 여부 · 로컬 파일 경로
+ *  3) 비밀값 · 개인정보 스캔 (공용 API 키, OAuth 시크릿, 토큰, 전화번호, 이메일, 실명)
+ */
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+const { execFileSync } = require("child_process");
+const { JSDOM } = require("jsdom");
+
+const ROOT = path.resolve(__dirname, "..");
+const SCRIPTS = [
+  "assets/config.js",
+  "assets/chat.js",
+  "assets/dashboard.js",
+  "assets/agent-chat.js",
+  "assets/app.js"
+];
+
+let failures = 0;
+
+function pass(message) {
+  console.log("  \u2713 " + message);
+}
+function fail(message) {
+  console.error("  \u2717 " + message);
+  failures += 1;
+}
+function section(title) {
+  console.log("\n" + title);
+}
+
+/* ---------------------------------------------------------- 1. 문법 검사 */
+section("[1] JavaScript 문법 검사 (node --check)");
+SCRIPTS.forEach(function (file) {
+  const full = path.join(ROOT, file);
+  try {
+    execFileSync(process.execPath, ["--check", full], { stdio: "pipe" });
+    pass(file);
+  } catch (err) {
+    fail(file + " — " + String(err.stderr || err.message).trim());
+  }
+});
+
+/* --------------------------------------------------------- 2. HTML 구조 */
+section("[2] HTML 구조 검사");
+const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const dom = new JSDOM(html);
+const doc = dom.window.document;
+
+if (doc.documentElement.getAttribute("lang") === "ko") pass("html lang=ko");
+else fail("html lang 이 ko 가 아닙니다");
+
+if (doc.querySelector('meta[charset="utf-8"]')) pass("UTF-8 선언");
+else fail("charset 선언이 없습니다");
+
+if (doc.querySelector('meta[name="viewport"]')) pass("viewport 메타 태그");
+else fail("viewport 메타 태그가 없습니다");
+
+if (doc.title && doc.title.trim()) pass("title: " + doc.title);
+else fail("title 이 비어 있습니다");
+
+const ids = new Map();
+doc.querySelectorAll("[id]").forEach(function (el) {
+  ids.set(el.id, (ids.get(el.id) || 0) + 1);
+});
+const duplicates = [];
+ids.forEach(function (count, id) {
+  if (count > 1) duplicates.push(id);
+});
+if (!duplicates.length) pass("중복 id 없음 (" + ids.size + "개)");
+else fail("중복 id: " + duplicates.join(", "));
+
+const REQUIRED_IDS = [
+  "auth-gate", "auth-title", "google-signin", "auth-note", "banner-slot-gate",
+  "app", "relay-pill", "relay-pill-text", "account-button", "account-label", "settings-button",
+  "tab-dashboard", "tab-agent", "badge-replies", "view-dashboard", "view-agent",
+  "dash-date", "stat-relay", "stat-relay-foot", "stat-pending", "stat-replies", "stat-updated",
+  "dash-feed", "dash-empty", "dash-refresh", "dash-composer", "target-select", "dash-input",
+  "dash-send", "dash-count", "dash-hint", "dash-status", "banner-slot-app",
+  "agent-sub", "agent-updated", "agent-refresh", "agent-clear", "agent-hidden-notice",
+  "agent-hidden-text", "agent-restore", "agent-list", "agent-empty", "agent-composer",
+  "agent-input", "agent-send", "agent-count", "agent-hint",
+  "settings-dialog", "settings-form", "settings-relay", "settings-client-id", "settings-close",
+  "settings-reset", "settings-signout", "settings-clear", "settings-session", "settings-origin",
+  "toasts", "live-status"
+];
+const missingRequired = REQUIRED_IDS.filter(function (id) {
+  return !doc.getElementById(id);
+});
+if (!missingRequired.length) pass("필수 화면 요소 " + REQUIRED_IDS.length + "개 확인");
+else fail("필수 요소 누락: " + missingRequired.join(", "));
+
+const referenced = new Set();
+SCRIPTS.forEach(function (file) {
+  const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+  const pattern = /\b(?:byId|getElementById)\(\s*["']([^"']+)["']\s*\)/g;
+  let match;
+  while ((match = pattern.exec(source)) !== null) referenced.add(match[1]);
+});
+const missingRefs = [];
+referenced.forEach(function (id) {
+  if (!doc.getElementById(id)) missingRefs.push(id);
+});
+if (!missingRefs.length) pass("JS가 참조하는 id " + referenced.size + "개 모두 HTML에 존재");
+else fail("JS가 참조하지만 HTML에 없는 id: " + missingRefs.join(", "));
+
+const assetProblems = [];
+doc.querySelectorAll("script[src], link[href]").forEach(function (el) {
+  const ref = el.getAttribute("src") || el.getAttribute("href");
+  if (!ref || /^(https?:|data:)/.test(ref)) return;
+  if (!fs.existsSync(path.join(ROOT, ref))) assetProblems.push(ref);
+});
+if (!assetProblems.length) pass("로컬 스크립트/스타일 경로 확인");
+else fail("없는 로컬 파일 참조: " + assetProblems.join(", "));
+
+const scriptOrder = Array.prototype.map.call(doc.querySelectorAll("script[src]"), function (el) {
+  return el.getAttribute("src");
+});
+const expectedOrder = SCRIPTS.slice();
+if (JSON.stringify(scriptOrder) === JSON.stringify(expectedOrder)) pass("스크립트 로드 순서 정상");
+else fail("스크립트 순서가 다릅니다: " + scriptOrder.join(" → "));
+
+const pageText = doc.body.textContent || "";
+if (pageText.indexOf("피클AI") !== -1 && pageText.indexOf("메타 뮤즈") !== -1) {
+  pass("두 지시 대상(피클AI · 메타 뮤즈)이 화면에 표시됨");
+} else {
+  fail("지시 대상 이름이 화면에 없습니다");
+}
+
+/* ------------------------------------------------- 3. 비밀값 · 개인정보 */
+section("[3] 비밀값 · 개인정보 스캔");
+
+const SKIP_DIRS = new Set(["node_modules", ".git"]);
+const TEXT_FILE = /\.(js|mjs|cjs|html|css|md|json|ya?ml|txt)$/i;
+const skippedFiles = new Set(["package-lock.json"]);
+
+function walk(dir, out) {
+  fs.readdirSync(dir, { withFileTypes: true }).forEach(function (entry) {
+    if (SKIP_DIRS.has(entry.name)) return;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (TEXT_FILE.test(entry.name)) out.push(full);
+  });
+  return out;
+}
+
+const files = walk(ROOT, []);
+
+const RULES = [
+  { name: "공용 API 키 값", re: /MUSE_BRIDGE_API_KEY\s*[:=]\s*["'][^"'\s]+["']/ },
+  { name: "Google API 키", re: /AIza[0-9A-Za-z_-]{35}/ },
+  { name: "OAuth 클라이언트 시크릿", re: /GOCSPX-[0-9A-Za-z_-]{10,}/ },
+  { name: "GitHub 토큰", re: /(gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,})/ },
+  { name: "비밀키 PEM", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: "JWT 형식 토큰", re: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
+  { name: "휴대전화 번호", re: /01[016789][-\s]?\d{3,4}[-\s]?\d{4}/ },
+  { name: "이메일 주소", re: /[A-Za-z0-9._%+-]+@(?!(?:example\.(?:com|invalid)|localhost|.*googleusercontent\.com))[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
+  { name: "실명(사용자)", re: new RegExp("\\uAC15\\uB828\\uC6B0|kang" + "lyeonu") },
+  { name: "Bearer 토큰 값", re: /Bearer\s+[A-Za-z0-9._-]{20,}/ }
+];
+
+let findings = 0;
+files.forEach(function (file) {
+  const rel = path.relative(ROOT, file);
+  if (skippedFiles.has(path.basename(file))) return;
+  const text = fs.readFileSync(file, "utf8");
+  RULES.forEach(function (rule) {
+    if (rule.re.test(text)) {
+      fail(rel + " — " + rule.name + " 의심 패턴");
+      findings += 1;
+    }
+  });
+});
+if (!findings) pass("스캔한 " + files.length + "개 파일에서 비밀값·개인정보 패턴 없음");
+
+const configSource = fs.readFileSync(path.join(ROOT, "assets/config.js"), "utf8");
+if (/GOOGLE_CLIENT_ID:\s*""/.test(configSource)) pass("config.js 의 GOOGLE_CLIENT_ID 기본값은 빈 문자열");
+else console.warn("  ! config.js 에 클라이언트 ID가 들어 있습니다(공개 값이면 문제 없음)");
+
+const appSource = fs.readFileSync(path.join(ROOT, "assets/app.js"), "utf8");
+if (/localStorage\.setItem\(\s*SETTINGS_KEY/.test(appSource) && !/localStorage\.setItem\(\s*SESSION_KEY/.test(appSource)) {
+  pass("세션 토큰은 sessionStorage 전용, 설정만 localStorage");
+} else {
+  fail("세션 토큰이 localStorage 에 저장될 수 있습니다");
+}
+if (/sessionStorage\.setItem\(\s*SESSION_KEY/.test(appSource)) pass("세션 토큰 sessionStorage 저장 확인");
+else fail("세션 토큰 저장 코드를 찾지 못했습니다");
+
+const htmlSource = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+if (htmlSource.indexOf("accounts.google.com/gsi/client") === -1) {
+  pass("GIS 스크립트는 필요할 때만 동적으로 로드");
+} else {
+  fail("GIS 스크립트가 HTML에 고정 삽입되어 있습니다");
+}
+
+console.log("");
+if (failures) {
+  console.error("검사 실패: " + failures + "건");
+  process.exit(1);
+}
+console.log("모든 정적 검사를 통과했습니다.");
