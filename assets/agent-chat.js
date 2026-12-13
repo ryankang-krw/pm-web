@@ -1,7 +1,9 @@
 /*
  * 3단계: 에이전트 채팅방 탭 (카카오톡 스타일).
  * - GET /api/agent-chat/feed 를 28초마다 자동 갱신 (읽기 전용, 서버 데이터는 건드리지 않음)
- * - 입력창에서 보내면 POST /api/muse-chat/send ({ source: "agent-chat" })
+ * - 입력창에서 보내면 POST /api/muse-chat/send
+ *     · 💬 1회 질문  → { source: "agent-chat" }
+ *     · 🤝 자동 회의 → { source: "agent-room", meeting_turns: 4|6|8 }
  * - "정리"는 이 탭 화면에서만 숨기고, 서버 기록은 그대로 둡니다.
  */
 (function () {
@@ -10,9 +12,13 @@
   var PM = (window.PM = window.PM || {});
   var CACHE_KEY = "pm.agent.feed.v1";
   var HIDDEN_KEY = "pm.agent.hiddenBefore.v1";
+  var MODE_KEY = "pm.agent.mode.v1";
+  var TURNS_KEY = "pm.agent.turns.v1";
   var POLL_MS = 28000;
   var MAX_TEXT = 4000;
   var SETTLE_MS = 2500;
+  var TURN_CHOICES = [4, 6, 8];
+  var DEFAULT_TURNS = 4;
 
   var els = {};
   var ctx = null;
@@ -24,9 +30,21 @@
   var sending = false;
   var lastUpdatedAt = null;
   var settleTimer = null;
+  var mode = "single";
+  var turns = DEFAULT_TURNS;
+
+  function meetingHeader(count, topic) {
+    return "[자동 회의 1/" + count + "] 주제: " + topic;
+  }
 
   function normalize(raw) {
     var reply = typeof raw.reply === "string" && raw.reply ? raw.reply : null;
+    var maxTurns = Number(raw.max_turns || raw.maxTurns || 1);
+    if (!isFinite(maxTurns) || maxTurns < 1) maxTurns = 1;
+    var turnIndex = Number(raw.turn_index || raw.turnIndex || 1);
+    if (!isFinite(turnIndex) || turnIndex < 1) turnIndex = 1;
+    var turnsLeft = Number(raw.turns_left || raw.turnsLeft || 0);
+    if (!isFinite(turnsLeft) || turnsLeft < 0) turnsLeft = 0;
     return {
       id: String(raw.id || ""),
       message: String(raw.message || ""),
@@ -36,6 +54,11 @@
       createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
       repliedAt: raw.replied_at || raw.repliedAt || null,
       reply: reply,
+      meetingId: raw.meeting_id || raw.meetingId || null,
+      topic: typeof raw.topic === "string" && raw.topic ? raw.topic : null,
+      turnIndex: turnIndex,
+      maxTurns: maxTurns,
+      turnsLeft: turnsLeft,
       local: false
     };
   }
@@ -49,11 +72,7 @@
             return item && typeof item.id === "string" && typeof item.message === "string";
           })
           .map(function (item) {
-            item.reply = typeof item.reply === "string" && item.reply ? item.reply : null;
-            item.status = item.status || (item.reply ? "done" : "pending");
-            item.acked = !!item.acked;
-            item.local = false;
-            return item;
+            return normalize(item);
           });
       }
     } catch (err) {
@@ -61,6 +80,11 @@
     }
     var savedHidden = sessionStorage.getItem(HIDDEN_KEY);
     hiddenBefore = savedHidden || null;
+
+    var savedMode = sessionStorage.getItem(MODE_KEY);
+    mode = savedMode === "meeting" ? "meeting" : "single";
+    var savedTurns = Number(sessionStorage.getItem(TURNS_KEY));
+    turns = TURN_CHOICES.indexOf(savedTurns) !== -1 ? savedTurns : DEFAULT_TURNS;
   }
 
   function persist() {
@@ -68,6 +92,15 @@
       sessionStorage.setItem(CACHE_KEY, JSON.stringify(items.slice(-200)));
       if (hiddenBefore) sessionStorage.setItem(HIDDEN_KEY, hiddenBefore);
       else sessionStorage.removeItem(HIDDEN_KEY);
+    } catch (err) {
+      /* 무시 */
+    }
+  }
+
+  function saveComposer() {
+    try {
+      sessionStorage.setItem(MODE_KEY, mode);
+      sessionStorage.setItem(TURNS_KEY, String(turns));
     } catch (err) {
       /* 무시 */
     }
@@ -94,13 +127,21 @@
     return list;
   }
 
+  function sameText(a, b) {
+    if (a === b) return true;
+    return (
+      PM.chat.stripMeetingHeader(a) === PM.chat.stripMeetingHeader(b) &&
+      String(a).length > 0
+    );
+  }
+
   function reconcileOptimistic() {
     if (!optimistic.length || !items.length) return;
     optimistic = optimistic.filter(function (local) {
       var localAt = Date.parse(local.createdAt);
       return !items.some(function (item) {
         if (item.id === local.id) return true;
-        if (item.message !== local.message) return false;
+        if (!sameText(item.message, local.message)) return false;
         var at = Date.parse(item.createdAt);
         return isFinite(localAt) && isFinite(at) && Math.abs(at - localAt) < 180000;
       });
@@ -111,7 +152,7 @@
     if (!mounted) return;
     var list = combined();
     var newest = list.length ? list[list.length - 1] : null;
-    var partner = PM.chat.partnerForSource(newest ? newest.source : "dashboard");
+    var partner = PM.chat.partnerFor(newest);
     var nearBottom = els.list.scrollHeight - els.list.scrollTop - els.list.clientHeight < 96;
 
     PM.chat.renderPairs(els.list, list, {});
@@ -171,6 +212,51 @@
     els.count.classList.toggle("is-near-limit", length > MAX_TEXT * 0.9);
   }
 
+  /* 입력창 위 💬 1회 질문 / 🤝 자동 회의 토글과 4·6·8턴 알약 */
+  function renderComposer() {
+    var meeting = mode === "meeting";
+    if (els.modeSingle) {
+      els.modeSingle.classList.toggle("is-active", !meeting);
+      els.modeSingle.setAttribute("aria-pressed", meeting ? "false" : "true");
+    }
+    if (els.modeMeeting) {
+      els.modeMeeting.classList.toggle("is-active", meeting);
+      els.modeMeeting.setAttribute("aria-pressed", meeting ? "true" : "false");
+    }
+    if (els.turnPicker) {
+      els.turnPicker.hidden = !meeting;
+      Array.prototype.forEach.call(els.turnPicker.querySelectorAll(".turn-pill"), function (pill) {
+        var value = Number(pill.getAttribute("data-turns"));
+        pill.classList.toggle("is-active", value === turns);
+        pill.setAttribute("aria-pressed", value === turns ? "true" : "false");
+      });
+    }
+    if (els.input) {
+      els.input.placeholder = meeting
+        ? "회의 주제를 입력하세요 · " + turns + "턴"
+        : "메시지를 입력하세요";
+    }
+    if (els.hint) {
+      els.hint.textContent = meeting
+        ? "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈와 피클AI가 번갈아 답해요"
+        : "보낸 메시지는 릴레이를 거쳐 메타 뮤즈에게 전달됩니다.";
+    }
+  }
+
+  function setMode(next) {
+    mode = next === "meeting" ? "meeting" : "single";
+    saveComposer();
+    renderComposer();
+  }
+
+  function setTurns(value) {
+    var picked = Number(value);
+    if (TURN_CHOICES.indexOf(picked) === -1) return;
+    turns = picked;
+    saveComposer();
+    renderComposer();
+  }
+
   function schedulePoll(delay) {
     if (settleTimer) clearTimeout(settleTimer);
     settleTimer = setTimeout(function () {
@@ -216,15 +302,23 @@
       ctx.toast("메시지는 4,000자까지 보낼 수 있습니다.", "error");
       return;
     }
+
+    var meetingTurns = mode === "meeting" ? turns : 1;
+    var sending_meeting = meetingTurns > 1;
     var entry = {
       id: "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-      message: text,
-      source: "agent-chat",
+      message: sending_meeting ? meetingHeader(meetingTurns, text) : text,
+      source: sending_meeting ? "agent-room" : "agent-chat",
       status: "sending",
       acked: false,
       createdAt: new Date().toISOString(),
       repliedAt: null,
       reply: null,
+      meetingId: sending_meeting ? "local_meeting" : null,
+      topic: sending_meeting ? text : null,
+      turnIndex: 1,
+      maxTurns: meetingTurns,
+      turnsLeft: sending_meeting ? meetingTurns - 1 : 0,
       local: true
     };
     optimistic.push(entry);
@@ -235,10 +329,19 @@
     render();
 
     try {
-      var res = await ctx.api.send(text, "agent-chat");
+      var res = await ctx.api.send(
+        text,
+        sending_meeting ? "agent-room" : "agent-chat",
+        meetingTurns
+      );
       if (res && res.id) entry.id = res.id;
       entry.status = (res && res.status) || "pending";
-      ctx.announce("메시지를 보냈습니다");
+      if (res && res.meeting_id) entry.meetingId = res.meeting_id;
+      ctx.announce(
+        sending_meeting
+          ? "🤝 " + meetingTurns + "턴 자동 회의를 시작했습니다"
+          : "메시지를 보냈습니다"
+      );
       schedulePoll(SETTLE_MS);
     } catch (err) {
       entry.status = "failed";
@@ -252,6 +355,8 @@
       setSending(false);
       updateCount();
       render();
+      /* 방금 보낸 메시지는 항상 보이도록 맨 아래로 내립니다. */
+      if (els.list) els.list.scrollTop = els.list.scrollHeight;
     }
   }
 
@@ -288,6 +393,10 @@
     els.notice = document.getElementById("agent-hidden-notice");
     els.noticeText = document.getElementById("agent-hidden-text");
     els.restore = document.getElementById("agent-restore");
+    els.hint = document.getElementById("agent-hint");
+    els.modeSingle = document.getElementById("agent-mode-single");
+    els.modeMeeting = document.getElementById("agent-mode-meeting");
+    els.turnPicker = document.getElementById("agent-turn-picker");
 
     load();
     mounted = true;
@@ -298,6 +407,23 @@
     els.refresh.addEventListener("click", function () {
       poll({ manual: true });
     });
+    if (els.modeSingle) {
+      els.modeSingle.addEventListener("click", function () {
+        setMode("single");
+      });
+    }
+    if (els.modeMeeting) {
+      els.modeMeeting.addEventListener("click", function () {
+        setMode("meeting");
+      });
+    }
+    if (els.turnPicker) {
+      els.turnPicker.addEventListener("click", function (event) {
+        var pill = event.target && event.target.closest ? event.target.closest(".turn-pill") : null;
+        if (!pill) return;
+        setTurns(pill.getAttribute("data-turns"));
+      });
+    }
     els.input.addEventListener("input", function () {
       updateCount();
       PM.util.autoGrow(els.input);
@@ -306,6 +432,7 @@
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send(event);
     });
 
+    renderComposer();
     updateCount();
     render();
 
@@ -346,6 +473,11 @@
     onHide: onHide,
     reset: reset,
     refresh: poll,
-    clearView: clearView
+    clearView: clearView,
+    setMode: setMode,
+    setTurns: setTurns,
+    getComposer: function () {
+      return { mode: mode, turns: turns };
+    }
   };
 })();

@@ -60,6 +60,12 @@
 
   function normalize(raw) {
     var reply = typeof raw.reply === "string" && raw.reply ? raw.reply : null;
+    var maxTurns = Number(raw.max_turns || raw.maxTurns || 1);
+    if (!isFinite(maxTurns) || maxTurns < 1) maxTurns = 1;
+    var turnIndex = Number(raw.turn_index || raw.turnIndex || 1);
+    if (!isFinite(turnIndex) || turnIndex < 1) turnIndex = 1;
+    var turnsLeft = Number(raw.turns_left || raw.turnsLeft || 0);
+    if (!isFinite(turnsLeft) || turnsLeft < 0) turnsLeft = 0;
     return {
       id: String(raw.id || ""),
       message: String(raw.message || ""),
@@ -69,6 +75,11 @@
       reply: reply,
       status: raw.status || (reply ? "done" : "pending"),
       acked: !!raw.acked,
+      meetingId: raw.meeting_id || raw.meetingId || null,
+      topic: typeof raw.topic === "string" && raw.topic ? raw.topic : null,
+      turnIndex: turnIndex,
+      maxTurns: maxTurns,
+      turnsLeft: turnsLeft,
       local: false
     };
   }
@@ -104,7 +115,10 @@
   }
 
   function chipFor(pair) {
+    if (PM.chat.isMeeting(pair)) return null;
     if (pair.source === TARGETS.pickle.source) return { text: "🥒 피클AI에게", tone: "pickle" };
+    if (pair.source === "pickle") return { text: "🥒 피클AI에게", tone: "pickle" };
+    if (pair.source === "agent-room") return { text: "🤝 회의", tone: "room" };
     if (pair.source === "agent-chat") return { text: "💬 채팅방", tone: "room" };
     return { text: "✨ 메타 뮤즈에게", tone: "muse" };
   }

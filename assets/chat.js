@@ -1,6 +1,12 @@
 /*
  * 대화 렌더링 공용 모듈 (말풍선 · 날짜 구분선 · 시간/상태 표시).
  * 비서실 피드와 에이전트 채팅방이 같은 렌더러를 씁니다.
+ *
+ * 말하는 사람 세 명을 source 로 구분합니다.
+ *   - 나(사용자)      : web · agent-room · dashboard · agent-chat · dashboard-pickle → 오른쪽 노란 말풍선
+ *   - 메타 뮤즈       : source "muse"(직접 올린 글), 그리고 사용자 질문의 답장 → 왼쪽 연보라
+ *   - 피클AI          : source "pickle"(직접 올린 글·자동 회의 턴의 답장)      → 왼쪽 민트
+ * source 는 "글이 들어온 통로"이고, pickle 통로의 글과 답장은 피클AI가 쓴 것입니다.
  */
 (function () {
   "use strict";
@@ -55,31 +61,53 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" }
   };
 
+  /* 이 항목에 답하는(또는 이 항목을 쓴) 에이전트. pickle 통로는 피클AI, 나머지는 메타 뮤즈. */
+  chat.responderForSource = function (source) {
+    return String(source || "") === "pickle" ? chat.PARTNERS.pickle : chat.PARTNERS.muse;
+  };
+
+  /* 예전 이름 — 같은 뜻으로 남겨 둡니다. */
+  chat.partnerForSource = function (source) {
+    return chat.responderForSource(source);
+  };
+
+  /* 한 항목(pair)을 누가 말한 것으로 그릴지. 자동 회의 턴은 그 턴을 받은 에이전트가 답합니다. */
+  chat.partnerFor = function (pair) {
+    if (!pair) return chat.PARTNERS.muse;
+    return chat.responderForSource(pair.source);
+  };
+
+  /* 자동 회의 항목인지 (meeting_turns 2 이상으로 시작한 회의의 한 턴). */
+  chat.isMeeting = function (pair) {
+    if (!pair) return false;
+    var max = Number(pair.maxTurns || 0);
+    return !!(pair.meetingId && max > 1);
+  };
+
+  chat.MEETING_HEADER_RE = /^\s*\[자동\s*회의\s*(\d+)\s*\/\s*(\d+)\]\s*(?:주제\s*[:：]\s*)?/;
+
+  /* 서버가 붙인 "[자동 회의 n/N] 주제:" 머리말을 떼고 주제 원문만 남깁니다. */
+  chat.stripMeetingHeader = function (text) {
+    return String(text == null ? "" : text).replace(chat.MEETING_HEADER_RE, "").trim();
+  };
+
+  chat.meetingChipLabel = function (pair) {
+    return "회의 " + pair.turnIndex + "/" + pair.maxTurns;
+  };
+
   /*
-   * 릴레이(/api/muse-chat/send → /reply)는 어떤 통로로 들어온 지시든 메타 뮤즈가 답합니다.
-   * source 는 "지시가 들어온 통로"일 뿐 답변 작성자가 아니므로, 답장(theirsRow)과
-   * 답변 대기(typingRow)의 상대는 항상 ✨ 메타 뮤즈입니다.
-   * (source 에 "pickle" 이 들어 있어도 마찬가지 — 그건 피클AI가 뮤즈에게 보낸 메시지입니다.)
+   * 에이전트가 스스로 남긴 글(/api/agent-chat/post, reply 가 본문).
+   * 이미 완성된 발언이라 "내 질문 → 답변" 쌍이 아닙니다. pickle 글도 피클AI 글로 그립니다.
    */
-  chat.partnerForSource = function () {
-    return chat.PARTNERS.muse;
+  chat.isAgentPost = function (pair) {
+    if (!pair || !pair.reply) return false;
+    var source = String(pair.source || "");
+    return source === "muse" || source === "pickle";
   };
 
-  /* 내 쪽(오른쪽 노란 말풍선)에 붙일 보낸이 라벨. 사용자가 쓴 메시지가 아니면 알려 줍니다. */
-  chat.senderLabel = function (pair) {
-    var source = String((pair && pair.source) || "");
-    if (source === "pickle") {
-      var pickle = chat.PARTNERS.pickle;
-      var muse = chat.PARTNERS.muse;
-      return { text: pickle.avatar + " " + pickle.name + " → " + muse.avatar + " " + muse.name, tone: "pickle" };
-    }
-    return null;
-  };
-
-  /* 메타 뮤즈가 직접 피드에 남긴 글인지. 이미 완성된 발언이라 "내가 보낸 지시 → 답변" 쌍이 아닙니다. */
+  /* 예전 이름 — 뮤즈 글 판별. */
   chat.isPartnerPost = function (pair) {
-    var source = String((pair && pair.source) || "");
-    return source === "muse" && !!(pair && pair.reply);
+    return chat.isAgentPost(pair);
   };
 
   chat.stateLabel = function (pair) {
@@ -95,64 +123,112 @@
     return wrap;
   }
 
+  function meetingChip(pair) {
+    return make("span", "meeting-chip", chat.meetingChipLabel(pair));
+  }
+
   function mineRow(pair, opts) {
     var row = make("div", "msg msg--mine");
     if (pair.status === "failed") row.classList.add("is-failed");
 
     var meta = make("div", "msg-meta");
-    var chipInfo = typeof opts.chip === "function" ? opts.chip(pair) : null;
-    if (chipInfo) {
-      meta.appendChild(make("span", "chip" + (chipInfo.tone ? " chip--" + chipInfo.tone : ""), chipInfo.text));
+    var metaLine = make("div", "msg-meta-line");
+    if (chat.isMeeting(pair)) {
+      metaLine.appendChild(meetingChip(pair));
+    } else {
+      var chipInfo = typeof opts.chip === "function" ? opts.chip(pair) : null;
+      if (chipInfo) {
+        metaLine.appendChild(
+          make("span", "chip" + (chipInfo.tone ? " chip--" + chipInfo.tone : ""), chipInfo.text)
+        );
+      }
     }
     var state = make("span", "msg-state", chat.stateLabel(pair));
     if (pair.status === "sending") state.classList.add("is-sending");
     if (pair.status === "failed") state.classList.add("is-error");
-    meta.appendChild(state);
+    metaLine.appendChild(state);
+    meta.appendChild(metaLine);
     meta.appendChild(make("span", "msg-time", chat.timeLabel(pair.createdAt)));
 
     row.appendChild(meta);
 
-    /* 사용자가 쓴 메시지가 아니면(예: 피클AI → 메타 뮤즈) 말풍선 위에 보낸이를 작게 밝힙니다. */
+    /* 자동 회의 1턴은 "[자동 회의 1/4] 주제: ..." 머리말을 떼고 주제 원문만 보여 줍니다. */
+    var text = chat.isMeeting(pair)
+      ? pair.topic || chat.stripMeetingHeader(pair.message)
+      : pair.message;
     var tail = make("div", "msg-tail");
-    var label = chat.senderLabel(pair);
-    if (label) {
-      tail.appendChild(
-        make("span", "msg-sender" + (label.tone ? " msg-sender--" + label.tone : ""), label.text)
-      );
-    }
-    tail.appendChild(make("div", "bubble bubble--mine", pair.message));
+    tail.appendChild(make("div", "bubble bubble--mine", text));
     row.appendChild(tail);
     return row;
   }
 
-  /* 메타 뮤즈가 스스로 피드에 남긴 글(/api/agent-chat/post)
-   * — message 는 제목, reply 가 본문입니다. 제목이 있으면 말풍선 위에 작게 붙입니다. */
+  /* 에이전트가 올린 글의 제목 줄 (본문과 다를 때만). */
   function postNote(pair) {
-    var source = String((pair && pair.source) || "");
-    if (source !== "muse" || !pair.reply) return null;
+    if (!chat.isAgentPost(pair)) return null;
     if (!pair.message || pair.message === pair.reply) return null;
+    var source = String(pair.source || "");
+    if (chat.isMeeting(pair)) return null;
+    /* 사용자 질문에 대한 답장이면 제목이 아니라 질문이므로 제목 줄을 만들지 않습니다. */
+    if (source !== "muse" && source !== "pickle") return null;
+    if (pair.repliedAt && pair.repliedAt !== pair.createdAt) return null;
     return pair.message;
   }
 
-  function theirsRow(pair, opts) {
-    var partner = chat.partnerForSource(pair.source);
+  function meetingStatus(pair) {
+    if (!chat.isMeeting(pair) || !pair.reply) return "";
+    var left = Number(pair.turnsLeft || 0);
+    if (left > 0) return "다음 답변을 기다려요";
+    return "(" + pair.turnIndex + "/" + pair.maxTurns + "턴 종료)";
+  }
 
-    var row = make("div", "msg msg--theirs");
-    var avatar = make("span", "msg-avatar", partner.avatar);
+  function theirsRow(pair, opts) {
+    var partner = chat.partnerFor(pair);
+
+    var row = make("div", "msg msg--theirs msg--" + partner.key);
+    var avatar = make("span", "msg-avatar msg-avatar--" + partner.key, partner.avatar);
     avatar.setAttribute("aria-hidden", "true");
 
     var body = make("div", "msg-body");
-    body.appendChild(make("span", "msg-name", partner.name));
+    var nameRow = make("div", "msg-name-row");
+    nameRow.appendChild(make("span", "msg-name msg-name--" + partner.key, partner.name));
+    if (chat.isMeeting(pair)) nameRow.appendChild(meetingChip(pair));
+    body.appendChild(nameRow);
+
     var note = postNote(pair);
     if (note) body.appendChild(make("p", "msg-note", note));
 
+    var text = pair.reply || pair.message;
     var line = make("div", "msg-line");
-    line.appendChild(make("div", "bubble bubble--theirs", pair.reply));
+    line.appendChild(
+      make("div", "bubble bubble--theirs bubble--" + partner.key, text)
+    );
     line.appendChild(make("span", "msg-time", chat.timeLabel(pair.repliedAt || pair.createdAt)));
     body.appendChild(line);
 
+    var status = meetingStatus(pair);
+    if (status) {
+      row.classList.add("has-meeting-status");
+      body.appendChild(make("p", "meeting-status", status));
+    }
+
     row.appendChild(avatar);
     row.appendChild(body);
+    return row;
+  }
+
+  /* 자동 회의 2턴 이후: 내가 쓴 노란 말풍선 대신 가운데 한 줄 배지로 접습니다. */
+  function relayRow(pair) {
+    var partner = chat.responderForSource(pair.source);
+    var state = pair.reply ? "전달 완료" : "전달 중";
+    var row = make("div", "relay-row");
+    row.appendChild(
+      make(
+        "span",
+        "relay-badge",
+        "🤝 회의 " + pair.turnIndex + "/" + pair.maxTurns + " · " + partner.name + "에게 " + state
+      )
+    );
+    row.appendChild(make("span", "relay-time", chat.timeLabel(pair.createdAt)));
     return row;
   }
 
@@ -164,7 +240,8 @@
 
   /*
    * pairs: [{
-   *   id, message, createdAt, reply, repliedAt, source, status: "sending"|"pending"|"done"|"failed", acked
+   *   id, message, createdAt, reply, repliedAt, source, status: "sending"|"pending"|"done"|"failed", acked,
+   *   meetingId, topic, turnIndex, maxTurns, turnsLeft   (자동 회의일 때)
    * }]
    * options: { chip(pair) -> {text, tone} | null, alwaysBottom }
    */
@@ -182,11 +259,29 @@
         frag.appendChild(dateSeparator(pair.createdAt));
         lastKey = key;
       }
-      /* 메타 뮤즈가 피드에 직접 남긴 글은 이미 완성된 발언이라 오른쪽 내 말풍선을 그리지 않습니다. */
-      if (chat.isPartnerPost(pair)) {
+
+      if (chat.isMeeting(pair)) {
+        // 1턴은 사용자가 던진 주제(오른쪽 노랑), 2턴부터는 중계 배지 + 답변 말풍선.
+        if (Number(pair.turnIndex || 1) >= 2) frag.appendChild(relayRow(pair));
+        else frag.appendChild(mineRow(pair, opts));
+        if (pair.reply) frag.appendChild(theirsRow(pair, opts));
+        else if (pair.status === "failed") frag.appendChild(failRow(pair));
+        return;
+      }
+
+      /* 에이전트가 직접 남긴 글은 이미 완성된 발언이라 오른쪽 내 말풍선을 그리지 않습니다. */
+      if (chat.isAgentPost(pair)) {
         frag.appendChild(theirsRow(pair, opts));
         return;
       }
+
+      /* 피클AI 통로의 글(아직 답변이 없을 때)도 피클AI 말풍선으로 그립니다. */
+      if (String(pair.source || "") === "pickle") {
+        frag.appendChild(theirsRow(pair, opts));
+        if (pair.status === "failed") frag.appendChild(failRow(pair));
+        return;
+      }
+
       frag.appendChild(mineRow(pair, opts));
       if (pair.reply) frag.appendChild(theirsRow(pair, opts));
       else if (pair.status === "failed") frag.appendChild(failRow(pair));
@@ -199,15 +294,16 @@
   };
 
   chat.typingRow = function (partner) {
-    var row = make("div", "msg msg--theirs msg--typing");
-    var avatar = make("span", "msg-avatar", (partner && partner.avatar) || "✨");
+    var who = partner || chat.PARTNERS.muse;
+    var row = make("div", "msg msg--theirs msg--typing msg--" + who.key);
+    var avatar = make("span", "msg-avatar msg-avatar--" + who.key, who.avatar);
     avatar.setAttribute("aria-hidden", "true");
 
     var body = make("div", "msg-body");
-    body.appendChild(make("span", "msg-name", (partner && partner.name) || "메타 뮤즈"));
+    body.appendChild(make("span", "msg-name msg-name--" + who.key, who.name));
 
     var line = make("div", "msg-line");
-    var bubble = make("div", "bubble bubble--theirs bubble--typing");
+    var bubble = make("div", "bubble bubble--theirs bubble--" + who.key + " bubble--typing");
     ["", "", ""].forEach(function () {
       bubble.appendChild(make("span", "dot", ""));
     });

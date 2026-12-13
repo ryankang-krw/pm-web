@@ -179,6 +179,17 @@
           <p id="agent-empty" class="empty empty--chat">아직 대화가 없습니다. 아래에서 메시지를 보내 보세요.</p>
 
           <form id="agent-composer" class="composer composer--chat" novalidate>
+            <div class="meeting-bar">
+              <div class="send-mode" role="group" aria-label="보내기 방식">
+                <button type="button" id="agent-mode-single" class="mode-pill is-active" aria-pressed="true">💬 1회 질문</button>
+                <button type="button" id="agent-mode-meeting" class="mode-pill" aria-pressed="false">🤝 자동 회의</button>
+              </div>
+              <div id="agent-turn-picker" class="turn-picker" role="group" aria-label="회의 턴 수" hidden>
+                <button type="button" class="turn-pill is-active" data-turns="4" aria-pressed="true">4턴</button>
+                <button type="button" class="turn-pill" data-turns="6" aria-pressed="false">6턴</button>
+                <button type="button" class="turn-pill" data-turns="8" aria-pressed="false">8턴</button>
+              </div>
+            </div>
             <div class="composer-box">
               <label for="agent-input" class="sr-only">메시지</label>
               <textarea id="agent-input" class="composer-input" rows="1" maxlength="4000"

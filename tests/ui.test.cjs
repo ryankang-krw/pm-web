@@ -498,38 +498,53 @@ async function test(name, fn) {
     }
   });
 
-  await test("공용 렌더러: 답장·대기 상대는 source 와 무관하게 ✨ 메타 뮤즈", async function () {
+  await test("공용 렌더러: 3인 구분 — pickle은 피클AI, muse는 메타 뮤즈, 사용자 질문은 메타 뮤즈가 답한다", async function () {
     const env = await createEnv();
     try {
       const chat = env.win.PM.chat;
+      assert.strictEqual(chat.partnerForSource("pickle").name, "피클AI", "pickle 통로는 피클AI입니다");
+      assert.strictEqual(chat.partnerForSource("pickle").avatar, "🥒");
+      assert.strictEqual(chat.partnerForSource("muse").name, "메타 뮤즈");
       assert.strictEqual(chat.partnerForSource("dashboard").name, "메타 뮤즈");
-      assert.strictEqual(chat.partnerForSource("pickle").name, "메타 뮤즈", "pickle 통로도 답장은 메타 뮤즈입니다");
+      assert.strictEqual(chat.partnerForSource("agent-room").name, "메타 뮤즈");
       assert.strictEqual(chat.partnerForSource("dashboard-pickle").name, "메타 뮤즈");
-      assert.strictEqual(chat.senderLabel({ source: "pickle" }).text, "🥒 피클AI → ✨ 메타 뮤즈");
-      assert.strictEqual(chat.senderLabel({ source: "pickle" }).tone, "pickle");
-      assert.strictEqual(chat.senderLabel({ source: "agent-chat" }), null, "내가 쓴 메시지에는 라벨이 없어야 합니다");
+      assert.strictEqual(chat.partnerFor({ source: "pickle" }).name, "피클AI");
+      assert.strictEqual(chat.partnerFor({ source: "agent-room" }).name, "메타 뮤즈");
+      assert.strictEqual(chat.isAgentPost({ source: "pickle", reply: "피클 보고" }), true);
+      assert.strictEqual(chat.isAgentPost({ source: "muse", reply: "뮤즈 보고" }), true);
+      assert.strictEqual(chat.isAgentPost({ source: "agent-chat", reply: "뮤즈 답변" }), false, "사용자 질문의 답장은 에이전트 글과 구분합니다");
     } finally {
       env.win.close();
     }
   });
 
-  await test("에이전트 채팅방: source=pickle 답장·대기 표시는 ✨ 메타 뮤즈, 내 말풍선에는 🥒 피클AI 라벨", async function () {
+  await test("에이전트 채팅방: source=pickle 글은 왼쪽 민트 피클AI, source=muse 글은 왼쪽 연보라 메타 뮤즈", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
         {
-          id: "msg_pickle_done",
-          message: "상태 점검해줘",
-          reply: "점검을 마쳤습니다.",
+          id: "msg_pickle_post",
+          message: "야간 점검 결과",
+          reply: "야간 점검을 마쳤습니다. 특이사항 없음.",
           source: "pickle",
           status: "done",
           acked: true,
-          created_at: isoAgo(5),
+          created_at: isoAgo(6),
+          replied_at: isoAgo(6)
+        },
+        {
+          id: "msg_muse_post",
+          message: "일일 브리핑",
+          reply: "일정 3건과 미확인 메일 2건을 정리했습니다.",
+          source: "muse",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(4),
           replied_at: isoAgo(4)
         },
         {
           id: "msg_pickle_pending",
-          message: "다음 작업 알려줘",
+          message: "오늘 남은 작업",
           reply: null,
           source: "pickle",
           status: "pending",
@@ -542,30 +557,36 @@ async function test(name, fn) {
       await wait(100);
 
       const list = env.doc.getElementById("agent-list");
-      const replies = list.querySelectorAll(".msg--theirs:not(.msg--typing)");
-      assert.strictEqual(replies.length, 1, "답장 말풍선이 1개여야 합니다");
-      assert.strictEqual(replies[0].querySelector(".msg-name").textContent, "메타 뮤즈", "답장 작성자는 메타 뮤즈입니다");
-      assert.strictEqual(replies[0].querySelector(".msg-avatar").textContent, "✨");
+      assert.strictEqual(list.querySelectorAll(".bubble--mine").length, 0, "피클·뮤즈 글에 노란 내 말풍선을 그리면 안 됩니다");
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0);
+
+      const pickleRows = list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)");
+      assert.strictEqual(pickleRows.length, 2, "피클AI 말풍선은 2개(보고 + 대기)");
+      assert.strictEqual(pickleRows[0].querySelector(".msg-name").textContent, "피클AI");
+      assert.strictEqual(pickleRows[0].querySelector(".msg-avatar").textContent, "🥒");
+      assert.strictEqual(pickleRows[0].querySelector(".bubble").className, "bubble bubble--theirs bubble--pickle");
+      assert.ok(pickleRows[0].querySelector(".msg-note"), "제목이 있는 피클 보고는 제목 줄을 보여 줍니다");
+      assert.strictEqual(pickleRows[0].querySelector(".msg-note").textContent, "야간 점검 결과");
 
       const typing = list.querySelector(".msg--typing");
       assert.ok(typing, "답변 대기 표시가 없습니다");
-      assert.strictEqual(typing.querySelector(".msg-name").textContent, "메타 뮤즈", "대기 표시도 메타 뮤즈여야 합니다");
-      assert.strictEqual(typing.querySelector(".msg-avatar").textContent, "✨");
+      assert.ok(typing.classList.contains("msg--pickle"), "피클에게 기다리는 중이면 피클AI로 표시해야 합니다");
+      assert.strictEqual(typing.querySelector(".msg-name").textContent, "피클AI");
 
-      Array.prototype.forEach.call(list.querySelectorAll(".msg-name"), function (node) {
-        assert.ok(node.textContent.indexOf("피클AI") === -1, "상대 이름에 피클AI가 나오면 안 됩니다");
+      /* source=pickle 의 글은 메타 뮤즈 이름으로 절대 나오면 안 됩니다 */
+      Array.prototype.forEach.call(pickleRows, function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "피클AI");
+        assert.ok(row.querySelector(".bubble").classList.contains("bubble--pickle"));
       });
 
-      const senders = list.querySelectorAll(".msg--mine .msg-sender");
-      assert.strictEqual(senders.length, 2, "피클AI가 보낸 메시지에는 보낸이 라벨이 붙어야 합니다");
-      assert.strictEqual(senders[0].textContent, "🥒 피클AI → ✨ 메타 뮤즈");
-      const firstBubble = list.querySelector(".msg--mine .bubble--mine");
-      assert.strictEqual(firstBubble.textContent, "상태 점검해줘");
+      const museRows = list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)");
+      assert.strictEqual(museRows.length, 1, "뮤즈 글은 연보라 말풍선 1개");
+      assert.strictEqual(museRows[0].querySelector(".msg-name").textContent, "메타 뮤즈");
+      assert.ok(museRows[0].querySelector(".bubble").classList.contains("bubble--muse"));
     } finally {
       env.win.close();
     }
   });
-
   await test("에이전트 채팅방: source=muse 공지 글은 왼쪽 ✨ 메타 뮤즈 말풍선만 그린다", async function () {
     const env = await createEnv();
     try {
@@ -606,6 +627,213 @@ async function test(name, fn) {
       assert.strictEqual(notes.length, 1, "제목이 있는 공지는 제목을 한 번만 보여 줍니다");
       assert.strictEqual(notes[0].textContent, "일일 브리핑");
       assert.strictEqual(list.textContent.split("오늘 점검을 모두 마쳤습니다.").length - 1, 1);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 🤝 자동 회의 토글과 4/6/8턴 알약 (기본 4턴 · sessionStorage 저장)", async function () {
+    const env = await createEnv();
+    try {
+      env.doc.getElementById("tab-agent").click();
+      await wait(60);
+      const picker = env.doc.getElementById("agent-turn-picker");
+      const single = env.doc.getElementById("agent-mode-single");
+      const meeting = env.doc.getElementById("agent-mode-meeting");
+      assert.strictEqual(picker.hidden, true, "1회 질문 모드에서는 턴 선택을 숨깁니다");
+      assert.strictEqual(single.getAttribute("aria-pressed"), "true");
+
+      meeting.click();
+      await wait(20);
+      assert.strictEqual(picker.hidden, false, "자동 회의를 켜면 턴 선택이 보여야 합니다");
+      assert.strictEqual(meeting.getAttribute("aria-pressed"), "true");
+      assert.strictEqual(single.getAttribute("aria-pressed"), "false");
+      assert.strictEqual(
+        picker.querySelector(".turn-pill.is-active").getAttribute("data-turns"),
+        "4",
+        "기본은 4턴입니다"
+      );
+      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("4턴") !== -1);
+      assert.ok(env.doc.getElementById("agent-input").placeholder.indexOf("4턴") !== -1);
+
+      picker.querySelector('[data-turns="8"]').click();
+      await wait(20);
+      assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.turns.v1"), "8");
+      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("8턴") !== -1);
+      assert.ok(env.doc.getElementById("agent-input").placeholder.indexOf("8턴") !== -1);
+      assert.strictEqual(
+        picker.querySelector(".turn-pill.is-active").getAttribute("data-turns"),
+        "8"
+      );
+
+      single.click();
+      await wait(20);
+      assert.strictEqual(picker.hidden, true);
+      assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.mode.v1"), "single");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 회의는 source=agent-room + meeting_turns, 1회 질문은 meeting_turns 없이 보낸다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.doc.getElementById("tab-agent").click();
+      await wait(60);
+      env.doc.getElementById("agent-mode-meeting").click();
+      env.doc.getElementById("agent-turn-picker").querySelector('[data-turns="6"]').click();
+      await wait(20);
+      type(win, env.doc.getElementById("agent-input"), "다음 주 배포 계획");
+      submit(win, env.doc.getElementById("agent-composer"));
+      await wait(60);
+
+      let calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].body.source, "agent-room");
+      assert.strictEqual(calls[0].body.meeting_turns, 6);
+      assert.strictEqual(calls[0].body.message, "다음 주 배포 계획");
+
+      const list = env.doc.getElementById("agent-list");
+      const mine = list.querySelector(".msg--mine .bubble--mine");
+      assert.ok(mine, "1턴은 내 노란 말풍선이어야 합니다");
+      assert.strictEqual(mine.textContent, "다음 주 배포 계획", "머리말 없이 주제만 보여야 합니다");
+      assert.strictEqual(list.querySelector(".msg--mine .meeting-chip").textContent, "회의 1/6");
+
+      env.doc.getElementById("agent-mode-single").click();
+      await wait(20);
+      type(win, env.doc.getElementById("agent-input"), "한 번만 물어볼게");
+      submit(win, env.doc.getElementById("agent-composer"));
+      await wait(60);
+      calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 2);
+      assert.strictEqual(calls[1].body.source, "agent-chat");
+      assert.strictEqual("meeting_turns" in calls[1].body, false, "1회 질문에는 meeting_turns 를 붙이지 않습니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 4턴 회의를 3인 말풍선·회의 배지·상태줄로 그린다", async function () {
+    const env = await createEnv();
+    try {
+      const meetingId = "mtg_test_4";
+      function turn(index, source, reply, left) {
+        return {
+          id: "msg_t" + index,
+          message: "[자동 회의 " + index + "/4] 주제: 주간 인프라 점검",
+          reply: reply,
+          source: source,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(20 - index * 3),
+          replied_at: isoAgo(20 - index * 3),
+          meeting_id: meetingId,
+          topic: "주간 인프라 점검",
+          turn_index: index,
+          max_turns: 4,
+          turns_left: left
+        };
+      }
+      env.server.feed = [
+        turn(1, "agent-room", "1턴: 점검 범위를 정리했습니다.", 3),
+        turn(2, "pickle", "2턴: 실행 순서를 짰습니다.", 2),
+        turn(3, "agent-room", "3턴: 위험 요소를 봤습니다.", 1),
+        turn(4, "pickle", "4턴: 최종 결론입니다.", 0)
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+
+      const list = env.doc.getElementById("agent-list");
+      const text = list.textContent;
+
+      /* 1턴: 오른쪽 노란 말풍선 + 주제 원문만 */
+      const mine = list.querySelectorAll(".msg--mine");
+      assert.strictEqual(mine.length, 1, "회의에서 내 말풍선은 1턴 하나뿐입니다");
+      assert.strictEqual(mine[0].querySelector(".bubble--mine").textContent, "주간 인프라 점검");
+      assert.strictEqual(text.indexOf("[자동 회의"), -1, "머리말이 화면에 남으면 안 됩니다");
+
+      /* 2~4턴 중계문은 가운데 배지로 접기 */
+      const relays = list.querySelectorAll(".relay-badge");
+      assert.strictEqual(relays.length, 3, "2턴부터는 중계 배지 3개");
+      assert.ok(relays[0].textContent.indexOf("회의 2/4") !== -1);
+      assert.ok(relays[0].textContent.indexOf("피클AI에게 전달 완료") !== -1);
+      assert.ok(relays[1].textContent.indexOf("메타 뮤즈에게 전달 완료") !== -1);
+      assert.strictEqual(list.querySelectorAll(".bubble--mine").length, 1, "중계문에 노란 말풍선을 그리면 안 됩니다");
+
+      /* 답변은 말한 사람대로: 뮤즈 2개(연보라), 피클 2개(민트) */
+      const muse = list.querySelectorAll(".msg--theirs.msg--muse");
+      const pickle = list.querySelectorAll(".msg--theirs.msg--pickle");
+      assert.strictEqual(muse.length, 2);
+      assert.strictEqual(pickle.length, 2);
+      assert.strictEqual(muse[0].querySelector(".msg-name").textContent, "메타 뮤즈");
+      assert.strictEqual(pickle[0].querySelector(".msg-name").textContent, "피클AI");
+      assert.ok(muse[0].querySelector(".bubble").classList.contains("bubble--muse"));
+      assert.ok(pickle[0].querySelector(".bubble").classList.contains("bubble--pickle"));
+
+      /* 회의 n/N 배지 + 상태줄 */
+      const chips = Array.prototype.map.call(list.querySelectorAll(".meeting-chip"), function (node) {
+        return node.textContent;
+      });
+      assert.deepStrictEqual(chips, ["회의 1/4", "회의 1/4", "회의 2/4", "회의 3/4", "회의 4/4"]);
+      const statuses = Array.prototype.map.call(list.querySelectorAll(".meeting-status"), function (node) {
+        return node.textContent;
+      });
+      assert.deepStrictEqual(statuses.slice(0, 3), [
+        "다음 답변을 기다려요",
+        "다음 답변을 기다려요",
+        "다음 답변을 기다려요"
+      ]);
+      assert.strictEqual(statuses[3], "(4/4턴 종료)", "마지막 턴은 종료를 표시합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 회의·피클 답장도 작성자(피클/뮤즈)대로 그리고 사용자 질문은 노란색", async function () {
+    const env = await createEnv();
+    try {
+      env.server.replies = [
+        {
+          id: "msg_d1",
+          message: "오늘 일정 정리해줘",
+          reply: "일정 3건입니다.",
+          source: "dashboard",
+          status: "done",
+          created_at: isoAgo(9),
+          replied_at: isoAgo(8)
+        },
+        {
+          id: "msg_d2",
+          message: "[자동 회의 2/4] 주제: 주간 점검",
+          reply: "2턴 답변입니다.",
+          source: "pickle",
+          status: "done",
+          created_at: isoAgo(7),
+          replied_at: isoAgo(6),
+          meeting_id: "mtg_d",
+          topic: "주간 점검",
+          turn_index: 2,
+          max_turns: 4,
+          turns_left: 2
+        }
+      ];
+      env.doc.getElementById("dash-refresh").click();
+      await wait(120);
+
+      const feed = env.doc.getElementById("dash-feed");
+      assert.strictEqual(feed.querySelectorAll(".msg--mine").length, 1, "2턴 중계문은 내 말풍선을 그리지 않습니다");
+      assert.strictEqual(feed.querySelectorAll(".relay-badge").length, 1);
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--pickle").length, 1, "피클 답장은 민트 피클AI");
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--muse").length, 1, "뮤즈 답장은 연보라");
+      assert.strictEqual(
+        feed.querySelector(".msg--theirs.msg--pickle .msg-name").textContent,
+        "피클AI"
+      );
+      assert.strictEqual(
+        feed.querySelector(".msg--theirs.msg--muse .msg-name").textContent,
+        "메타 뮤즈"
+      );
     } finally {
       env.win.close();
     }

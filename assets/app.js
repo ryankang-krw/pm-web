@@ -209,8 +209,11 @@
     authGoogle: function (idToken) {
       return apiFetch("/api/auth/google", { method: "POST", auth: false, body: { id_token: idToken } });
     },
-    send: function (message, source) {
-      return apiFetch("/api/muse-chat/send", { method: "POST", body: { message: message, source: source } });
+    send: function (message, source, meetingTurns) {
+      var payload = { message: message, source: source };
+      var turns = Number(meetingTurns || 0);
+      if (isFinite(turns) && turns > 1) payload.meeting_turns = turns;
+      return apiFetch("/api/muse-chat/send", { method: "POST", body: payload });
     },
     replies: function () {
       return apiFetch("/api/muse-chat/replies");
