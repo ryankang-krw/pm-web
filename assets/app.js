@@ -15,6 +15,9 @@
   var SETTINGS_KEY = "pm.settings.v1";
   var SESSION_KEY = "pm.session.v1";
   var DEFAULT_RELAY = "https://pm-4zqv.onrender.com";
+  // 이 대시보드가 말을 걸 수 있는 릴레이 출처는 여기 있는 것뿐입니다.
+  // ?relay= 파라미터나 저장된 설정으로 다른 주소를 넣어도 무시됩니다.
+  var ALLOWED_RELAY_ORIGINS = ["https://pm-4zqv.onrender.com"];
   var SESSION_SKEW_MS = 30000;
   var DEFAULT_AUTH_NOTE =
     "Google 계정으로 로그인하면 릴레이 서버가 세션 토큰을 발급하고, 그 토큰은 이 탭(sessionStorage)에만 보관됩니다.";
@@ -62,6 +65,27 @@
     return raw.replace(/\/+$/, "");
   }
 
+  /**
+   * 허용 목록의 출처와 정확히 같은 주소인지 확인합니다.
+   * 경로·쿼리·해시·사용자 정보가 붙은 주소는 거부합니다(프록시 우회 방지).
+   */
+  function isAllowedRelay(value) {
+    var raw = String(value == null ? "" : value).trim();
+    if (!raw) return false;
+    var text = /^https?:\/\//i.test(raw) ? raw : "https://" + raw;
+    var parsed;
+    try {
+      parsed = new URL(text);
+    } catch (err) {
+      return false;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.search || parsed.hash) return false;
+    if (parsed.pathname !== "/" && parsed.pathname !== "") return false;
+    return ALLOWED_RELAY_ORIGINS.indexOf(parsed.origin) !== -1;
+  }
+
   function maskEmail(email) {
     var value = String(email || "");
     var at = value.indexOf("@");
@@ -73,13 +97,20 @@
   /* --------------------------------------------------------------- 설정 */
 
   function loadSettings() {
+    var defaultRelay = normalizeRelay(DEFAULTS.RELAY_URL || DEFAULT_RELAY);
+    if (!isAllowedRelay(defaultRelay)) defaultRelay = DEFAULT_RELAY;
     var settings = {
-      relayUrl: normalizeRelay(DEFAULTS.RELAY_URL || DEFAULT_RELAY),
+      relayUrl: defaultRelay,
       googleClientId: String(DEFAULTS.GOOGLE_CLIENT_ID || "").trim()
     };
+    var blockedRelay = "";
     var stored = readJSON(localStorage, SETTINGS_KEY);
     if (stored && typeof stored === "object") {
-      if (stored.relayUrl) settings.relayUrl = normalizeRelay(stored.relayUrl);
+      if (stored.relayUrl) {
+        var storedRelay = normalizeRelay(stored.relayUrl);
+        if (isAllowedRelay(storedRelay)) settings.relayUrl = storedRelay;
+        else blockedRelay = "stored";
+      }
       if (typeof stored.googleClientId === "string" && stored.googleClientId.trim()) {
         settings.googleClientId = stored.googleClientId.trim();
       }
@@ -87,14 +118,19 @@
     var params = new URLSearchParams(window.location.search);
     var fromUrl = false;
     if (params.get("relay")) {
-      settings.relayUrl = normalizeRelay(params.get("relay"));
-      fromUrl = true;
+      var paramRelay = normalizeRelay(params.get("relay"));
+      if (isAllowedRelay(paramRelay)) {
+        settings.relayUrl = paramRelay;
+        fromUrl = true;
+      } else {
+        blockedRelay = "url";
+      }
     }
     if (params.get("client_id")) {
       settings.googleClientId = params.get("client_id").trim();
       fromUrl = true;
     }
-    return { settings: settings, fromUrl: fromUrl };
+    return { settings: settings, fromUrl: fromUrl, blockedRelay: blockedRelay };
   }
 
   function persistSettings() {
@@ -140,6 +176,8 @@
         return "Google 로그인 토큰이 올바르지 않습니다.";
       case "email_not_allowed":
         return "허용되지 않은 계정입니다.";
+      case "allowlist_not_configured":
+        return "릴레이 서버에 ALLOWED_EMAILS가 설정되지 않아 로그인을 잠갔습니다.";
       case "rate_limited":
         return "요청이 너무 잦습니다.";
       case "not_found":
@@ -265,7 +303,9 @@
       var max = 160;
       element.style.height = Math.min(element.scrollHeight, max) + "px";
       element.style.overflowY = element.scrollHeight > max ? "auto" : "hidden";
-    }
+    },
+    isAllowedRelay: isAllowedRelay,
+    allowedRelayOrigins: ALLOWED_RELAY_ORIGINS.slice()
   };
 
   PM.createPoller = function (task, intervalMs) {
@@ -437,6 +477,14 @@
     var relay = normalizeRelay(els.settingsRelay.value);
     if (!isValidUrl(relay)) {
       toast("릴레이 주소 형식을 확인해 주세요.", "error");
+      els.settingsRelay.focus();
+      return;
+    }
+    if (!isAllowedRelay(relay)) {
+      toast(
+        "허용된 릴레이 주소가 아닙니다. " + ALLOWED_RELAY_ORIGINS.join(", ") + " 만 사용할 수 있습니다.",
+        "error"
+      );
       els.settingsRelay.focus();
       return;
     }
@@ -774,8 +822,6 @@
   function wireEvents() {
     if (els.accountButton) els.accountButton.addEventListener("click", openSettings);
     if (els.settingsButton) els.settingsButton.addEventListener("click", openSettings);
-    var gateSettings = byId("auth-settings-button");
-    if (gateSettings) gateSettings.addEventListener("click", openSettings);
 
     if (els.settingsClose) els.settingsClose.addEventListener("click", closeSettings);
     if (els.settingsForm) els.settingsForm.addEventListener("submit", saveSettings);
@@ -846,6 +892,12 @@
 
     var loaded = loadSettings();
     state.settings = loaded.settings;
+    if (loaded.blockedRelay) {
+      toast(
+        "허용되지 않은 릴레이 주소라 기본값(" + state.settings.relayUrl + ")을 사용합니다.",
+        "warn"
+      );
+    }
     if (loaded.fromUrl) {
       persistSettings();
       toast("주소 파라미터의 설정을 적용했습니다");
@@ -878,6 +930,8 @@
     api: api,
     switchView: switchView,
     signOut: signOut,
-    openSettings: openSettings
+    openSettings: openSettings,
+    isAllowedRelay: isAllowedRelay,
+    allowedRelayOrigins: ALLOWED_RELAY_ORIGINS.slice()
   };
 })();

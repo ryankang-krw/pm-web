@@ -110,16 +110,20 @@ if (!missingRefs.length) pass("JS가 참조하는 id " + referenced.size + "개 
 else fail("JS가 참조하지만 HTML에 없는 id: " + missingRefs.join(", "));
 
 const assetProblems = [];
+// 캐시 무효화용 ?v= 쿼리는 파일 경로와 별개로 봅니다.
+function withoutQuery(ref) {
+  return String(ref || "").split("?")[0];
+}
 doc.querySelectorAll("script[src], link[href]").forEach(function (el) {
   const ref = el.getAttribute("src") || el.getAttribute("href");
   if (!ref || /^(https?:|data:)/.test(ref)) return;
-  if (!fs.existsSync(path.join(ROOT, ref))) assetProblems.push(ref);
+  if (!fs.existsSync(path.join(ROOT, withoutQuery(ref)))) assetProblems.push(ref);
 });
 if (!assetProblems.length) pass("로컬 스크립트/스타일 경로 확인");
 else fail("없는 로컬 파일 참조: " + assetProblems.join(", "));
 
 const scriptOrder = Array.prototype.map.call(doc.querySelectorAll("script[src]"), function (el) {
-  return el.getAttribute("src");
+  return withoutQuery(el.getAttribute("src"));
 });
 const expectedOrder = SCRIPTS.slice();
 if (JSON.stringify(scriptOrder) === JSON.stringify(expectedOrder)) pass("스크립트 로드 순서 정상");
@@ -159,7 +163,8 @@ const RULES = [
   { name: "비밀키 PEM", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   { name: "JWT 형식 토큰", re: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
   { name: "휴대전화 번호", re: /01[016789][-\s]?\d{3,4}[-\s]?\d{4}/ },
-  { name: "이메일 주소", re: /[A-Za-z0-9._%+-]+@(?!(?:example\.(?:com|invalid)|localhost|.*googleusercontent\.com))[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
+  // 이메일 주소: example.com·invalid·localhost·릴레이 호스트는 제외
+  { name: "이메일 주소", re: /[A-Za-z0-9._%+-]+@(?!(?:example\.(?:com|invalid)|localhost|.*googleusercontent\.com|.*onrender\.com))[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
   { name: "실명(사용자)", re: new RegExp("\\uAC15\\uB828\\uC6B0|kang" + "lyeonu") },
   { name: "Bearer 토큰 값", re: /Bearer\s+[A-Za-z0-9._-]{20,}/ }
 ];

@@ -85,13 +85,21 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 
 ### 3. 릴레이 서버 주소
 
-기본값은 `https://pm-4zqv.onrender.com` 입니다. 바꾸려면:
+릴레이 서버는 `assets/app.js`의 `ALLOWED_RELAY_ORIGINS` 허용 목록에 있는 주소만 허용합니다.
+지금은 `https://pm-4zqv.onrender.com` 하나입니다.
 
-- 오른쪽 위 **⚙ 설정 → 릴레이 서버 주소**에서 변경
-- 또는 주소 파라미터 `?relay=https://내-서버.onrender.com`
+- 허용 목록 밖 주소를 **설정 → 릴레이 서버 주소**에 넣으면 오류 토스트가 뜨고 저장되지 않습니다.
+- `?relay=` 주소 파라미터도 허용 목록 안의 주소만 적용되고, 밖이면 기본값으로 돌아갑니다.
+- localStorage에 예전에 저장된 주소가 허용 목록 밖이면 무시하고 기본값을 씁니다.
+- 다른 서버를 쓰려면 `ALLOWED_RELAY_ORIGINS`에 그 출처(스킴+호스트+포트)를 추가해 배포해야 합니다.
 
-서버 쪽 Render 환경변수에 `GOOGLE_CLIENT_ID`, `SESSION_SECRET`이 설정되어 있어야 로그인이 됩니다
-(설정이 없으면 `POST /api/auth/google`이 503 `session_not_configured`를 돌려주고, 화면에 그 안내가 표시됩니다).
+`index.html`의 `<head>`에는 Content-Security-Policy meta 태그가 있어 스크립트·연결·프레임 출처를
+`'self'`, `https://accounts.google.com`, `https://pm-4zqv.onrender.com` 등으로 제한합니다.
+새 외부 출처를 쓰려면 CSP에도 함께 넣어야 합니다.
+
+서버 쪽 Render 환경변수에 `GOOGLE_CLIENT_ID`, `SESSION_SECRET`, `ALLOWED_EMAILS`가 설정되어 있어야
+로그인이 됩니다(설정이 없으면 `POST /api/auth/google`이 503 `session_not_configured` 또는
+`allowlist_not_configured`를 돌려주고, 화면에 그 안내가 표시됩니다).
 서버의 CORS 허용 목록에 이 사이트의 출처가 포함되어야 합니다.
 
 ### 4. GitHub Pages

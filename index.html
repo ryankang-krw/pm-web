@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: https://accounts.google.com https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://pm-4zqv.onrender.com https://accounts.google.com https://oauth2.googleapis.com; frame-src https://accounts.google.com; form-action 'self' https://accounts.google.com; manifest-src 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="light" />
   <meta name="referrer" content="no-referrer" />
@@ -9,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20261213-1" />
+  <link rel="stylesheet" href="assets/styles.css?v=20261213-2" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -211,7 +212,7 @@
         <label for="settings-relay">릴레이 서버 주소</label>
         <input id="settings-relay" type="url" inputmode="url" autocomplete="off" spellcheck="false"
                placeholder="https://pm-4zqv.onrender.com" />
-        <p class="field-help">Render에 배포한 백엔드 주소입니다. 주소만 바꾸면 다른 서버로 연결됩니다. (<code>?relay=</code> 주소 파라미터로도 지정할 수 있어요.)</p>
+        <p class="field-help">이 대시보드가 연결할 수 있는 릴레이 서버는 <code>https://pm-4zqv.onrender.com</code> 하나뿐입니다. 다른 주소는 저장되지 않고, <code>?relay=</code> 주소 파라미터로 다른 서버를 지정할 수도 없습니다.</p>
       </div>
 
       <div class="field">
@@ -246,10 +247,10 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20261213-1"></script>
-  <script src="assets/chat.js?v=20261213-1"></script>
-  <script src="assets/dashboard.js?v=20261213-1"></script>
-  <script src="assets/agent-chat.js?v=20261213-1"></script>
-  <script src="assets/app.js?v=20261213-1"></script>
+  <script src="assets/config.js?v=20261213-2"></script>
+  <script src="assets/chat.js?v=20261213-2"></script>
+  <script src="assets/dashboard.js?v=20261213-2"></script>
+  <script src="assets/agent-chat.js?v=20261213-2"></script>
+  <script src="assets/app.js?v=20261213-2"></script>
 </body>
 </html>

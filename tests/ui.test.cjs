@@ -64,7 +64,7 @@ function fire(win, element, name) {
 async function createEnv(config) {
   const cfg = config || {};
   const dom = new JSDOM(HTML, {
-    url: "https://example.github.io/pm-web/",
+    url: cfg.url || "https://example.github.io/pm-web/",
     runScripts: "outside-only",
     pretendToBeVisual: true
   });
@@ -464,18 +464,147 @@ async function test(name, fn) {
     }
   });
 
-  await test("설정 저장: 릴레이 주소를 정규화해 저장한다", async function () {
+  await test("설정 저장: 허용된 릴레이 주소는 정규화해 저장한다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
       env.doc.getElementById("settings-button").click();
       await wait(10);
       const relay = env.doc.getElementById("settings-relay");
-      relay.value = "relay.example.com";
+      relay.value = "pm-4zqv.onrender.com/";
       submit(win, env.doc.getElementById("settings-form"));
       await wait(20);
       const stored = JSON.parse(win.localStorage.getItem(SETTINGS_KEY) || "{}");
-      assert.strictEqual(stored.relayUrl, "https://relay.example.com", "https:// 가 붙고 끝 슬래시가 정리되어야 합니다");
+      assert.strictEqual(stored.relayUrl, "https://pm-4zqv.onrender.com", "https:// 가 붙고 끝 슬래시가 정리되어야 합니다");
+      assert.strictEqual(win.PM.app.state.settings.relayUrl, "https://pm-4zqv.onrender.com");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("설정 저장: 허용 목록 밖 릴레이 주소는 오류 토스트로 거부한다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.doc.getElementById("settings-button").click();
+      await wait(10);
+      const relay = env.doc.getElementById("settings-relay");
+      relay.value = "https://evil.example";
+      submit(win, env.doc.getElementById("settings-form"));
+      await wait(20);
+
+      const stored = JSON.parse(win.localStorage.getItem(SETTINGS_KEY) || "{}");
+      assert.notStrictEqual(stored.relayUrl, "https://evil.example", "허용 목록 밖 주소를 저장하면 안 됩니다");
+      assert.strictEqual(
+        win.PM.app.state.settings.relayUrl,
+        "https://pm-4zqv.onrender.com",
+        "사용 중인 릴레이 주소는 그대로여야 합니다"
+      );
+      assert.ok(
+        env.doc.getElementById("toasts").textContent.indexOf("허용된 릴레이 주소가 아닙니다") !== -1,
+        "거부 안내 토스트가 있어야 합니다"
+      );
+      assert.strictEqual(
+        env.doc.getElementById("settings-dialog").open,
+        true,
+        "거부되었으면 설정 창이 닫히지 않아야 합니다"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("주소 파라미터 ?relay=: 허용된 주소만 적용하고 저장한다", async function () {
+    const env = await createEnv({ url: "https://example.github.io/pm-web/?relay=pm-4zqv.onrender.com" });
+    try {
+      assert.strictEqual(env.win.PM.app.state.settings.relayUrl, "https://pm-4zqv.onrender.com");
+      const stored = JSON.parse(env.win.localStorage.getItem(SETTINGS_KEY) || "{}");
+      assert.strictEqual(stored.relayUrl, "https://pm-4zqv.onrender.com");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("주소 파라미터 ?relay=: 허용 목록 밖 주소는 무시하고 기본값으로 돌린다", async function () {
+    const env = await createEnv({ url: "https://example.github.io/pm-web/?relay=https://evil.example" });
+    try {
+      assert.strictEqual(
+        env.win.PM.app.state.settings.relayUrl,
+        "https://pm-4zqv.onrender.com",
+        "허용 목록 밖 주소는 기본값으로 대체되어야 합니다"
+      );
+      const stored = JSON.parse(env.win.localStorage.getItem(SETTINGS_KEY) || "{}");
+      assert.notStrictEqual(stored.relayUrl, "https://evil.example", "차단된 주소를 저장하면 안 됩니다");
+      assert.ok(
+        env.doc.getElementById("toasts").textContent.indexOf("허용되지 않은 릴레이 주소") !== -1,
+        "차단 안내 토스트가 있어야 합니다"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("저장된 릴레이 주소가 허용 목록 밖이면 기본값으로 대체한다", async function () {
+    const env = await createEnv({ settings: { relayUrl: "https://evil.example" } });
+    try {
+      assert.strictEqual(env.win.PM.app.state.settings.relayUrl, "https://pm-4zqv.onrender.com");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("isAllowedRelay: 출처가 정확히 같을 때만 통과한다", async function () {
+    const env = await createEnv();
+    try {
+      const allow = env.win.PM.util.isAllowedRelay;
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com"), true);
+      assert.strictEqual(allow("pm-4zqv.onrender.com"), true, "스킴이 없으면 https 로 해석합니다");
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com/"), true);
+      assert.strictEqual(allow("http://pm-4zqv.onrender.com"), false, "http 는 허용하지 않습니다");
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com/api"), false, "경로가 붙은 주소는 거부합니다");
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com?x=1"), false);
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com#x"), false);
+      assert.strictEqual(allow("https://u:p@pm-4zqv.onrender.com"), false, "사용자 정보가 붙은 주소는 거부합니다");
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com:8443"), false, "다른 포트는 거부합니다");
+      assert.strictEqual(allow("https://pm-4zqv.onrender.com.evil.example"), false, "접미사로 붙인 주소는 거부합니다");
+      assert.strictEqual(allow("https://evil.example"), false);
+      assert.strictEqual(allow(""), false);
+      assert.strictEqual(
+        JSON.stringify(env.win.PM.app.allowedRelayOrigins),
+        JSON.stringify(["https://pm-4zqv.onrender.com"]),
+        "허용 출처 목록은 릴레이 하나뿐이어야 합니다"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("index.html: CSP 가 스크립트·연결·프레임 출처를 제한한다", async function () {
+    const env = await createEnv();
+    try {
+      const meta = env.doc.querySelector('meta[http-equiv="Content-Security-Policy"]');
+      assert.ok(meta, "CSP meta 태그가 없습니다");
+      const csp = meta.getAttribute("content");
+      assert.ok(/default-src 'self'/.test(csp), "default-src 'self' 가 필요합니다");
+      assert.ok(/object-src 'none'/.test(csp), "object-src 'none' 이 필요합니다");
+      assert.ok(/base-uri 'self'/.test(csp), "base-uri 'self' 가 필요합니다");
+      assert.ok(/script-src [^;]*'self'/.test(csp), "script-src 에 'self' 가 필요합니다");
+      assert.ok(/script-src [^;]*https:\/\/accounts\.google\.com/.test(csp), "Google Sign-In 스크립트 출처가 필요합니다");
+      assert.ok(/connect-src [^;]*https:\/\/pm-4zqv\.onrender\.com/.test(csp), "릴레이 출처가 connect-src 에 있어야 합니다");
+      assert.ok(/connect-src [^;]*https:\/\/accounts\.google\.com/.test(csp), "Google 로그인 출처가 connect-src 에 있어야 합니다");
+      assert.ok(/frame-src [^;]*https:\/\/accounts\.google\.com/.test(csp), "Google 로그인 iframe 출처가 필요합니다");
+      assert.ok(/img-src [^;]*data:/.test(csp), "data: 파비콘을 위해 img-src 에 data: 가 필요합니다");
+      assert.ok(!/unsafe-eval/.test(csp), "unsafe-eval 을 넣으면 안 됩니다");
+      /* CSP 는 'self' 로 두어야 하며 다른 릴레이를 허용하면 안 됩니다 */
+      const connect = csp.split(";").map(function (part) { return part.trim(); }).filter(function (part) {
+        return part.indexOf("connect-src") === 0;
+      })[0];
+      const hosts = connect.split(/\s+/).filter(function (token) { return token.indexOf("http") === 0; });
+      assert.deepStrictEqual(hosts.slice().sort(), [
+        "https://accounts.google.com",
+        "https://oauth2.googleapis.com",
+        "https://pm-4zqv.onrender.com"
+      ]);
     } finally {
       env.win.close();
     }
