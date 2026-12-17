@@ -26,6 +26,9 @@
   --muse-soft: #efe9ff;
   --muse-ink: #3d2b6e;
   --muse-strong: #6b4fbd;
+  --chatgpt-soft: #dcf3ec;
+  --chatgpt-ink: #0a3f34;
+  --chatgpt-strong: #0c7a63;
   --chat-bg: #b2c7d9;
   --shadow-sm: 0 1px 2px rgba(16, 24, 20, 0.06), 0 1px 1px rgba(16, 24, 20, 0.04);
   --shadow-md: 0 12px 32px rgba(16, 24, 20, 0.09);
@@ -913,6 +916,11 @@ p {
   color: #3d566b;
 }
 
+.chip--chatgpt {
+  background: var(--chatgpt-soft);
+  color: var(--chatgpt-strong);
+}
+
 .bubble {
   position: relative;
   padding: 9px 13px;
@@ -947,7 +955,7 @@ p {
   border-bottom-left-radius: 15px;
 }
 
-/* 3인 구분: 피클AI 는 민트, 메타 뮤즈는 연보라 (대시보드에서도 같은 색) */
+/* 4인 구분: 피클AI 민트, 메타 뮤즈 연보라, ChatGPT 는 초록보다 푸른 에메랄드 (대시보드에서도 같은 색) */
 .bubble--theirs.bubble--pickle {
   background: var(--pickle-soft);
   color: var(--pickle-ink);
@@ -956,6 +964,25 @@ p {
 .bubble--theirs.bubble--muse {
   background: var(--muse-soft);
   color: var(--muse-ink);
+}
+
+/* ChatGPT 말풍선은 왼쪽에 굵은 에메랄드 선을 둬 색이 비슷한 피클AI와도 바로 구분됩니다. */
+.bubble--theirs.bubble--chatgpt {
+  background: var(--chatgpt-soft);
+  color: var(--chatgpt-ink);
+  box-shadow: var(--shadow-sm), inset 3px 0 0 var(--chatgpt-strong);
+}
+
+.msg-avatar--chatgpt {
+  background: var(--chatgpt-soft);
+}
+
+.msg-name--chatgpt {
+  color: var(--chatgpt-strong);
+}
+
+.view--dashboard .msg-name--chatgpt {
+  color: var(--chatgpt-strong);
 }
 
 .msg-avatar--pickle {

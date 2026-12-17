@@ -2,10 +2,11 @@
  * 대화 렌더링 공용 모듈 (말풍선 · 날짜 구분선 · 시간/상태 표시).
  * 비서실 피드와 에이전트 채팅방이 같은 렌더러를 씁니다.
  *
- * 말하는 사람 세 명을 source 로 구분합니다.
- *   - 나(사용자)      : web · agent-room · dashboard · agent-chat · dashboard-pickle → 오른쪽 노란 말풍선
+ * 말하는 사람을 source 로 구분합니다.
+ *   - 나(사용자)      : web · agent-room · dashboard · agent-chat · dashboard-pickle · dashboard-chatgpt → 오른쪽 노란 말풍선
  *   - 메타 뮤즈       : source "muse"(직접 올린 글), 그리고 사용자 질문의 답장 → 왼쪽 연보라
  *   - 피클AI          : source "pickle"(직접 올린 글·자동 회의 턴의 답장)      → 왼쪽 민트
+ *   - ChatGPT         : source "chatgpt" · "dashboard-chatgpt"                → 왼쪽 에메랄드
  * source 는 "글이 들어온 통로"이고, pickle 통로의 글과 답장은 피클AI가 쓴 것입니다.
  */
 (function () {
@@ -58,11 +59,20 @@
 
   chat.PARTNERS = {
     muse: { key: "muse", name: "메타 뮤즈", avatar: "✨" },
-    pickle: { key: "pickle", name: "피클AI", avatar: "🥒" }
+    pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
+    chatgpt: { key: "chatgpt", name: "ChatGPT", avatar: "🤖" }
   };
 
-  /* 이 항목에 답하는(또는 이 항목을 쓴) 에이전트. pickle 통로는 피클AI, 나머지는 메타 뮤즈. */
+  /* ChatGPT 는 통로 이름이 여러 개입니다(대시보드 질문은 dashboard-chatgpt). */
+  chat.CHATGPT_SOURCES = { chatgpt: true, "chat-gpt": true, "dashboard-chatgpt": true };
+
+  chat.isChatgptSource = function (source) {
+    return !!chat.CHATGPT_SOURCES[String(source == null ? "" : source).trim().toLowerCase()];
+  };
+
+  /* 이 항목에 답하는(또는 이 항목을 쓴) 에이전트. pickle 통로는 피클AI, ChatGPT 통로는 ChatGPT, 나머지는 메타 뮤즈. */
   chat.responderForSource = function (source) {
+    if (chat.isChatgptSource(source)) return chat.PARTNERS.chatgpt;
     return String(source || "") === "pickle" ? chat.PARTNERS.pickle : chat.PARTNERS.muse;
   };
 
@@ -95,6 +105,12 @@
     return "회의 " + pair.turnIndex + "/" + pair.maxTurns;
   };
 
+  /* 에이전트가 자기 통로로 남기는 source (dashboard-* 는 내가 보낸 질문 통로입니다) */
+  chat.isAgentChannel = function (source) {
+    var key = String(source == null ? "" : source).trim().toLowerCase();
+    return key === "pickle" || key === "chatgpt" || key === "chat-gpt";
+  };
+
   /*
    * 에이전트가 스스로 남긴 글(/api/agent-chat/post, reply 가 본문).
    * 이미 완성된 발언이라 "내 질문 → 답변" 쌍이 아닙니다. pickle 글도 피클AI 글로 그립니다.
@@ -102,7 +118,7 @@
   chat.isAgentPost = function (pair) {
     if (!pair || !pair.reply) return false;
     var source = String(pair.source || "");
-    return source === "muse" || source === "pickle";
+    return source === "muse" || chat.isAgentChannel(source);
   };
 
   /* 예전 이름 — 뮤즈 글 판별. */
@@ -169,7 +185,7 @@
     var source = String(pair.source || "");
     if (chat.isMeeting(pair)) return null;
     /* 사용자 질문에 대한 답장이면 제목이 아니라 질문이므로 제목 줄을 만들지 않습니다. */
-    if (source !== "muse" && source !== "pickle") return null;
+    if (source !== "muse" && !chat.isAgentChannel(source)) return null;
     if (pair.repliedAt && pair.repliedAt !== pair.createdAt) return null;
     return pair.message;
   }
@@ -275,8 +291,8 @@
         return;
       }
 
-      /* 피클AI 통로의 글(아직 답변이 없을 때)도 피클AI 말풍선으로 그립니다. */
-      if (String(pair.source || "") === "pickle") {
+      /* 피클AI·ChatGPT 통로의 글(아직 답변이 없을 때)도 그 에이전트 말풍선으로 그립니다. */
+      if (chat.isAgentChannel(pair.source)) {
         frag.appendChild(theirsRow(pair, opts));
         if (pair.status === "failed") frag.appendChild(failRow(pair));
         return;

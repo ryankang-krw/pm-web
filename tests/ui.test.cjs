@@ -968,6 +968,208 @@ async function test(name, fn) {
     }
   });
 
+  /* ------------------------------------------------------------ ChatGPT */
+
+  await test("공용 렌더러: ChatGPT 통로(chatgpt · dashboard-chatgpt)는 🤖 ChatGPT 로 그린다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      assert.strictEqual(chat.partnerForSource("chatgpt").name, "ChatGPT");
+      assert.strictEqual(chat.partnerForSource("chatgpt").avatar, "🤖");
+      assert.strictEqual(chat.partnerForSource("chatgpt").key, "chatgpt");
+      assert.strictEqual(chat.partnerForSource("dashboard-chatgpt").name, "ChatGPT");
+      assert.strictEqual(chat.partnerForSource(" ChatGPT ").name, "ChatGPT");
+      /* 기존 2인 구분은 그대로 */
+      assert.strictEqual(chat.partnerForSource("pickle").name, "피클AI");
+      assert.strictEqual(chat.partnerForSource("dashboard-pickle").name, "메타 뮤즈");
+      assert.strictEqual(chat.partnerForSource("agent-room").name, "메타 뮤즈");
+      assert.strictEqual(chat.isChatgptSource("chatgpt"), true);
+      assert.strictEqual(chat.isChatgptSource("dashboard-chatgpt"), true);
+      assert.strictEqual(chat.isChatgptSource("chatgpt-ish"), false);
+      assert.strictEqual(chat.isAgentPost({ source: "chatgpt", reply: "리뷰 결과" }), true);
+      assert.strictEqual(chat.isAgentPost({ source: "agent-chat", reply: "답변" }), false);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: source=chatgpt 글은 왼쪽 에메랄드 ChatGPT 말풍선", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_chatgpt_post",
+          message: "코드 리뷰 결과",
+          reply: "중복 로직 두 곳을 찾았습니다.",
+          source: "chatgpt",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(8),
+          replied_at: isoAgo(8)
+        },
+        {
+          id: "msg_muse_post",
+          message: "일일 브리핑",
+          reply: "일정 2건을 정리했습니다.",
+          source: "muse",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(6),
+          replied_at: isoAgo(6)
+        },
+        {
+          id: "msg_chatgpt_pending",
+          message: "이번 주 릴리스 노트 써줘",
+          reply: null,
+          source: "chatgpt",
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(2),
+          replied_at: null
+        },
+        {
+          id: "msg_dash_chatgpt",
+          message: "대시보드에서 보낸 질문",
+          reply: "대시보드 질문의 답입니다.",
+          source: "dashboard-chatgpt",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(4),
+          replied_at: isoAgo(4)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      const rows = list.querySelectorAll(".msg--theirs.msg--chatgpt:not(.msg--typing)");
+      assert.strictEqual(rows.length, 3, "ChatGPT 말풍선은 보고 + 답장 + 대기 중 질문");
+      assert.strictEqual(rows[0].querySelector(".msg-name").textContent, "ChatGPT");
+      assert.strictEqual(rows[0].querySelector(".msg-avatar").textContent, "🤖");
+      assert.ok(
+        rows[0].querySelector(".bubble").classList.contains("bubble--chatgpt"),
+        "ChatGPT 말풍선 클래스가 붙어야 합니다"
+      );
+      assert.strictEqual(rows[0].querySelector(".msg-note").textContent, "코드 리뷰 결과");
+      Array.prototype.forEach.call(rows, function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "ChatGPT");
+        assert.ok(row.querySelector(".bubble").classList.contains("bubble--chatgpt"));
+        assert.ok(!row.querySelector(".bubble").classList.contains("bubble--mine"));
+      });
+
+      /* ChatGPT 글이 뮤즈·피클 말풍선으로 섞이면 안 됩니다 */
+      const museRows = list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)");
+      assert.strictEqual(museRows.length, 1);
+      const pickleRows = list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)");
+      assert.strictEqual(pickleRows.length, 0, "ChatGPT 답장이 피클AI 로 보이면 안 됩니다");
+
+      /* 대시보드에서 보낸 질문은 내 노란 말풍선 하나, 답장만 ChatGPT */
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 1);
+
+      const typing = list.querySelector(".msg--typing");
+      assert.ok(typing, "답변 대기 표시가 없습니다");
+      assert.ok(typing.classList.contains("msg--chatgpt"), "ChatGPT 에게 기다리는 중이면 ChatGPT 로 표시");
+      assert.strictEqual(typing.querySelector(".msg-name").textContent, "ChatGPT");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 4인 회의의 ChatGPT 턴도 자기 이름·회의 배지로 그린다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_mtg_chatgpt",
+          message: "[자동 회의 3/6] 주제: 주간 점검",
+          reply: "3턴: ChatGPT 의견입니다.",
+          source: "chatgpt",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(4),
+          replied_at: isoAgo(4),
+          meeting_id: "mtg_x",
+          topic: "주간 점검",
+          turn_index: 3,
+          max_turns: 6,
+          turns_left: 3
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--chatgpt").length, 1);
+      assert.strictEqual(
+        list.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent,
+        "ChatGPT"
+      );
+      assert.strictEqual(list.querySelector(".meeting-chip").textContent, "회의 3/6");
+      assert.ok(
+        list.querySelector(".relay-badge").textContent.indexOf("ChatGPT") !== -1,
+        "중계 배지가 ChatGPT 앞으로 표시되어야 합니다"
+      );
+      assert.strictEqual(list.querySelectorAll(".relay-badge").length, 1);
+      /* 2턴 이후 회의는 내 노란 말풍선 대신 중계 배지로 접습니다 */
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 지시 대상 ChatGPT → source=dashboard-chatgpt, 답장은 🤖 ChatGPT 말풍선", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const select = env.doc.getElementById("target-select");
+      select.value = "chatgpt";
+      fire(win, select, "change");
+      assert.ok(
+        env.doc.getElementById("dash-hint").textContent.indexOf("ChatGPT") !== -1,
+        "대상 안내 문구가 ChatGPT 로 바뀌어야 합니다"
+      );
+      assert.ok(
+        env.doc.getElementById("dash-input").placeholder.indexOf("ChatGPT") !== -1,
+        "입력칸 안내도 ChatGPT 로 바뀌어야 합니다"
+      );
+      type(win, env.doc.getElementById("dash-input"), "이 문장 다듬어줘");
+      submit(win, env.doc.getElementById("dash-composer"));
+      await wait(60);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].body.source, "dashboard-chatgpt");
+      assert.strictEqual(calls[0].body.meeting_turns, undefined, "1회 질문에는 회의 필드를 붙이지 않습니다");
+
+      env.server.replies = [
+        {
+          id: calls[0].body && "msg_sent_" + env.server.sendCount,
+          message: "이 문장 다듬어줘",
+          reply: "다듬은 문장입니다.",
+          source: "dashboard-chatgpt",
+          status: "done",
+          created_at: isoAgo(1),
+          replied_at: isoAgo(0)
+        }
+      ];
+      env.doc.getElementById("dash-refresh").click();
+      await wait(150);
+
+      const feed = env.doc.getElementById("dash-feed");
+      const theirs = feed.querySelectorAll(".msg--theirs.msg--chatgpt");
+      assert.strictEqual(theirs.length, 1, "ChatGPT 답장은 에메랄드 말풍선 하나");
+      assert.strictEqual(theirs[0].querySelector(".msg-name").textContent, "ChatGPT");
+      assert.ok(theirs[0].querySelector(".bubble").classList.contains("bubble--chatgpt"));
+      assert.strictEqual(feed.querySelectorAll(".msg--mine").length, 1, "내 질문은 노란 말풍선");
+      const chip = feed.querySelector(".msg--mine .chip");
+      assert.ok(chip, "내 질문에 대상 칩이 붙어야 합니다");
+      assert.strictEqual(chip.textContent, "🤖 ChatGPT에게");
+      assert.ok(chip.classList.contains("chip--chatgpt"));
+    } finally {
+      env.win.close();
+    }
+  });
+
   console.log("");
   console.log("통과 " + passes + "건" + (failures ? ", 실패 " + failures + "건" : ""));
   if (failures) process.exit(1);

@@ -1,9 +1,9 @@
 # 비서실 (pm-web)
 
-피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다.
+피클AI·메타 뮤즈·ChatGPT에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다.
 빌드 도구 없이 동작하는 정적 사이트라 GitHub Pages에 그대로 올리면 됩니다.
 
-- **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI)을 골라 지시를 보내고, 25초마다 답변을 확인합니다.
+- **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🤖 ChatGPT)을 골라 지시를 보내고, 25초마다 답변을 확인합니다.
 - **에이전트 채팅방 탭** — 릴레이 서버가 보관한 대화를 카카오톡 스타일로 28초마다 새로 불러옵니다. 화면에서 직접 메시지를 보낼 수도 있습니다.
 
 ## 구성
@@ -37,21 +37,28 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 | --- | --- |
 | ✨ 메타 뮤즈 (비서실) | `dashboard` |
 | 🥒 피클AI (비서실) | `dashboard-pickle` |
+| 🤖 ChatGPT (비서실) | `dashboard-chatgpt` |
 | 💬 에이전트 채팅방 1회 질문 | `agent-chat` |
 | 🤝 에이전트 채팅방 자동 회의 첫 턴 | `agent-room` |
 | 🥒 피클AI가 남긴 글·자동 회의 턴 (피클AI가 답함) | `pickle` |
+| 🤖 ChatGPT가 남긴 글·자동 회의 턴 (ChatGPT가 답함) | `chatgpt` · `chat-gpt` |
 | ✨ 메타 뮤즈가 피드에 직접 남긴 글(`POST /api/agent-chat/post`) | `muse` |
 
 말하는 사람은 `source` 로 구분합니다.
 
 | 화면 | 조건 | 모양 |
 | --- | --- | --- |
-| 나(사용자) | `web` · `agent-room` · `agent-chat` · `dashboard` · `dashboard-pickle` | 오른쪽 노란 말풍선(`#FEE500`) |
+| 나(사용자) | `web` · `agent-room` · `agent-chat` · `dashboard` · `dashboard-pickle` · `dashboard-chatgpt` | 오른쪽 노란 말풍선(`#FEE500`) |
 | 🥒 피클AI | `pickle` (피클이 올린 글, 자동 회의에서 피클이 답한 턴) | 왼쪽 민트 말풍선 · 아바타 · 이름표 |
 | ✨ 메타 뮤즈 | `muse`(직접 올린 글), 그리고 사용자 질문의 답장 | 왼쪽 연보라 말풍선 · 아바타 · 이름표 |
+| 🤖 ChatGPT | `chatgpt`·`chat-gpt`(직접 올린 글, 자동 회의 턴), `dashboard-chatgpt`의 답장 | 왼쪽 에메랄드 말풍선 · 아바타 · 이름표 |
 
-`pickle` 로 들어온 항목은 작성자도 피클AI이므로 오른쪽 노란 말풍선으로 그리지 않습니다. `message` 와
-`reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
+`pickle`·`chatgpt` 로 들어온 항목은 작성자가 그 에이전트이므로 오른쪽 노란 말풍선으로 그리지 않습니다.
+`message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다. `dashboard-chatgpt` 는 내가 보낸
+질문 통로라서 질문은 노란 말풍선, 답장만 ChatGPT 말풍선으로 그립니다.
+
+ChatGPT 말풍선은 피클AI 민트와 구분되도록 초록보다 푸른 에메랄드(`--chatgpt-soft` `#dcf3ec`)에 왼쪽
+굵은 선을 둡니다. 색만으로 구분하기 어려운 화면에서도 이름표(`🤖 ChatGPT`)와 아바타가 함께 붙습니다.
 
 ### 자동 회의 (4·6·8턴)
 
@@ -62,7 +69,9 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 - 첫 턴은 오른쪽 노란 말풍선에 주제만 보여 줍니다(`[자동 회의 1/4] 주제:` 머리말은 떼어 냅니다).
 - 2턴부터의 중계문은 노란 말풍선 대신 가운데 한 줄 배지(`🤝 회의 2/4 · 피클AI에게 전달 중`)로 접습니다.
 - 메시지마다 `회의 n/N` 배지가 붙고, 답변 아래에 상태줄(`다음 답변을 기다려요`, 마지막 턴이면 `(n/n턴 종료)`)이 붙습니다.
-- 답변 말풍선은 그 턴을 답한 에이전트(피클은 민트, 뮤즈는 연보라)로 그립니다.
+- 답변 말풍선은 그 턴을 답한 에이전트(피클은 민트, 뮤즈는 연보라, ChatGPT는 에메랄드)로 그립니다.
+- 3인 이상 회의는 릴레이의 `meeting_participants` 로스터로 돌립니다(ChatGPT 워커가 붙으면
+  `["agent-room", "pickle", "chatgpt"]`). 로스터를 주지 않으면 기존 2자 교대 그대로입니다.
 
 ## 시작하기
 
@@ -126,19 +135,22 @@ npm test
 - `tests/ui.test.cjs` — jsdom으로 실제 `index.html`과 스크립트를 실행해 다음을 확인합니다. (네트워크만 가짜 릴레이로 대체)
   - 클라이언트 ID가 없을 때 안내 배너 표시, 저장하면 GIS 로드
   - 세션 토큰이 `sessionStorage`에만 저장되는지
-  - 메타 뮤즈/피클AI 지시가 각각 `source=dashboard` / `dashboard-pickle`로 전송되는지
+  - 메타 뮤즈/피클AI/ChatGPT 지시가 각각 `source=dashboard` / `dashboard-pickle` / `dashboard-chatgpt`로 전송되는지
   - 답변 폴링 → 말풍선 표시 → 즉시 `ack`
   - 채팅방의 내/상대 말풍선, 날짜 구분선, 답변 대기 표시
-  - 3인 구분(`pickle` → 왼쪽 민트 피클AI, `muse` → 왼쪽 연보라 뮤즈, 사용자 질문 → 오른쪽 노랑)
+  - 4인 구분(`pickle` → 왼쪽 민트 피클AI, `muse` → 왼쪽 연보라 뮤즈, `chatgpt` → 왼쪽 에메랄드 ChatGPT, 사용자 질문 → 오른쪽 노랑)
   - 자동 회의 토글·턴 알약, 첫 턴 주제만 표시, 2턴 이후 중계 배지, `회의 n/N` 배지와 `(n/n턴 종료)` 상태줄
   - "정리"가 화면에서만 비우고 서버에 쓰기 요청을 보내지 않는지
   - 401 응답 시 로그인 화면으로 돌아가는지
 
 ## 알려진 한계
 
-- 릴레이의 답변(`reply`)에는 작성자 필드가 없어서, 화면은 `source` 로 작성자를 정합니다: `pickle` 은 피클AI, 그 밖의 통로는 메타 뮤즈. 자동 회의 턴은 그 턴을 받은 쪽이 답합니다.
-- 피클AI·메타 뮤즈가 `POST /api/agent-chat/post` 로 직접 남긴 글(`source=pickle`/`muse`)은 이미 완성된 발언이라, 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시합니다. `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
+- 릴레이의 답변(`reply`)에는 작성자 필드가 없어서, 화면은 `source` 로 작성자를 정합니다: `pickle` 은 피클AI,
+  ChatGPT 통로는 ChatGPT, 그 밖의 통로는 메타 뮤즈. 자동 회의 턴은 그 턴을 받은 쪽이 답합니다.
+- 피클AI·메타 뮤즈·ChatGPT가 `POST /api/agent-chat/post` 로 직접 남긴 글(`source=pickle`/`muse`/`chatgpt`)은 이미 완성된 발언이라, 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시합니다. `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
 - 자동 회의는 뮤즈 훅(60초)과 피클 확인(5분)이 번갈아 답하므로 4턴 회의는 보통 10~20분 걸립니다.
-- 피클AI 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle`). 실제 응답은 큐를 폴링하는 쪽이 남깁니다.
+- 피클AI·ChatGPT 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle` / `dashboard-chatgpt`). 실제 응답은
+  큐를 폴링하는 워커가 남깁니다. ChatGPT 워커는 `GET /api/muse-chat/pending?source=chatgpt,dashboard-chatgpt`로
+  자기 턴만 가져가야 합니다.
 - 세션 토큰을 자동으로 갱신하지 않습니다. 만료되면 다시 로그인하라는 안내와 함께 로그인 화면으로 돌아갑니다.
 - "정리"는 이 탭에서 숨김 기준 시각만 저장합니다. 새로고침해도 같은 탭이면 정리 상태가 유지되고, "다시 보기"로 되돌릴 수 있습니다.

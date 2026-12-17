@@ -130,11 +130,44 @@ if (JSON.stringify(scriptOrder) === JSON.stringify(expectedOrder)) pass("스크�
 else fail("스크립트 순서가 다릅니다: " + scriptOrder.join(" → "));
 
 const pageText = doc.body.textContent || "";
-if (pageText.indexOf("피클AI") !== -1 && pageText.indexOf("메타 뮤즈") !== -1) {
-  pass("두 지시 대상(피클AI · 메타 뮤즈)이 화면에 표시됨");
+if (
+  pageText.indexOf("피클AI") !== -1 &&
+  pageText.indexOf("메타 뮤즈") !== -1 &&
+  pageText.indexOf("ChatGPT") !== -1
+) {
+  pass("세 지시 대상(피클AI · 메타 뮤즈 · ChatGPT)이 화면에 표시됨");
 } else {
   fail("지시 대상 이름이 화면에 없습니다");
 }
+
+const targets = Array.prototype.map.call(
+  doc.querySelectorAll("#target-select option"),
+  function (option) {
+    return { value: option.getAttribute("value"), label: option.textContent.trim() };
+  }
+);
+const expectedTargets = [
+  { value: "muse", label: "✨ 메타 뮤즈" },
+  { value: "pickle", label: "🥒 피클AI" },
+  { value: "chatgpt", label: "🤖 ChatGPT" }
+];
+if (JSON.stringify(targets) === JSON.stringify(expectedTargets)) {
+  pass("지시 대상 선택지 3개(메타 뮤즈 · 피클AI · ChatGPT)");
+} else {
+  fail("지시 대상 선택지가 다릅니다: " + JSON.stringify(targets));
+}
+
+const versions = [];
+doc.querySelectorAll('script[src], link[href]').forEach(function (el) {
+  const ref = el.getAttribute("src") || el.getAttribute("href");
+  if (!ref || /^(https?:|data:)/.test(ref)) return;
+  versions.push(ref);
+});
+const staleAsset = versions.filter(function (ref) {
+  return ref.indexOf("?v=") === -1;
+});
+if (!staleAsset.length) pass("모든 로컬 스크립트/스타일에 ?v= 캐시 무효화 값이 있음");
+else fail("?v= 없는 로컬 자산: " + staleAsset.join(", "));
 
 /* ------------------------------------------------- 3. 비밀값 · 개인정보 */
 section("[3] 비밀값 · 개인정보 스캔");
