@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20261217-3" />
+  <link rel="stylesheet" href="assets/styles.css?v=20261217-4" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -175,17 +175,28 @@
 
           <form id="agent-composer" class="composer composer--chat" novalidate>
             <div class="meeting-bar">
-              <div class="send-mode" role="group" aria-label="보내기 방식">
-                <button type="button" id="agent-mode-single" class="mode-pill is-active" aria-pressed="true">💬 1회 질문</button>
-                <button type="button" id="agent-mode-meeting" class="mode-pill" aria-pressed="false">🤝 자동 회의</button>
+              <div class="meeting-bar-main">
+                <div class="send-mode" role="group" aria-label="보내기 방식">
+                  <button type="button" id="agent-mode-single" class="mode-pill is-active" aria-pressed="true">💬 1회 질문</button>
+                  <button type="button" id="agent-mode-meeting" class="mode-pill" aria-pressed="false">🤝 자동 회의</button>
+                </div>
+                <div id="agent-turn-picker" class="turn-picker" role="group" aria-label="회의 턴 수" hidden>
+                  <button type="button" class="turn-pill is-active" data-turns="4" aria-pressed="true">4턴</button>
+                  <button type="button" class="turn-pill" data-turns="6" aria-pressed="false">6턴</button>
+                  <button type="button" class="turn-pill" data-turns="8" aria-pressed="false">8턴</button>
+                  <button type="button" id="agent-chatgpt-toggle" class="turn-pill turn-pill--chatgpt"
+                          aria-pressed="false" title="회의에 ChatGPT를 3번째 참가자로 넣습니다">🤖 ChatGPT 참여</button>
+                </div>
               </div>
-              <div id="agent-turn-picker" class="turn-picker" role="group" aria-label="회의 턴 수" hidden>
-                <button type="button" class="turn-pill is-active" data-turns="4" aria-pressed="true">4턴</button>
-                <button type="button" class="turn-pill" data-turns="6" aria-pressed="false">6턴</button>
-                <button type="button" class="turn-pill" data-turns="8" aria-pressed="false">8턴</button>
-                <button type="button" id="agent-chatgpt-toggle" class="turn-pill turn-pill--chatgpt"
-                        aria-pressed="false" title="회의에 ChatGPT를 3번째 참가자로 넣습니다">🤖 ChatGPT 참여</button>
-              </div>
+              <button type="button" id="agent-chatgpt-mode" class="chatgpt-mode-button"
+                      aria-pressed="false" aria-controls="agent-chatgpt-bar"
+                      title="켜면 입력한 글이 🤖 ChatGPT 이름으로 피드에 올라갑니다">🤖 ChatGPT로 보내기</button>
+            </div>
+            <div id="agent-chatgpt-bar" class="chatgpt-bar" hidden>
+              <label for="agent-chatgpt-target" class="chatgpt-bar-label">🤖 ChatGPT로 보낼 곳</label>
+              <select id="agent-chatgpt-target" class="chatgpt-select">
+                <option value="">새 글로 올리기 (피드에 남기기)</option>
+              </select>
             </div>
             <div class="composer-box">
               <label for="agent-input" class="sr-only">메시지</label>
@@ -250,11 +261,11 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20261217-3"></script>
-  <script src="assets/chat.js?v=20261217-3"></script>
-  <script src="assets/dashboard.js?v=20261217-3"></script>
-  <script src="assets/agent-chat.js?v=20261217-3"></script>
-  <script src="assets/app.js?v=20261217-3"></script>
-  <script src="assets/webmcp.js?v=20261217-3"></script>
+  <script src="assets/config.js?v=20261217-4"></script>
+  <script src="assets/chat.js?v=20261217-4"></script>
+  <script src="assets/dashboard.js?v=20261217-4"></script>
+  <script src="assets/agent-chat.js?v=20261217-4"></script>
+  <script src="assets/app.js?v=20261217-4"></script>
+  <script src="assets/webmcp.js?v=20261217-4"></script>
 </body>
 </html>

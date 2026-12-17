@@ -34,6 +34,8 @@
   var mode = "single";
   var turns = DEFAULT_TURNS;
   var withChatgpt = false;
+  /* 🤖 ChatGPT로 보내기 모드: 이 탭을 열 때마다 항상 꺼짐(일반 채팅)으로 시작합니다. */
+  var chatgptMode = false;
   var CHATGPT_ROSTER = ["agent-room", "pickle", "chatgpt"];
 
   function meetingHeader(count, topic) {
@@ -179,6 +181,7 @@
     els.updated.textContent = lastUpdatedAt ? "갱신 " + PM.chat.timeLabel(lastUpdatedAt) : "—";
     updateNotice();
     updateBadge(list);
+    renderChatgptTargets();
   }
 
   function updateBadge(list) {
@@ -206,9 +209,60 @@
     }
   }
 
+  function sendLabel(busy) {
+    if (busy) return "전송 중…";
+    return chatgptMode ? "🤖 ChatGPT로 등록" : "전송";
+  }
+
   function setSending(value) {
     els.send.disabled = value;
-    els.send.textContent = value ? "전송 중…" : "전송";
+    els.send.textContent = sendLabel(value);
+  }
+
+  /* 답장을 기다리는 ChatGPT 앞 항목(dashboard-chatgpt 포함)만 고릅니다. */
+  function pendingChatgptItems() {
+    return visibleServerItems().filter(function (item) {
+      return PM.chat.isChatgptSource(item.source) && !item.reply && item.status !== "failed";
+    });
+  }
+
+  function targetLabel(item) {
+    var label = PM.chat.stripMeetingHeader(item.topic || item.message) || item.message || item.id;
+    if (label.length > 40) label = label.slice(0, 40) + "…";
+    return "대기 중인 질문 · " + label;
+  }
+
+  /* 🤖 ChatGPT로 보내기 모드의 대상 선택지: 새 글 + 답장을 기다리는 ChatGPT 질문들 */
+  function renderChatgptTargets() {
+    if (!els.chatgptTarget) return;
+    var pending = pendingChatgptItems();
+    var signature = pending
+      .map(function (item) {
+        return item.id;
+      })
+      .join("|");
+    if (els.chatgptTarget.getAttribute("data-signature") === signature) return;
+    els.chatgptTarget.setAttribute("data-signature", signature);
+
+    var current = els.chatgptTarget.value;
+    els.chatgptTarget.textContent = "";
+
+    var fresh = document.createElement("option");
+    fresh.value = "";
+    fresh.textContent = "새 글로 올리기 (피드에 남기기)";
+    els.chatgptTarget.appendChild(fresh);
+
+    pending.forEach(function (item) {
+      var option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = targetLabel(item);
+      els.chatgptTarget.appendChild(option);
+    });
+
+    var keep = pending.some(function (item) {
+      return item.id === current;
+    });
+    els.chatgptTarget.value = keep ? current : "";
   }
 
   function updateCount() {
@@ -237,22 +291,47 @@
       });
     }
     if (els.chatgptToggle) {
-      var joined = meeting && withChatgpt;
+      var joined = meeting && withChatgpt && !chatgptMode;
       els.chatgptToggle.classList.toggle("is-active", joined);
       els.chatgptToggle.setAttribute("aria-pressed", joined ? "true" : "false");
+      els.chatgptToggle.disabled = chatgptMode;
     }
+    if (els.modeSingle) els.modeSingle.disabled = chatgptMode;
+    if (els.modeMeeting) els.modeMeeting.disabled = chatgptMode;
+    if (els.chatgptMode) {
+      els.chatgptMode.classList.toggle("is-active", chatgptMode);
+      els.chatgptMode.setAttribute("aria-pressed", chatgptMode ? "true" : "false");
+    }
+    if (els.form) els.form.classList.toggle("is-chatgpt", chatgptMode);
+    if (els.chatgptBar) els.chatgptBar.hidden = !chatgptMode;
     if (els.input) {
-      els.input.placeholder = meeting
-        ? "회의 주제를 입력하세요 · " + turns + "턴" + (withChatgpt ? " · 3인" : "")
-        : "메시지를 입력하세요";
+      els.input.placeholder = chatgptMode
+        ? "🤖 ChatGPT로 올릴 글을 입력하세요"
+        : meeting
+          ? "회의 주제를 입력하세요 · " + turns + "턴" + (withChatgpt ? " · 3인" : "")
+          : "메시지를 입력하세요";
     }
     if (els.hint) {
-      els.hint.textContent = meeting
-        ? withChatgpt
-          ? "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈 · 피클AI · ChatGPT가 돌아가며 답해요"
-          : "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈와 피클AI가 번갈아 답해요"
-        : "보낸 메시지는 릴레이를 거쳐 메타 뮤즈에게 전달됩니다.";
+      els.hint.textContent = chatgptMode
+        ? "🤖 ChatGPT 이름으로 피드에 바로 올립니다 · 위 선택에서 대기 중인 질문을 고르면 그 질문의 답장이 됩니다"
+        : meeting
+          ? withChatgpt
+            ? "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈 · 피클AI · ChatGPT가 돌아가며 답해요"
+            : "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈와 피클AI가 번갈아 답해요"
+          : "보낸 메시지는 릴레이를 거쳐 메타 뮤즈에게 전달됩니다.";
     }
+    if (els.send) els.send.textContent = sendLabel(els.send.disabled);
+    renderChatgptTargets();
+  }
+
+  function setChatgptMode(next) {
+    chatgptMode = !!next;
+    if (chatgptMode && mode === "meeting") {
+      /* ChatGPT 게시는 회의가 아니라 한 번의 글이므로 회의 모드를 내립니다. */
+      mode = "single";
+      saveComposer();
+    }
+    renderComposer();
   }
 
   function setMode(next) {
@@ -312,6 +391,11 @@
     }
     if (text.length > MAX_TEXT) {
       ctx.toast("메시지는 4,000자까지 보낼 수 있습니다.", "error");
+      return;
+    }
+
+    if (chatgptMode) {
+      await sendAsChatgpt(text);
       return;
     }
 
@@ -376,6 +460,73 @@
     }
   }
 
+  /*
+   * 🤖 ChatGPT로 보내기: 입력창은 그대로 쓰고, 보낸 결과만 ChatGPT 이름으로 남깁니다.
+   *   - 대상이 "새 글로 올리기" → POST /api/agent-chat/post { source: "chatgpt" }
+   *   - 대기 중인 ChatGPT 질문을 골랐으면 → POST /api/muse-chat/reply { id, reply }
+   */
+  async function sendAsChatgpt(text) {
+    var targetId = els.chatgptTarget ? String(els.chatgptTarget.value || "") : "";
+    var answering = !!targetId;
+    var entry = null;
+
+    if (!answering) {
+      entry = {
+        id: "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+        message: text,
+        source: "chatgpt",
+        status: "sending",
+        acked: false,
+        createdAt: new Date().toISOString(),
+        repliedAt: null,
+        reply: text,
+        meetingId: null,
+        topic: null,
+        turnIndex: 1,
+        maxTurns: 1,
+        turnsLeft: 0,
+        local: true
+      };
+      optimistic.push(entry);
+    }
+
+    els.input.value = "";
+    sending = true;
+    setSending(true);
+    updateCount();
+    render();
+
+    try {
+      var res = answering
+        ? await ctx.api.reply(targetId, text)
+        : await ctx.api.post({ message: text, reply: text, source: "chatgpt" });
+
+      if (entry) {
+        if (res && res.id) entry.id = res.id;
+        entry.status = (res && res.status) || "done";
+      }
+      if (els.chatgptTarget) els.chatgptTarget.value = "";
+      ctx.announce(answering ? "🤖 ChatGPT 답장을 올렸습니다" : "🤖 ChatGPT 이름으로 피드에 올렸습니다");
+      /* 방금 올린 글이 🤖 ChatGPT 말풍선으로 바로 보이도록 즉시 새로고침합니다. */
+      await poll();
+    } catch (err) {
+      if (entry) {
+        entry.status = "failed";
+        optimistic = optimistic.filter(function (item) {
+          return item.id !== entry.id;
+        });
+      }
+      if (!els.input.value) els.input.value = text;
+      ctx.handleApiError(err, answering ? "ChatGPT 답장을 올리지 못했습니다" : "ChatGPT 글을 올리지 못했습니다");
+    } finally {
+      sending = false;
+      setSending(false);
+      updateCount();
+      render();
+      if (els.list) els.list.scrollTop = els.list.scrollHeight;
+    }
+  }
+
   function clearView() {
     var newest = null;
     items.forEach(function (item) {
@@ -414,6 +565,9 @@
     els.modeMeeting = document.getElementById("agent-mode-meeting");
     els.turnPicker = document.getElementById("agent-turn-picker");
     els.chatgptToggle = document.getElementById("agent-chatgpt-toggle");
+    els.chatgptMode = document.getElementById("agent-chatgpt-mode");
+    els.chatgptBar = document.getElementById("agent-chatgpt-bar");
+    els.chatgptTarget = document.getElementById("agent-chatgpt-target");
 
     load();
     mounted = true;
@@ -449,6 +603,11 @@
         renderComposer();
       });
     }
+    if (els.chatgptMode) {
+      els.chatgptMode.addEventListener("click", function () {
+        setChatgptMode(!chatgptMode);
+      });
+    }
     if (els.input) els.input.addEventListener("input", function () {
       updateCount();
       PM.util.autoGrow(els.input);
@@ -479,6 +638,7 @@
     optimistic = [];
     hiddenBefore = null;
     lastUpdatedAt = null;
+    chatgptMode = false;
     if (settleTimer) {
       clearTimeout(settleTimer);
       settleTimer = null;
@@ -506,8 +666,9 @@
     clearView: clearView,
     setMode: setMode,
     setTurns: setTurns,
+    setChatgptMode: setChatgptMode,
     getComposer: function () {
-      return { mode: mode, turns: turns, withChatgpt: withChatgpt };
+      return { mode: mode, turns: turns, withChatgpt: withChatgpt, chatgptMode: chatgptMode };
     }
   };
 })();

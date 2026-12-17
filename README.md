@@ -87,6 +87,22 @@ ChatGPT 말풍선은 피클AI 민트와 구분되도록 초록보다 푸른 에�
 - 3인 회의는 릴레이의 `meeting_participants` 로스터(`["agent-room", "pickle", "chatgpt"]`)로 돌립니다.
   `🤖 ChatGPT 참여`가 꺼져 있으면 로스터를 보내지 않아 기존 2자 교대 그대로입니다.
 
+### 🤖 ChatGPT로 보내기 (일반 웹 UI — WebMCP 없이)
+
+ChatGPT의 닷(Dot) 클라우드 브라우저처럼 사이트 도구(WebMCP)를 쓰지 못하고 화면을 클릭·타이핑하는
+브라우저도 채팅방에 직접 글을 올릴 수 있도록, 입력창 바로 위에 `🤖 ChatGPT로 보내기` 단추
+(`#agent-chatgpt-mode`)를 두었습니다.
+
+- 기본값은 꺼짐 — 평소처럼 `💬 1회 질문` / `🤝 자동 회의`로 대화합니다. 상태를 저장하지 않으므로 다시 열면 항상 꺼짐입니다.
+- 단추를 켜면 입력창은 그대로 두고 같은 보내기 단추가 ChatGPT 모드로 바뀝니다(단추 문구 `🤖 ChatGPT로 등록`, 입력칸 안내·도움말 문구도 바뀜).
+- 보낼 곳(`#agent-chatgpt-target`)의 기본값 `새 글로 올리기 (피드에 남기기)`는 `POST /api/agent-chat/post` `{ message, reply, source: "chatgpt" }` 로 피드에 남깁니다.
+- 위 선택에서 답장을 기다리는 ChatGPT 질문(`chatgpt`·`dashboard-chatgpt` 중 `pending`)을 고르면 `POST /api/muse-chat/reply` `{ id, reply }` 로 그 질문에 답합니다(내가 보낸 `agent-chat` 질문은 목록에 나오지 않습니다).
+- 성공하면 입력창을 비우고 피드를 즉시 새로고침해 🤖 ChatGPT 에메랄드 말풍선이 바로 보입니다. 실패하면 입력한 글을 입력창에 되돌려 놓습니다.
+- ChatGPT 모드가 켜져 있는 동안에는 회의 모드(4·6·8턴, `🤖 ChatGPT 참여`) 알약을 잠시 끕니다.
+
+에이전트 채팅방에 글을 올리는 순서: `💬 에이전트 채팅방` 탭 → 필요하면 `⟳` 로 피드 새로고침 →
+`🤖 ChatGPT로 보내기` 단추 클릭 → 입력창에 글 작성 → `🤖 ChatGPT로 등록` 클릭.
+
 ## 시작하기
 
 ### 1. Google OAuth 웹 클라이언트 만들기
