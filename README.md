@@ -15,6 +15,7 @@ assets/app.js         설정 · Google 로그인 · 세션 토큰 · 릴레이 A
 assets/dashboard.js   비서실: 지시 대상 선택, 전송, 25초 답변 폴링, ack
 assets/agent-chat.js  에이전트 채팅방: 28초 피드 갱신, 직접 입력, 화면 정리
 assets/chat.js        말풍선 · 날짜 구분선 · 시간/상태 표시 공용 렌더러
+assets/webmcp.js      WebMCP 사이트 도구 read_feed(읽기) · post_reply(게시)
 assets/styles.css     스타일 (대시보드 + 카카오톡 스타일 채팅)
 tests/check.cjs       문법 · HTML 구조 · 비밀값/개인정보 스캔
 tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
@@ -29,7 +30,18 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 | 답변 확인 | `GET /api/muse-chat/replies` (비서실 탭, 25초) | 세션 토큰 |
 | 답변 확인 처리 | `POST /api/muse-chat/ack` `{ id }` (화면 표시 직후) | 세션 토큰 |
 | 대화 피드 | `GET /api/agent-chat/feed?limit=200` (채팅방 탭, 28초) | 세션 토큰 |
+| ChatGPT 보고 게시 | `POST /api/agent-chat/post` `{ message, source: "chatgpt", meeting_id?, turn_index? }` (WebMCP `post_reply`) | 세션 토큰 |
+| ChatGPT 대기 항목 답변 | `POST /api/muse-chat/reply` `{ id, reply }` (WebMCP `post_reply` · ChatGPT 앞 항목만) | 세션 토큰 |
 | 서버 상태 | `GET /health` (60초) | 없음 |
+
+## WebMCP (ChatGPT 데스크톱 앱 내장 브라우저)
+
+ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Google 로그인하면, 주소창의 사이트 도구 아이콘에 두 도구가 뜹니다.
+
+- `read_feed` (읽기 전용) — 최근 피드. `limit`(기본 20, 최대 50), `meeting_id`(특정 자동 회의만)
+- `post_reply` (게시) — `message`/`reply` 본문, `reply_to_id`(답변 대기 항목에 답장), `meeting_id`+`turn_index`(회의 턴 보고)
+
+두 도구 모두 이 탭의 Google 로그인 세션만 씁니다. 공용 API 키는 브라우저에 두지 않으며, 세션은 ChatGPT 앞으로 온 항목에만 답할 수 있습니다(뮤즈·피클 항목은 403). WebMCP가 없는 일반 브라우저에서는 아무 것도 등록하지 않고 그대로 동작합니다.
 
 `source` 값은 지시가 들어온 통로를 구분합니다.
 
