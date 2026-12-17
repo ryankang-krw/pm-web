@@ -1170,6 +1170,59 @@ async function test(name, fn) {
     }
   });
 
+  await test("에이전트 채팅방: 🤖 ChatGPT 참여 토글을 켜면 3인 회의 로스터를 보낸다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.doc.getElementById("tab-agent").click();
+      await wait(60);
+      env.doc.getElementById("agent-mode-meeting").click();
+      await wait(30);
+
+      const toggle = env.doc.getElementById("agent-chatgpt-toggle");
+      assert.ok(toggle, "ChatGPT 참여 토글이 없습니다");
+      assert.strictEqual(toggle.getAttribute("aria-pressed"), "false", "기본은 기존 2인 회의");
+      assert.strictEqual(env.win.PM.agentChat.getComposer().withChatgpt, false);
+      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("ChatGPT") === -1);
+
+      toggle.click();
+      await wait(30);
+      assert.strictEqual(toggle.getAttribute("aria-pressed"), "true");
+      assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.chatgpt.v1"), "1");
+      assert.ok(
+        env.doc.getElementById("agent-hint").textContent.indexOf("ChatGPT") !== -1,
+        "3인 회의 안내가 보여야 합니다"
+      );
+
+      type(win, env.doc.getElementById("agent-input"), "3인 회의 주제");
+      submit(win, env.doc.getElementById("agent-composer"));
+      await wait(80);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].body.source, "agent-room");
+      assert.strictEqual(calls[0].body.meeting_turns, 4);
+      assert.deepStrictEqual(calls[0].body.meeting_participants, [
+        "agent-room",
+        "pickle",
+        "chatgpt"
+      ]);
+
+      /* 토글을 끄면 다시 2인 회의(meeting_participants 없음) */
+      toggle.click();
+      await wait(30);
+      type(win, env.doc.getElementById("agent-input"), "2인 회의 주제");
+      submit(win, env.doc.getElementById("agent-composer"));
+      await wait(80);
+      const again = sendCalls(env.calls);
+      assert.strictEqual(again.length, 2);
+      assert.strictEqual(again[1].body.meeting_participants, undefined);
+      assert.strictEqual(again[1].body.meeting_turns, 4);
+    } finally {
+      env.win.close();
+    }
+  });
+
   console.log("");
   console.log("통과 " + passes + "건" + (failures ? ", 실패 " + failures + "건" : ""));
   if (failures) process.exit(1);

@@ -1504,6 +1504,17 @@ p {
   color: var(--kakao);
 }
 
+/* 회의 참가자 토글: 켜면 ChatGPT 가 3번째 참가자로 들어갑니다 */
+.turn-pill--chatgpt {
+  margin-left: 4px;
+}
+
+.turn-pill--chatgpt.is-active {
+  background: var(--chatgpt-soft);
+  border-color: var(--chatgpt-strong);
+  color: var(--chatgpt-strong);
+}
+
 /* ---------------------------------------------------------------- 설정 */
 
 .dialog {

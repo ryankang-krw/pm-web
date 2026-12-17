@@ -247,10 +247,15 @@
     authGoogle: function (idToken) {
       return apiFetch("/api/auth/google", { method: "POST", auth: false, body: { id_token: idToken } });
     },
-    send: function (message, source, meetingTurns) {
+    send: function (message, source, meetingTurns, participants) {
       var payload = { message: message, source: source };
       var turns = Number(meetingTurns || 0);
-      if (isFinite(turns) && turns > 1) payload.meeting_turns = turns;
+      if (isFinite(turns) && turns > 1) {
+        payload.meeting_turns = turns;
+        if (Array.isArray(participants) && participants.length > 1) {
+          payload.meeting_participants = participants;
+        }
+      }
       return apiFetch("/api/muse-chat/send", { method: "POST", body: payload });
     },
     replies: function () {

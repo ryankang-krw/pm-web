@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20261217-1" />
+  <link rel="stylesheet" href="assets/styles.css?v=20261217-2" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -183,6 +183,8 @@
                 <button type="button" class="turn-pill is-active" data-turns="4" aria-pressed="true">4턴</button>
                 <button type="button" class="turn-pill" data-turns="6" aria-pressed="false">6턴</button>
                 <button type="button" class="turn-pill" data-turns="8" aria-pressed="false">8턴</button>
+                <button type="button" id="agent-chatgpt-toggle" class="turn-pill turn-pill--chatgpt"
+                        aria-pressed="false" title="회의에 ChatGPT를 3번째 참가자로 넣습니다">🤖 ChatGPT 참여</button>
               </div>
             </div>
             <div class="composer-box">
@@ -248,10 +250,10 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20261217-1"></script>
-  <script src="assets/chat.js?v=20261217-1"></script>
-  <script src="assets/dashboard.js?v=20261217-1"></script>
-  <script src="assets/agent-chat.js?v=20261217-1"></script>
-  <script src="assets/app.js?v=20261217-1"></script>
+  <script src="assets/config.js?v=20261217-2"></script>
+  <script src="assets/chat.js?v=20261217-2"></script>
+  <script src="assets/dashboard.js?v=20261217-2"></script>
+  <script src="assets/agent-chat.js?v=20261217-2"></script>
+  <script src="assets/app.js?v=20261217-2"></script>
 </body>
 </html>
