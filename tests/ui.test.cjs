@@ -26,7 +26,8 @@ const SCRIPTS = [
   "assets/chat.js",
   "assets/dashboard.js",
   "assets/agent-chat.js",
-  "assets/app.js"
+  "assets/app.js",
+  "assets/webmcp.js"
 ];
 const SESSION_KEY = "pm.session.v1";
 const SETTINGS_KEY = "pm.settings.v1";
@@ -61,6 +62,37 @@ function fire(win, element, name) {
   element.dispatchEvent(new win.Event(name, { bubbles: true }));
 }
 
+/* WebMCP 사이트 도구 목. registerTool 로 넘어온 정의를 그대로 모읍니다. */
+function mockModelContext() {
+  const registered = [];
+  return {
+    registered: registered,
+    registerTool: function (tool) {
+      registered.push(tool);
+      return Promise.resolve();
+    }
+  };
+}
+
+function toolByName(mock, name) {
+  return mock.registered.filter(function (tool) {
+    return tool && tool.name === name;
+  })[0];
+}
+
+/* execute() 결과({ content:[{type,text}] })에서 JSON payload 만 꺼냅니다. */
+function payloadOf(result) {
+  assert.ok(result && Array.isArray(result.content), "도구 결과는 content 배열이어야 합니다");
+  assert.strictEqual(result.content[0].type, "text");
+  return JSON.parse(result.content[0].text);
+}
+
+function callsTo(calls, pathname) {
+  return calls.filter(function (call) {
+    return call.pathname === pathname;
+  });
+}
+
 async function createEnv(config) {
   const cfg = config || {};
   const dom = new JSDOM(HTML, {
@@ -75,7 +107,8 @@ async function createEnv(config) {
   win.fetch = async function (input, init) {
     const url = typeof input === "string" ? input : input.url;
     const method = (init && init.method) || "GET";
-    const pathname = new URL(url).pathname;
+    const parsed = new URL(url);
+    const pathname = parsed.pathname;
     const headers = Object.assign({}, (init && init.headers) || {});
     let body = null;
     if (init && init.body) {
@@ -85,7 +118,13 @@ async function createEnv(config) {
         body = init.body;
       }
     }
-    calls.push({ pathname: pathname, method: method, headers: headers, body: body });
+    calls.push({
+      pathname: pathname,
+      search: parsed.search,
+      method: method,
+      headers: headers,
+      body: body
+    });
 
     function reply(status, payload) {
       return {
@@ -128,6 +167,24 @@ async function createEnv(config) {
           already_acked: false,
           acked_at: futureIso(0)
         });
+      case "/api/muse-chat/reply":
+        return reply(200, {
+          ok: true,
+          id: (body && body.id) || "msg_unknown",
+          status: "done",
+          replied_at: futureIso(0)
+        });
+      case "/api/agent-chat/post":
+        server.postCount = (server.postCount || 0) + 1;
+        return reply(200, {
+          ok: true,
+          id: "msg_posted_" + server.postCount,
+          status: "done",
+          source: (body && body.source) || "chatgpt",
+          meeting_id: (body && body.meeting_id) || null,
+          turn_index: (body && body.turn_index) || 1,
+          max_turns: (body && body.max_turns) || 1
+        });
       case "/api/agent-chat/feed":
         return reply(200, {
           ok: true,
@@ -139,6 +196,23 @@ async function createEnv(config) {
         return reply(404, { ok: false, error: "not_found" });
     }
   };
+
+  /* WebMCP 등록 창구는 스크립트보다 먼저 준비해 둡니다. */
+  if (cfg.modelContext) {
+    Object.defineProperty(win.navigator, "modelContext", {
+      value: cfg.modelContext,
+      configurable: true
+    });
+  }
+  if (cfg.documentModelContext) {
+    Object.defineProperty(win.document, "modelContext", {
+      value: cfg.documentModelContext,
+      configurable: true
+    });
+  }
+  if (cfg.toolManager) {
+    Object.defineProperty(win, "toolManager", { value: cfg.toolManager, configurable: true });
+  }
 
   if (cfg.session !== false) {
     win.sessionStorage.setItem(
@@ -1218,6 +1292,326 @@ async function test(name, fn) {
       assert.strictEqual(again.length, 2);
       assert.strictEqual(again[1].body.meeting_participants, undefined);
       assert.strictEqual(again[1].body.meeting_turns, 4);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  /* ------------------------------------------------------------ WebMCP */
+  console.log("\n[UI] WebMCP 사이트 도구 (read_feed · post_reply)");
+
+  const FEED_ITEMS = [
+    {
+      id: "msg_old",
+      message: "[자동 회의 1/4] 주제: 주간 점검",
+      reply: "1턴: 뮤즈 의견입니다.",
+      source: "agent-room",
+      status: "done",
+      acked: true,
+      created_at: isoAgo(6),
+      replied_at: isoAgo(6),
+      meeting_id: "mtg_test0001",
+      topic: "주간 점검",
+      turn_index: 1,
+      max_turns: 4,
+      turns_left: 3
+    },
+    {
+      id: "msg_pending_chatgpt",
+      message: "[자동 회의 2/4] 주제: 주간 점검",
+      reply: null,
+      source: "dashboard-chatgpt",
+      status: "pending",
+      acked: false,
+      created_at: isoAgo(3),
+      replied_at: null,
+      meeting_id: "mtg_test0001",
+      topic: "주간 점검",
+      turn_index: 2,
+      max_turns: 4,
+      turns_left: 2
+    },
+    {
+      id: "msg_other",
+      message: "다른 대화입니다",
+      reply: "다른 답변",
+      source: "pickle",
+      status: "done",
+      acked: true,
+      created_at: isoAgo(1),
+      replied_at: isoAgo(1)
+    }
+  ];
+
+  await test("WebMCP: 일반 브라우저에서는 아무 도구도 등록하지 않고 조용히 건너뛴다", async function () {
+    const env = await createEnv();
+    try {
+      assert.ok(env.win.PM.webmcp, "PM.webmcp 이 있어야 합니다");
+      assert.strictEqual(env.win.PM.webmcp.isRegistered(), false);
+      assert.strictEqual(env.win.PM.webmcp.registeredTools().length, 0);
+      assert.strictEqual(env.win.PM.webmcp.registeredVia(), null);
+      /* 도구 정의 자체는 언제든 만들 수 있어야 합니다. */
+      assert.strictEqual(env.win.PM.webmcp.buildTools().length, 2);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: read_feed(읽기 전용)와 post_reply(게시)를 규격대로 등록한다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      assert.strictEqual(mock.registered.length, 2, "도구 두 개가 등록되어야 합니다");
+      assert.strictEqual(
+        env.win.PM.webmcp.registeredTools().join(","),
+        "read_feed,post_reply",
+        "등록된 도구 이름"
+      );
+      assert.strictEqual(env.win.PM.webmcp.registeredVia(), "modelContext");
+
+      const read = toolByName(mock, "read_feed");
+      assert.ok(read, "read_feed 가 등록되지 않았습니다");
+      assert.ok(read.description.indexOf("피드") !== -1, "설명이 비어 있습니다");
+      assert.strictEqual(read.inputSchema.type, "object");
+      assert.strictEqual(read.inputSchema.properties.limit.maximum, 50);
+      assert.strictEqual(read.inputSchema.properties.limit.default, 20);
+      assert.ok(read.inputSchema.properties.meeting_id, "meeting_id 입력이 있어야 합니다");
+      assert.strictEqual(read.annotations.readOnlyHint, true, "read_feed 는 읽기 전용이어야 합니다");
+      assert.strictEqual(typeof read.execute, "function");
+
+      const post = toolByName(mock, "post_reply");
+      assert.ok(post, "post_reply 가 등록되지 않았습니다");
+      assert.strictEqual(post.annotations.readOnlyHint, false, "post_reply 는 쓰기 도구입니다");
+      assert.strictEqual(post.annotations.consequentialHint, true, "게시는 확인이 필요한 동작으로 표시");
+      assert.ok(post.inputSchema.properties.message);
+      assert.ok(post.inputSchema.properties.reply_to_id);
+      assert.ok(post.inputSchema.properties.meeting_id);
+      assert.ok(post.inputSchema.properties.turn_index);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: read_feed 는 로그인 세션으로 피드를 읽고 토큰·이메일을 노출하지 않는다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      env.server.feed = FEED_ITEMS;
+      const result = await toolByName(mock, "read_feed").execute({});
+      const payload = payloadOf(result);
+
+      assert.strictEqual(payload.ok, true);
+      assert.strictEqual(payload.tool, "read_feed");
+      assert.strictEqual(payload.count, 3);
+      assert.strictEqual(payload.limit, 20, "기본 limit 은 20");
+      assert.strictEqual(payload.items[0].id, "msg_old");
+      assert.strictEqual(payload.items[0].source, "agent-room");
+      assert.strictEqual(payload.items[0].meeting_id, "mtg_test0001");
+      assert.strictEqual(payload.items[0].turn_index, 1);
+      assert.strictEqual(payload.items[0].max_turns, 4);
+      assert.strictEqual(payload.items[0].message.indexOf("[자동 회의 1/4]"), 0);
+      assert.strictEqual(payload.items[1].status, "pending");
+      assert.strictEqual(payload.items[1].reply, null);
+
+      const feeds = callsTo(env.calls, "/api/agent-chat/feed");
+      assert.strictEqual(feeds.length, 1);
+      assert.ok(feeds[0].search.indexOf("limit=20") !== -1, "기본 limit 20으로 요청: " + feeds[0].search);
+      assert.ok(feeds[0].headers.Authorization.indexOf("Bearer session-test-token") !== -1);
+      assert.ok(feeds[0].headers.Authorization.indexOf("Bearer session-test-token") === 0);
+
+      const text = result.content[0].text;
+      assert.ok(text.indexOf("session-test-token") === -1, "세션 토큰이 도구 결과에 노출되면 안 됩니다");
+      assert.ok(text.indexOf("demo@example.com") === -1, "이메일이 도구 결과에 노출되면 안 됩니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: read_feed 의 limit 은 최대 50으로 잘리고 meeting_id 로 회의만 골라 읽는다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      env.server.feed = FEED_ITEMS;
+      const tool = toolByName(mock, "read_feed");
+
+      const wide = payloadOf(await tool.execute({ limit: 999 }));
+      assert.strictEqual(wide.limit, 50, "최대 50");
+      const wideCall = callsTo(env.calls, "/api/agent-chat/feed").pop();
+      assert.ok(wideCall.search.indexOf("limit=50") !== -1, "limit 50으로 요청해야 합니다: " + wideCall.search);
+
+      const meeting = payloadOf(await tool.execute({ meeting_id: "mtg_test0001" }));
+      assert.strictEqual(meeting.ok, true);
+      assert.strictEqual(meeting.count, 2, "그 회의 두 턴만");
+      assert.strictEqual(meeting.meeting_id, "mtg_test0001");
+      meeting.items.forEach(function (item) {
+        assert.strictEqual(item.meeting_id, "mtg_test0001");
+      });
+
+      const meetingCall = callsTo(env.calls, "/api/agent-chat/feed").pop();
+      assert.ok(meetingCall.search.indexOf("limit=200") !== -1, "meeting_id 필터는 넓게 받아 옵니다");
+
+      const missing = payloadOf(await tool.execute({ meeting_id: "mtg_none" }));
+      assert.strictEqual(missing.ok, false);
+      assert.strictEqual(missing.error, "meeting_not_found");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: 로그인하지 않았으면 read_feed·post_reply 모두 안내만 돌려준다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ session: false, modelContext: mock });
+    try {
+      const read = payloadOf(await toolByName(mock, "read_feed").execute({}));
+      assert.strictEqual(read.ok, false);
+      assert.strictEqual(read.error, "not_signed_in");
+      assert.ok(read.message.indexOf("로그인") !== -1);
+
+      const post = payloadOf(await toolByName(mock, "post_reply").execute({ message: "안녕" }));
+      assert.strictEqual(post.ok, false);
+      assert.strictEqual(post.error, "not_signed_in");
+
+      assert.strictEqual(callsTo(env.calls, "/api/agent-chat/feed").length, 0);
+      assert.strictEqual(callsTo(env.calls, "/api/agent-chat/post").length, 0);
+      assert.strictEqual(callsTo(env.calls, "/api/muse-chat/reply").length, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: post_reply 는 로그인 세션으로 source=chatgpt 보고를 피드에 남긴다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      env.server.feed = FEED_ITEMS;
+      const result = await toolByName(mock, "post_reply").execute({
+        message: "주간 점검 의견: 릴리스 노트부터 정리하는 게 좋겠습니다."
+      });
+      const payload = payloadOf(result);
+      assert.strictEqual(payload.ok, true);
+      assert.strictEqual(payload.mode, "post");
+      assert.strictEqual(payload.source, "chatgpt");
+
+      const posts = callsTo(env.calls, "/api/agent-chat/post");
+      assert.strictEqual(posts.length, 1);
+      assert.strictEqual(posts[0].method, "POST");
+      assert.strictEqual(posts[0].headers.Authorization, "Bearer session-test-token");
+      assert.strictEqual(posts[0].body.source, "chatgpt");
+      assert.strictEqual(
+        posts[0].body.message,
+        "주간 점검 의견: 릴리스 노트부터 정리하는 게 좋겠습니다."
+      );
+      assert.strictEqual(posts[0].body.meeting_id, undefined, "회의 정보가 없으면 붙이지 않습니다");
+      assert.strictEqual(callsTo(env.calls, "/api/muse-chat/reply").length, 0);
+
+      /* 게시 직후 화면(대화 피드) 새로고침이 걸려야 합니다. */
+      await wait(60);
+      assert.ok(
+        callsTo(env.calls, "/api/agent-chat/feed").length >= 1,
+        "게시 뒤 피드 새로고침이 있어야 합니다"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: post_reply 의 reply_to_id 는 /api/muse-chat/reply 로 대기 항목에 답한다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      env.server.feed = FEED_ITEMS;
+      const result = await toolByName(mock, "post_reply").execute({
+        reply_to_id: "msg_pending_chatgpt",
+        reply: "2턴 의견: 동의합니다. 문서부터 정리하죠."
+      });
+      const payload = payloadOf(result);
+      assert.strictEqual(payload.ok, true);
+      assert.strictEqual(payload.mode, "reply");
+      assert.strictEqual(payload.reply_to_id, "msg_pending_chatgpt");
+
+      const replies = callsTo(env.calls, "/api/muse-chat/reply");
+      assert.strictEqual(replies.length, 1);
+      assert.strictEqual(replies[0].method, "POST");
+      assert.strictEqual(replies[0].headers.Authorization, "Bearer session-test-token");
+      assert.strictEqual(replies[0].body.id, "msg_pending_chatgpt");
+      assert.strictEqual(replies[0].body.reply, "2턴 의견: 동의합니다. 문서부터 정리하죠.");
+      assert.strictEqual(callsTo(env.calls, "/api/agent-chat/post").length, 0, "새 게시글로 새면 안 됩니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: post_reply 는 회의 턴(meeting_id·turn_index)을 함께 보낸다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      const payload = payloadOf(
+        await toolByName(mock, "post_reply").execute({
+          message: "3턴: ChatGPT 의견입니다.",
+          meeting_id: "mtg_abc123",
+          turn_index: 3,
+          max_turns: 6
+        })
+      );
+      assert.strictEqual(payload.ok, true);
+      assert.strictEqual(payload.mode, "post");
+      const posts = callsTo(env.calls, "/api/agent-chat/post");
+      assert.strictEqual(posts.length, 1);
+      assert.strictEqual(posts[0].body.source, "chatgpt");
+      assert.strictEqual(posts[0].body.meeting_id, "mtg_abc123");
+      assert.strictEqual(posts[0].body.turn_index, 3);
+      assert.strictEqual(posts[0].body.max_turns, 6);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: post_reply 는 빈 본문·잘못된 turn_index 를 요청 전에 막는다", async function () {
+    const mock = mockModelContext();
+    const env = await createEnv({ modelContext: mock });
+    try {
+      const tool = toolByName(mock, "post_reply");
+      const empty = payloadOf(await tool.execute({ message: "   " }));
+      assert.strictEqual(empty.ok, false);
+      assert.strictEqual(empty.error, "message_required");
+
+      const badTurn = payloadOf(
+        await tool.execute({ message: "의견", meeting_id: "mtg_abc123", turn_index: 99 })
+      );
+      assert.strictEqual(badTurn.ok, false);
+      assert.strictEqual(badTurn.error, "invalid_turn_index");
+
+      assert.strictEqual(callsTo(env.calls, "/api/agent-chat/post").length, 0);
+      assert.strictEqual(callsTo(env.calls, "/api/muse-chat/reply").length, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("WebMCP: 2026-12 스펙 초안의 window.toolManager 로도 같은 도구를 등록한다", async function () {
+    const registered = [];
+    const manager = {
+      registerTool: function (tool) {
+        registered.push(tool);
+        return Promise.resolve();
+      }
+    };
+    const env = await createEnv({ toolManager: manager });
+    try {
+      assert.strictEqual(registered.length, 2);
+      assert.strictEqual(env.win.PM.webmcp.registeredVia(), "toolManager");
+      const read = registered.filter(function (tool) {
+        return tool.name === "read_feed";
+      })[0];
+      assert.ok(read.naturalLanguageProperties, "naturalLanguageProperties 로 감싸야 합니다");
+      assert.strictEqual(read.naturalLanguageProperties.annotations.readOnlyHint, true);
+      assert.strictEqual(read.naturalLanguageProperties.inputSchema.type, "object");
+      assert.strictEqual(typeof read.execute, "function");
+
+      env.server.feed = FEED_ITEMS;
+      const payload = payloadOf(await read.execute({ limit: 1 }));
+      assert.strictEqual(payload.ok, true);
+      assert.strictEqual(payload.count, 1, "limit=1 이면 한 건");
     } finally {
       env.win.close();
     }

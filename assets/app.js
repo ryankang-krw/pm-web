@@ -266,6 +266,14 @@
     },
     feed: function (limit) {
       return apiFetch("/api/agent-chat/feed?limit=" + encodeURIComponent(limit || 200));
+    },
+    // 이미 끝난 보고·답변을 피드에 바로 남깁니다(폴링 대기열에 들어가지 않음).
+    post: function (payload) {
+      return apiFetch("/api/agent-chat/post", { method: "POST", body: payload || {} });
+    },
+    // 답변 대기(pending) 항목 하나에 답을 붙입니다.
+    reply: function (id, reply) {
+      return apiFetch("/api/muse-chat/reply", { method: "POST", body: { id: id, reply: reply } });
     }
   };
 

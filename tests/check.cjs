@@ -18,7 +18,8 @@ const SCRIPTS = [
   "assets/chat.js",
   "assets/dashboard.js",
   "assets/agent-chat.js",
-  "assets/app.js"
+  "assets/app.js",
+  "assets/webmcp.js"
 ];
 
 let failures = 0;
