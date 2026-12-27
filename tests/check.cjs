@@ -83,7 +83,7 @@ const REQUIRED_IDS = [
   "dash-date", "stat-relay", "stat-relay-foot", "stat-pending", "stat-replies", "stat-updated",
   "dash-feed", "dash-empty", "dash-refresh", "dash-composer", "target-select", "dash-input",
   "dash-send", "dash-count", "dash-hint", "dash-status", "banner-slot-app",
-  "agent-sub", "agent-updated", "agent-refresh", "agent-clear", "agent-hidden-notice",
+  "agent-sub", "agent-updated", "agent-refresh", "agent-clear", "agent-clear-server", "agent-hidden-notice",
   "agent-hidden-text", "agent-restore", "agent-list", "agent-empty", "agent-composer",
   "agent-input", "agent-send", "agent-count", "agent-hint",
   "settings-dialog", "settings-form", "settings-relay", "settings-client-id", "settings-close",

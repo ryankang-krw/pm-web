@@ -9,6 +9,8 @@
  *  - 답변 폴링 결과가 말풍선으로 표시되고 곧바로 ack 되는지
  *  - 에이전트 채팅방: 내 말풍선/상대 말풍선/날짜 구분선/대기 표시
  *  - "정리"가 화면에서만 비우고 서버 데이터를 건드리지 않는지
+ *  - "서버 기록 삭제"가 confirm 후 DELETE(include_pending=false)로 완료 기록만 지우고 pending 을 남기는지,
+ *    실패(500·네트워크·401) 시 화면을 숨기지 않고 실패 메시지를 띄우는지
  *  - 401 응답 시 로그인 화면으로 돌아가는지
  *  - 세션 토큰이 sessionStorage 에만 저장되는지
  */
@@ -102,7 +104,7 @@ async function createEnv(config) {
   });
   const win = dom.window;
   const calls = [];
-  const server = { replies: [], feed: [], failNext: null, sendCount: 0 };
+  const server = { replies: [], feed: [], failNext: null, networkFailNext: null, sendCount: 0 };
 
   win.fetch = async function (input, init) {
     const url = typeof input === "string" ? input : input.url;
@@ -134,6 +136,11 @@ async function createEnv(config) {
         text: async function () { return JSON.stringify(payload); },
         json: async function () { return payload; }
       };
+    }
+
+    if (server.networkFailNext && server.networkFailNext.pathname === pathname) {
+      server.networkFailNext = null;
+      throw new TypeError("Failed to fetch");
     }
 
     if (server.failNext && server.failNext.pathname === pathname) {
@@ -186,6 +193,17 @@ async function createEnv(config) {
           max_turns: (body && body.max_turns) || 1
         });
       case "/api/agent-chat/feed":
+        if (method === "DELETE") {
+          const params = new URLSearchParams(parsed.search);
+          const includePending = params.get("include_pending") !== "false";
+          const before = server.feed.length;
+          server.feed = includePending
+            ? []
+            : server.feed.filter(function (item) {
+                return item.status !== "done";
+              });
+          return reply(200, { ok: true, deleted_count: before - server.feed.length });
+        }
         return reply(200, {
           ok: true,
           count: server.feed.length,
@@ -507,6 +525,197 @@ async function test(name, fn) {
       await wait(20);
       assert.ok(list.querySelectorAll(".msg").length > 0, "다시 보기로 복원되어야 합니다");
       assert.strictEqual(env.doc.getElementById("agent-hidden-notice").hidden, true);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("서버 기록 삭제: 확인 후 DELETE(include_pending=false) → 완료 기록만 삭제·pending 유지·화면 정리·새로고침", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.server.feed = [
+        { id: "msg_done", message: "보고서 요약해줘", reply: "요약했습니다.", source: "dashboard", status: "done", acked: true, created_at: isoAgo(30), replied_at: isoAgo(29) },
+        { id: "msg_pending", message: "일정 알려줘", reply: null, source: "agent-chat", status: "pending", acked: false, created_at: isoAgo(10), replied_at: null }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      const list = env.doc.getElementById("agent-list");
+      assert.ok(list.textContent.indexOf("보고서 요약해줘") !== -1);
+      assert.ok(list.textContent.indexOf("일정 알려줘") !== -1);
+
+      const confirmMessages = [];
+      win.confirm = function (message) {
+        confirmMessages.push(String(message));
+        return true;
+      };
+
+      const callsBefore = env.calls.length;
+      env.doc.getElementById("agent-clear-server").click();
+      await wait(120);
+
+      assert.strictEqual(confirmMessages.length, 1, "confirm 확인창이 한 번 떠야 합니다");
+      assert.ok(confirmMessages[0].indexOf("완료된 릴레이 서버 기록") !== -1, "확인 문구: " + confirmMessages[0]);
+      assert.ok(confirmMessages[0].indexOf("pending") !== -1, "pending 유지 안내가 있어야 합니다");
+
+      const deletes = env.calls.slice(callsBefore).filter(function (call) {
+        return call.method === "DELETE" && call.pathname === "/api/agent-chat/feed";
+      });
+      assert.strictEqual(deletes.length, 1, "DELETE 요청이 한 번이어야 합니다");
+      assert.ok(deletes[0].search.indexOf("include_pending=false") !== -1, "include_pending=false 여야 합니다");
+      assert.strictEqual(deletes[0].headers.Authorization, "Bearer session-test-token");
+
+      /* 서버: done 만 지우고 pending 은 남는다 */
+      assert.deepStrictEqual(
+        env.server.feed.map(function (item) { return item.id; }),
+        ["msg_pending"],
+        "서버에는 pending 항목만 남아야 합니다"
+      );
+
+      /* 화면: 완료 항목은 사라지고 pending 은 계속 보인다 */
+      assert.strictEqual(list.textContent.indexOf("보고서 요약해줘"), -1, "삭제된 완료 항목이 화면에 남으면 안 됩니다");
+      assert.ok(list.textContent.indexOf("일정 알려줘") !== -1, "pending 항목은 화면에도 유지되어야 합니다");
+      assert.ok(env.win.sessionStorage.getItem("pm.agent.hiddenBefore.v1"), "sessionStorage 기준 시각이 갱신되어야 합니다");
+
+      const getsAfter = env.calls.slice(callsBefore).filter(function (call) {
+        return call.method === "GET" && call.pathname === "/api/agent-chat/feed";
+      });
+      assert.ok(getsAfter.length >= 1, "DELETE 뒤 피드를 새로고침해야 합니다");
+
+      const toastText = env.doc.getElementById("toasts").textContent;
+      assert.ok(toastText.indexOf("1건을 삭제했습니다") !== -1, "삭제 건수 안내: " + toastText);
+      assert.ok(toastText.indexOf("진행 중 1건은 유지") !== -1, "pending 유지 안내: " + toastText);
+      assert.strictEqual(env.doc.getElementById("agent-clear-server").disabled, false, "끝나면 버튼이 다시 활성화되어야 합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("서버 기록 삭제: 남는 항목이 없으면 화면과 안내 띠가 함께 비워진다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.server.feed = [
+        { id: "msg_done", message: "보고서 요약해줘", reply: "요약했습니다.", source: "dashboard", status: "done", acked: true, created_at: isoAgo(30), replied_at: isoAgo(29) }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      win.confirm = function () { return true; };
+      env.doc.getElementById("agent-clear-server").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      assert.strictEqual(list.querySelectorAll(".msg").length, 0, "삭제 후 화면이 비어야 합니다");
+      assert.strictEqual(env.doc.getElementById("agent-hidden-notice").hidden, true, "남은 항목이 없으면 안내 띠는 숨겨집니다");
+      assert.ok(env.doc.getElementById("toasts").textContent.indexOf("1건을 삭제했습니다") !== -1);
+      assert.ok(env.win.sessionStorage.getItem("pm.agent.hiddenBefore.v1"), "sessionStorage 기준 시각이 갱신되어야 합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("서버 기록 삭제: confirm 에서 취소하면 요청도 화면 정리도 하지 않는다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.server.feed = [
+        { id: "msg_done", message: "보고서 요약해줘", reply: "요약했습니다.", source: "dashboard", status: "done", acked: true, created_at: isoAgo(30), replied_at: isoAgo(29) }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      win.confirm = function () { return false; };
+      const callsBefore = env.calls.length;
+      env.doc.getElementById("agent-clear-server").click();
+      await wait(60);
+
+      const deletes = env.calls.slice(callsBefore).filter(function (call) {
+        return call.method === "DELETE";
+      });
+      assert.strictEqual(deletes.length, 0, "취소하면 DELETE 요청을 보내면 안 됩니다");
+      assert.strictEqual(env.server.feed.length, 1, "서버 데이터가 그대로여야 합니다");
+      assert.ok(env.doc.getElementById("agent-list").textContent.indexOf("보고서 요약해줘") !== -1);
+      assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.hiddenBefore.v1"), null);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("서버 기록 삭제: 서버 오류면 화면을 숨기지 않고 실패 메시지를 띄운다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.server.feed = [
+        { id: "msg_done", message: "보고서 요약해줘", reply: "요약했습니다.", source: "dashboard", status: "done", acked: true, created_at: isoAgo(30), replied_at: isoAgo(29) }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      win.confirm = function () { return true; };
+      env.server.failNext = {
+        pathname: "/api/agent-chat/feed",
+        status: 500,
+        payload: { ok: false, error: "server_error", detail: "boom" }
+      };
+      env.doc.getElementById("agent-clear-server").click();
+      await wait(120);
+
+      assert.ok(env.doc.getElementById("agent-list").textContent.indexOf("보고서 요약해줘") !== -1, "실패 시 화면을 비우면 안 됩니다");
+      assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.hiddenBefore.v1"), null, "실패 시 기준 시각을 바꾸면 안 됩니다");
+      assert.strictEqual(env.server.feed.length, 1, "서버 데이터가 그대로여야 합니다");
+      const toastText = env.doc.getElementById("toasts").textContent;
+      assert.ok(toastText.indexOf("삭제하지 못했습니다") !== -1, "실패 메시지가 떠야 합니다: " + toastText);
+      assert.strictEqual(env.doc.getElementById("agent-clear-server").disabled, false);
+      assert.strictEqual(env.doc.getElementById("auth-gate").hidden, true, "500 에서는 로그인 화면으로 가지 않습니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("서버 기록 삭제: 네트워크 오류면 화면을 숨기지 않고 실패 메시지를 띄운다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.server.feed = [
+        { id: "msg_done", message: "보고서 요약해줘", reply: "요약했습니다.", source: "dashboard", status: "done", acked: true, created_at: isoAgo(30), replied_at: isoAgo(29) }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      win.confirm = function () { return true; };
+      env.server.networkFailNext = { pathname: "/api/agent-chat/feed" };
+      env.doc.getElementById("agent-clear-server").click();
+      await wait(120);
+
+      assert.ok(env.doc.getElementById("agent-list").textContent.indexOf("보고서 요약해줘") !== -1, "실패 시 화면을 비우면 안 됩니다");
+      assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.hiddenBefore.v1"), null);
+      const toastText = env.doc.getElementById("toasts").textContent;
+      assert.ok(toastText.indexOf("삭제하지 못했습니다") !== -1, "실패 메시지가 떠야 합니다: " + toastText);
+      assert.strictEqual(env.doc.getElementById("agent-clear-server").disabled, false);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("서버 기록 삭제: 401 이면 로그인 화면으로 돌아가고 실패 안내를 띄운다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      env.server.feed = [
+        { id: "msg_done", message: "보고서 요약해줘", reply: "요약했습니다.", source: "dashboard", status: "done", acked: true, created_at: isoAgo(30), replied_at: isoAgo(29) }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      win.confirm = function () { return true; };
+      env.server.failNext = {
+        pathname: "/api/agent-chat/feed",
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "a valid session token is required" }
+      };
+      env.doc.getElementById("agent-clear-server").click();
+      await wait(120);
+
+      assert.strictEqual(env.doc.getElementById("auth-gate").hidden, false, "로그인 화면이 보여야 합니다");
+      assert.strictEqual(env.doc.getElementById("app").hidden, true, "앱은 숨겨져야 합니다");
+      assert.ok(env.doc.getElementById("auth-note").textContent.indexOf("세션이 만료") !== -1, "만료 안내가 보여야 합니다");
+      assert.ok(env.doc.getElementById("toasts").textContent.indexOf("삭제하지 못했습니다") !== -1, "실패 토스트도 떠야 합니다");
     } finally {
       env.win.close();
     }

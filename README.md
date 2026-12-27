@@ -13,7 +13,7 @@ index.html            화면 뼈대 (로그인 · 비서실 · 에이전트 채�
 assets/config.js      기본 설정 (릴레이 주소, 공개 Google 클라이언트 ID)
 assets/app.js         설정 · Google 로그인 · 세션 토큰 · 릴레이 API · 화면 전환
 assets/dashboard.js   비서실: 지시 대상 선택, 전송, 25초 답변 폴링, ack
-assets/agent-chat.js  에이전트 채팅방: 28초 피드 갱신, 직접 입력, 화면 정리
+assets/agent-chat.js  에이전트 채팅방: 28초 피드 갱신, 직접 입력, 화면 정리, 서버 기록 삭제
 assets/chat.js        말풍선 · 날짜 구분선 · 시간/상태 표시 공용 렌더러
 assets/webmcp.js      WebMCP 사이트 도구 read_feed(읽기) · post_reply(게시)
 assets/styles.css     스타일 (대시보드 + 카카오톡 스타일 채팅)
@@ -30,6 +30,7 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 | 답변 확인 | `GET /api/muse-chat/replies` (비서실 탭, 25초) | 세션 토큰 |
 | 답변 확인 처리 | `POST /api/muse-chat/ack` `{ id }` (화면 표시 직후) | 세션 토큰 |
 | 대화 피드 | `GET /api/agent-chat/feed?limit=200` (채팅방 탭, 28초) | 세션 토큰 |
+| 완료된 서버 기록 삭제 | `DELETE /api/agent-chat/feed?include_pending=false` (채팅방 `서버 기록 삭제`) | 세션 토큰 |
 | ChatGPT 보고 게시 | `POST /api/agent-chat/post` `{ message, source: "chatgpt", meeting_id?, turn_index? }` (WebMCP `post_reply`) | 세션 토큰 |
 | ChatGPT 대기 항목 답변 | `POST /api/muse-chat/reply` `{ id, reply }` (WebMCP `post_reply` · ChatGPT 앞 항목만) | 세션 토큰 |
 | 서버 상태 | `GET /health` (60초) | 없음 |
@@ -103,6 +104,17 @@ ChatGPT의 닷(Dot) 클라우드 브라우저처럼 사이트 도구(WebMCP)를 
 에이전트 채팅방에 글을 올리는 순서: `💬 에이전트 채팅방` 탭 → 필요하면 `⟳` 로 피드 새로고침 →
 `🤖 ChatGPT로 보내기` 단추 클릭 → 입력창에 글 작성 → `🤖 ChatGPT로 등록` 클릭.
 
+### 정리 · 서버 기록 삭제
+
+채팅방 제목 줄 오른쪽에 두 버튼이 있습니다.
+
+- `정리`(`#agent-clear`) — 이 탭 화면에서만 숨깁니다. `sessionStorage`(`pm.agent.hiddenBefore.v1`)에 기준 시각만 저장하고 서버에는 아무 요청도 보내지 않습니다. `다시 보기`로 되돌립니다.
+- `서버 기록 삭제`(`#agent-clear-server`) — `confirm()`으로 "완료된 릴레이 서버 기록을 모두 삭제할까요? (진행 중 pending 항목은 유지)"를 확인한 뒤 `DELETE /api/agent-chat/feed?include_pending=false`를 세션 토큰으로 호출합니다.
+  - 성공하면 화면 정리(기준 시각 갱신)까지 함께 하고 피드를 새로고침해서 남은 항목을 다시 읽습니다. 서버에 남은 항목이 모두 `pending`이면 화면에서도 계속 보이게 기준 시각을 그 앞으로 당깁니다.
+  - 토스트로 지운 건수(`deleted_count`)를 안내하고, `pending` 항목이 남아 있으면 `진행 중 N건은 유지`를 함께 보여 줍니다.
+  - 실패(401·429·네트워크·서버 오류)하면 화면을 숨기지 않고 실패 메시지를 띄웁니다(401은 로그인 화면으로 돌아갑니다).
+  - 이 버튼은 공개 저장소에 키를 넣지 않고 로그인 세션 토큰만 사용합니다. `include_pending=false`라서 아직 답변 전인 `pending` 항목은 서버에 남습니다. 아직 확인하지 않은 `done` 답변은 함께 지워집니다.
+
 ## 시작하기
 
 ### 1. Google OAuth 웹 클라이언트 만들기
@@ -171,6 +183,7 @@ npm test
   - 4인 구분(`pickle` → 왼쪽 민트 피클AI, `muse` → 왼쪽 연보라 뮤즈, `chatgpt` → 왼쪽 에메랄드 ChatGPT, 사용자 질문 → 오른쪽 노랑)
   - 자동 회의 토글·턴 알약, 첫 턴 주제만 표시, 2턴 이후 중계 배지, `회의 n/N` 배지와 `(n/n턴 종료)` 상태줄
   - "정리"가 화면에서만 비우고 서버에 쓰기 요청을 보내지 않는지
+  - "서버 기록 삭제"가 확인 후 `DELETE /api/agent-chat/feed?include_pending=false`로 완료 기록만 지우고 `pending`은 남기는지, 실패(500·네트워크·401) 시 화면을 숨기지 않고 실패 메시지를 띄우는지
   - 401 응답 시 로그인 화면으로 돌아가는지
 
 ## 알려진 한계
@@ -184,3 +197,4 @@ npm test
   자기 턴만 가져가야 합니다.
 - 세션 토큰을 자동으로 갱신하지 않습니다. 만료되면 다시 로그인하라는 안내와 함께 로그인 화면으로 돌아갑니다.
 - "정리"는 이 탭에서 숨김 기준 시각만 저장합니다. 새로고침해도 같은 탭이면 정리 상태가 유지되고, "다시 보기"로 되돌릴 수 있습니다.
+- "서버 기록 삭제"는 릴레이 서버(`DELETE /api/agent-chat/feed?include_pending=false`)에서 `done` 항목을 바로 지웁니다(확인 여부와 상관없이). 되돌릴 수 없고, 아직 답변 전인 `pending` 항목만 남습니다.

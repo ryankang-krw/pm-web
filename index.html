@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20261217-4" />
+  <link rel="stylesheet" href="assets/styles.css?v=20261227-1" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -162,6 +162,8 @@
               <span id="agent-updated" class="chat-updated">—</span>
               <button type="button" id="agent-refresh" class="icon-button" aria-label="지금 새로고침">⟳</button>
               <button type="button" id="agent-clear" class="ghost-button">정리</button>
+              <button type="button" id="agent-clear-server" class="ghost-button ghost-button--danger"
+                      title="릴레이 서버에 남은 완료 기록을 삭제합니다 (진행 중 항목은 유지)">서버 기록 삭제</button>
             </div>
           </header>
 
@@ -261,11 +263,11 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20261217-4"></script>
-  <script src="assets/chat.js?v=20261217-4"></script>
-  <script src="assets/dashboard.js?v=20261217-4"></script>
-  <script src="assets/agent-chat.js?v=20261217-4"></script>
-  <script src="assets/app.js?v=20261217-4"></script>
-  <script src="assets/webmcp.js?v=20261217-4"></script>
+  <script src="assets/config.js?v=20261227-1"></script>
+  <script src="assets/chat.js?v=20261227-1"></script>
+  <script src="assets/dashboard.js?v=20261227-1"></script>
+  <script src="assets/agent-chat.js?v=20261227-1"></script>
+  <script src="assets/app.js?v=20261227-1"></script>
+  <script src="assets/webmcp.js?v=20261227-1"></script>
 </body>
 </html>

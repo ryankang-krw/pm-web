@@ -267,6 +267,10 @@
     feed: function (limit) {
       return apiFetch("/api/agent-chat/feed?limit=" + encodeURIComponent(limit || 200));
     },
+    // 완료된 릴레이 서버 기록을 모두 삭제합니다(진행 중 pending 항목은 서버에 유지).
+    purgeFeed: function () {
+      return apiFetch("/api/agent-chat/feed?include_pending=false", { method: "DELETE", timeout: 30000 });
+    },
     // 이미 끝난 보고·답변을 피드에 바로 남깁니다(폴링 대기열에 들어가지 않음).
     post: function (payload) {
       return apiFetch("/api/agent-chat/post", { method: "POST", body: payload || {} });

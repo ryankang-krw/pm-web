@@ -5,6 +5,9 @@
  *     · 💬 1회 질문  → { source: "agent-chat" }
  *     · 🤝 자동 회의 → { source: "agent-room", meeting_turns: 4|6|8 }
  * - "정리"는 이 탭 화면에서만 숨기고, 서버 기록은 그대로 둡니다.
+ * - "서버 기록 삭제"는 확인 후 DELETE /api/agent-chat/feed?include_pending=false 로
+ *   완료된 서버 기록을 지우고, 화면 정리(sessionStorage 기준 시각 갱신)까지 함께 합니다.
+ *   진행 중(pending) 항목은 서버에 남고 화면에도 계속 보입니다.
  */
 (function () {
   "use strict";
@@ -29,6 +32,8 @@
   var poller = null;
   var mounted = false;
   var sending = false;
+  var purging = false;
+  var noticeMode = "view";
   var lastUpdatedAt = null;
   var settleTimer = null;
   var mode = "single";
@@ -202,7 +207,10 @@
     var count = hiddenCount();
     if (hiddenBefore && count > 0) {
       els.notice.hidden = false;
-      els.noticeText.textContent = "화면에서만 정리했습니다. 서버 기록은 그대로이고, 새 메시지부터 보입니다.";
+      els.noticeText.textContent =
+        noticeMode === "server"
+          ? "서버 기록을 정리했습니다. 화면에서 숨긴 대화 " + count + "건은 '다시 보기'로 볼 수 있습니다."
+          : "화면에서만 정리했습니다. 서버 기록은 그대로이고, 새 메시지부터 보입니다.";
       els.restore.textContent = "다시 보기 (" + count + "건)";
     } else {
       els.notice.hidden = true;
@@ -527,7 +535,7 @@
     }
   }
 
-  function clearView() {
+  function applyClear() {
     var newest = null;
     items.forEach(function (item) {
       if (!newest || String(item.createdAt) > newest) newest = String(item.createdAt);
@@ -536,10 +544,98 @@
     hiddenBefore = newest && newest > now ? newest : now;
     persist();
     render();
+  }
+
+  function clearView() {
+    noticeMode = "view";
+    applyClear();
     ctx.announce("화면에서만 정리했습니다. 서버 기록은 그대로입니다");
   }
 
+  /*
+   * 서버 기록 삭제 직후, 서버에 남은 항목이 모두 진행 중(pending)이면 화면에서도
+   * 계속 보이도록 숨김 기준 시각을 그 항목들 바로 앞으로 당깁니다.
+   * (완료 항목이 섞여 있으면 화면 정리 상태를 그대로 둡니다.)
+   */
+  function revealPendingAfterPurge() {
+    if (!items.length) return;
+    var allPending = items.every(function (item) {
+      return item.status === "pending";
+    });
+    if (!allPending) return;
+    var earliest = null;
+    items.forEach(function (item) {
+      if (!earliest || String(item.createdAt) < earliest) earliest = String(item.createdAt);
+    });
+    var cutoff = Date.parse(earliest);
+    if (!isFinite(cutoff)) return;
+    hiddenBefore = new Date(cutoff - 1).toISOString();
+    noticeMode = "view";
+    persist();
+    render();
+  }
+
+  async function purgeServer() {
+    if (!ctx || purging) return;
+    if (!ctx.isSignedIn()) {
+      ctx.showGate("로그인이 필요합니다.");
+      return;
+    }
+    var ok = window.confirm(
+      "완료된 릴레이 서버 기록을 모두 삭제할까요? (진행 중 pending 항목은 유지)"
+    );
+    if (!ok) return;
+
+    purging = true;
+    if (els.purge) {
+      els.purge.disabled = true;
+      els.purge.textContent = "삭제 중…";
+    }
+    try {
+      var res = await ctx.api.purgeFeed();
+      var deleted = Number(res && res.deleted_count) || 0;
+
+      /* 서버 삭제 성공 → 화면 정리(sessionStorage 기준 시각 갱신)도 함께 수행합니다. */
+      noticeMode = "server";
+      applyClear();
+
+      /* 피드를 새로고침해 서버에 남은 항목(pending)을 다시 받아옵니다. */
+      await poll();
+      revealPendingAfterPurge();
+
+      var pendingLeft = items.filter(function (item) {
+        return item.status === "pending";
+      }).length;
+      var message =
+        deleted > 0
+          ? "완료된 릴레이 서버 기록 " + deleted + "건을 삭제했습니다"
+          : "삭제할 완료된 릴레이 서버 기록이 없습니다";
+      if (pendingLeft > 0) message += " · 진행 중 " + pendingLeft + "건은 유지";
+      ctx.toast(message);
+      ctx.announce(message);
+    } catch (err) {
+      /* 실패하면 화면을 숨기지 않고 실패 메시지를 반드시 띄웁니다. */
+      if (err && (err.status === 401 || err.status === 429)) {
+        ctx.handleApiError(err, "릴레이 서버 기록을 삭제하지 못했습니다");
+        if (err.status === 401) {
+          ctx.toast("릴레이 서버 기록을 삭제하지 못했습니다: 세션이 만료되었습니다. 다시 로그인해 주세요.", "error");
+        }
+      } else {
+        var reason = (err && err.message) || "알 수 없는 오류";
+        ctx.toast("릴레이 서버 기록을 삭제하지 못했습니다: " + reason, "error");
+      }
+      ctx.announce("릴레이 서버 기록을 삭제하지 못했습니다");
+    } finally {
+      purging = false;
+      if (els.purge) {
+        els.purge.disabled = false;
+        els.purge.textContent = "서버 기록 삭제";
+      }
+    }
+  }
+
   function restoreView() {
+    noticeMode = "view";
     hiddenBefore = null;
     persist();
     render();
@@ -557,6 +653,7 @@
     els.updated = document.getElementById("agent-updated");
     els.refresh = document.getElementById("agent-refresh");
     els.clear = document.getElementById("agent-clear");
+    els.purge = document.getElementById("agent-clear-server");
     els.notice = document.getElementById("agent-hidden-notice");
     els.noticeText = document.getElementById("agent-hidden-text");
     els.restore = document.getElementById("agent-restore");
@@ -574,6 +671,7 @@
 
     els.form.addEventListener("submit", send);
     els.clear.addEventListener("click", clearView);
+    if (els.purge) els.purge.addEventListener("click", purgeServer);
     els.restore.addEventListener("click", restoreView);
     els.refresh.addEventListener("click", function () {
       poll({ manual: true });
@@ -639,6 +737,12 @@
     hiddenBefore = null;
     lastUpdatedAt = null;
     chatgptMode = false;
+    purging = false;
+    noticeMode = "view";
+    if (els.purge) {
+      els.purge.disabled = false;
+      els.purge.textContent = "서버 기록 삭제";
+    }
     if (settleTimer) {
       clearTimeout(settleTimer);
       settleTimer = null;
@@ -664,6 +768,7 @@
     reset: reset,
     refresh: poll,
     clearView: clearView,
+    purgeServer: purgeServer,
     setMode: setMode,
     setTurns: setTurns,
     setChatgptMode: setChatgptMode,
