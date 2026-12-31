@@ -1,8 +1,19 @@
 /*
- * 2단계: 비서실 화면 — 지시 대상 선택(✨ 메타 뮤즈 / 🥒 피클AI / 🤖 ChatGPT)과 대화 피드.
+ * 2단계: 비서실 화면 — 지시 대상 선택과 대화 피드.
  * - 보내기: POST /api/muse-chat/send  ({ message, source })
  * - 답변:   GET  /api/muse-chat/replies 25초 폴링 → 화면 표시 → POST /api/muse-chat/ack
  * - 기록:   현재 탭의 sessionStorage 에만 저장
+ *
+ * 지시 대상(활성 — 실제 릴레이 전송 가능, pm 릴레이 `canonical_source` 기준)
+ *   ✨ 메타 뮤즈   source=dashboard         → target=dashboard(muse)
+ *   🥒 피클AI      source=dashboard-pickle  → target=pickle
+ *   🌿 서브 피클   source=dashboard-sryan   → target=sryan   (발신/수신 배지 이름은 피클(Sryan))
+ *   🤖 Codex       source=dashboard-chatgpt → target=chatgpt
+ *   🔵 닷          source=dashboard-dot     → target=dot
+ *
+ * 미연결 · 수동 지원 (선택지에는 보이지만 disabled — 릴레이로 보내지 않음)
+ *   🛸 안티그래비티 / ♊ Gemini: pm 릴레이에 이들을 답하는 통로·워커가 없으므로
+ *   어떤 source 로도 POST 하지 않습니다(허위 릴레이 전송 금지).
  */
 (function () {
   "use strict";
@@ -32,6 +43,15 @@
       placeholder: "피클AI에게 지시하기",
       hint: "🥒 피클AI · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
     },
+    sryan: {
+      key: "sryan",
+      label: "서브 피클",
+      icon: "🌿",
+      source: "dashboard-sryan",
+      target: "sryan",
+      placeholder: "서브 피클에게 지시하기",
+      hint: "🌿 서브 피클(피클(Sryan)) · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
+    },
     chatgpt: {
       key: "chatgpt",
       label: "Codex",
@@ -40,7 +60,23 @@
       target: "chatgpt",
       placeholder: "Codex에게 지시하기",
       hint: "🤖 Codex · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
+    },
+    dot: {
+      key: "dot",
+      label: "닷",
+      icon: "🔵",
+      source: "dashboard-dot",
+      target: "dot",
+      placeholder: "닷에게 지시하기",
+      hint: "🔵 닷 · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
     }
+  };
+
+  /* 미연결 · 수동 지원: 선택지에는 노출하지만(disabled) 릴레이로 보낼 수 없는 대상.
+   * 이 대상이 선택된 상태로 폼을 제출해도 POST /api/muse-chat/send 를 호출하지 않습니다. */
+  var UNAVAILABLE_TARGETS = {
+    antigravity: { key: "antigravity", label: "안티그래비티", icon: "🛸", note: "미연결 · 수동 지원" },
+    gemini: { key: "gemini", label: "Gemini", icon: "♊", note: "미연결 · 수동 지원" }
   };
 
   var els = {};
@@ -60,6 +96,10 @@
 
   function target() {
     return TARGETS[targetKey] || TARGETS.muse;
+  }
+
+  function unavailableTarget(value) {
+    return UNAVAILABLE_TARGETS[value] || null;
   }
 
   function findPair(id) {
@@ -294,6 +334,13 @@
       ctx.showGate("로그인이 필요합니다.");
       return;
     }
+    /* 미연결 · 수동 지원 대상(안티그래비티·Gemini)은 선택지에만 있고 전송하지 않습니다. */
+    var selected = els.select ? els.select.value : targetKey;
+    var blocked = unavailableTarget(selected);
+    if (blocked) {
+      ctx.toast(blocked.label + "는 " + blocked.note + " 상태라 릴레이로 보낼 수 없어요.", "error");
+      return;
+    }
     var text = (els.input.value || "").trim();
     if (!text) {
       els.input.focus();
@@ -303,7 +350,7 @@
       ctx.toast("지시는 4,000자까지 보낼 수 있습니다.", "error");
       return;
     }
-    var chosen = target();
+    var chosen = TARGETS[selected] || target();
     var entry = {
       id: "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       message: text,
@@ -352,6 +399,12 @@
 
   function onTargetChange() {
     var value = els.select.value;
+    var blocked = unavailableTarget(value);
+    if (blocked) {
+      /* disabled 선택지는 클릭으로는 고를 수 없고, 스크립트로 값이 바뀌어도 릴레이로 보내지 않습니다. */
+      els.hint.textContent = blocked.icon + " " + blocked.label + " · " + blocked.note + " — 릴레이가 연결되어 있지 않아 보낼 수 없어요";
+      return;
+    }
     if (!TARGETS[value]) value = "muse";
     targetKey = value;
     try {

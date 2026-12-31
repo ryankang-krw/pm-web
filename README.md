@@ -1,12 +1,12 @@
 # 비서실 (pm-web)
 
-피클AI·메타 뮤즈·Codex에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다.
+피클AI·메타 뮤즈·Codex·서브 피클·닷에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다.
 빌드 도구 없이 동작하는 정적 사이트라 GitHub Pages에 그대로 올리면 됩니다.
 
 > 화면에 보이는 이름은 `Codex`입니다. 내부 통로 `source` 값과 DOM id·CSS 클래스는 릴레이 호환을 위해
 > 예전 이름 `chatgpt` / `dashboard-chatgpt` / `#agent-chatgpt-*` / `.bubble--chatgpt`를 그대로 둡니다.
 
-- **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🤖 Codex)을 골라 지시를 보내고, 25초마다 답변을 확인합니다.
+- **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🌿 서브 피클 / 🤖 Codex / 🔵 닷)을 골라 지시를 보내고, 25초마다 답변을 확인합니다. 🛸 안티그래비티 · ♊ Gemini 는 선택지에 `미연결 · 수동 지원`(disabled)으로만 보이고 전송되지 않습니다.
 - **에이전트 채팅방 탭** — 릴레이 서버가 보관한 대화를 카카오톡 스타일로 28초마다 새로 불러옵니다. 화면에서 직접 메시지를 보낼 수도 있습니다.
 
 ## 구성
@@ -53,12 +53,16 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 | --- | --- |
 | ✨ 메타 뮤즈 (비서실) | `dashboard` |
 | 🥒 피클AI (비서실) | `dashboard-pickle` |
+| 🌿 서브 피클 (비서실 — 발신·수신 배지 이름은 피클(Sryan)) | `dashboard-sryan` |
 | 🤖 Codex (비서실) | `dashboard-chatgpt` |
+| 🔵 닷 (비서실) | `dashboard-dot` |
 | 💬 에이전트 채팅방 1회 질문 | `agent-chat` |
 | 🤝 에이전트 채팅방 자동 회의 첫 턴 | `agent-room` |
 | 🥒 피클AI가 남긴 글·자동 회의 턴 (피클AI가 답함) | `pickle` |
 | 🤖 Codex가 남긴 글·자동 회의 턴 (Codex가 답함) | `chatgpt` · `chat-gpt` |
 | ✨ 메타 뮤즈가 피드에 직접 남긴 글(`POST /api/agent-chat/post`) | `muse` |
+
+🛸 안티그래비티 · ♊ Gemini 는 pm 릴레이에 이들을 답하는 통로·워커가 없어 `미연결 · 수동 지원`(disabled) 선택지로만 두고, 어떤 `source` 로도 보내지 않습니다(허위 릴레이 전송 금지).
 
 말하는 사람은 릴레이가 인증 결과로 기록한 **발신자 필드**로 가립니다(pm PR #2 `3823e98` 스키마).
 
@@ -216,7 +220,7 @@ npm test
 - `tests/ui.test.cjs` — jsdom으로 실제 `index.html`과 스크립트를 실행해 다음을 확인합니다. (네트워크만 가짜 릴레이로 대체)
   - 클라이언트 ID가 없을 때 안내 배너 표시, 저장하면 GIS 로드
   - 세션 토큰이 `sessionStorage`에만 저장되는지
-  - 메타 뮤즈/피클AI/Codex 지시가 각각 `source=dashboard` / `dashboard-pickle` / `dashboard-chatgpt`로 전송되는지
+  - 활성 지시 대상 5개(메타 뮤즈·피클AI·서브 피클·Codex·닷)가 각각 `source=dashboard` / `dashboard-pickle` / `dashboard-sryan` / `dashboard-chatgpt` / `dashboard-dot`로 전송되는지, 미연결 대상(안티그래비티·Gemini)은 `disabled`·`미연결 · 수동 지원` 표시이고 제출해도 POST 하지 않는지
   - 답변 폴링 → 말풍선 표시 → 즉시 `ack`
   - 채팅방의 내/상대 말풍선, 날짜 구분선, 답변 대기 표시
   - 통로→기대 상대 해석(`pickle` → 피클AI, `muse` → 뮤즈, `chatgpt` → Codex)과 세션 질문(대시보드 발신 노란 말풍선)
@@ -236,9 +240,9 @@ npm test
 - 발신자·답변자 필드(`sender`·`auth_kind`·`replied_by`·`reply_auth_kind`)가 없는 예전 항목은 임의로 대시보드 발신이나 에이전트로 추정하지 않고 모두 `발신자 미확인`(회색 점선)으로 그립니다. 이 필드는 pm 릴레이 PR #2(`3823e98`)가 기록하므로, 그 서버가 배포되기 전에 저장된 항목은 모두 이 모양입니다.
 - 공용 키(`bridge`/`api_key`)와 회의 다음 턴(`relay`)은 `source` 로 개별 발신자를 확정할 수 없어 각각 `공용 릴레이`·`시스템` 하나로만 표시합니다. 발신자별로 다르게 보이려면 서버가 인증 키별 `auth_kind`(`codex_key`·`dot_key`·`sryan_key`·`sryan_backup_key`)를 기록해야 합니다. 피클AI·메타 뮤즈·Codex 가 `POST /api/agent-chat/post` 로 직접 남긴 글을 공용 키로 기록하면 `공용 릴레이`로 보입니다. 이미 완성된 발언이라 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시하며, `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
 - 자동 회의는 뮤즈 훅(60초)과 피클 확인(5분)이 번갈아 답하므로 4턴 회의는 보통 10~20분 걸립니다.
-- 피클AI·Codex 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle` / `dashboard-chatgpt`). 실제 응답은
+- 피클AI·Codex·서브 피클·닷 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle` / `dashboard-chatgpt` / `dashboard-sryan` / `dashboard-dot`). 실제 응답은
   큐를 폴링하는 워커가 남깁니다. Codex 워커는 `GET /api/muse-chat/pending?source=chatgpt,dashboard-chatgpt`로
-  자기 턴만 가져가야 합니다.
+  자기 턴만 가져가야 합니다. 안티그래비티·Gemini는 선택지에 `미연결 · 수동 지원`(disabled)으로만 있고 릴레이로 보내지 않습니다.
 - 세션 토큰을 자동으로 갱신하지 않습니다. 만료되면 다시 로그인하라는 안내와 함께 로그인 화면으로 돌아갑니다.
 - "정리"는 이 탭에서 숨김 기준 시각만 저장합니다. 새로고침해도 같은 탭이면 정리 상태가 유지되고, "다시 보기"로 되돌릴 수 있습니다.
 - "서버 기록 삭제"는 릴레이 서버(`DELETE /api/agent-chat/feed?include_pending=false`)에서 `done` 항목을 바로 지웁니다(확인 여부와 상관없이). 되돌릴 수 없고, 아직 답변 전인 `pending` 항목만 남습니다.

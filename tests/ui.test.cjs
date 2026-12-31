@@ -5,7 +5,7 @@
  *
  * 확인 항목
  *  - 클라이언트 ID가 없을 때 설정 안내 배너/입력칸이 뜨는지
- *  - 지시 대상(메타 뮤즈/피클AI)에 따라 source 가 바뀌는지, 세션 토큰으로만 호출하는지
+ *  - 지시 대상(메타 뮤즈/피클AI/서브 피클/Codex/닷 → 각 source, 안티그래비티·Gemini 는 disabled·미연결 미전송)에 따라 source 가 바뀌는지, 세션 토큰으로만 호출하는지
  *  - 답변 폴링 결과가 말풍선으로 표시되고 곧바로 ack 되는지
  *  - 에이전트 채팅방: 내 말풍선/상대 말풍선/날짜 구분선/대기 표시
  *  - "정리"가 화면에서만 비우고 서버 데이터를 건드리지 않는지
@@ -1545,6 +1545,112 @@ async function test(name, fn) {
       assert.ok(chip, "내 질문에 대상 칩이 붙어야 합니다");
       assert.strictEqual(chip.textContent, "🤖 Codex에게");
       assert.ok(chip.classList.contains("chip--chatgpt"));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 지시 대상 활성 5개 AI가 각각 정확한 source·target 으로 전송되고 수신 칩이 표시된다", async function () {
+    const cases = [
+      { value: "muse", label: "메타 뮤즈", source: "dashboard", target: "dashboard", chip: "✨ 메타 뮤즈에게" },
+      { value: "pickle", label: "피클AI", source: "dashboard-pickle", target: "pickle", chip: "🥒 피클AI에게" },
+      { value: "sryan", label: "서브 피클", source: "dashboard-sryan", target: "sryan", chip: "🌿 피클(Sryan)에게" },
+      { value: "chatgpt", label: "Codex", source: "dashboard-chatgpt", target: "chatgpt", chip: "🤖 Codex에게" },
+      { value: "dot", label: "닷", source: "dashboard-dot", target: "dot", chip: "🔵 닷에게" }
+    ];
+    for (const item of cases) {
+      const env = await createEnv();
+      try {
+        const win = env.win;
+        const select = env.doc.getElementById("target-select");
+        const option = select.querySelector('option[value="' + item.value + '"]');
+        assert.ok(option, item.label + " 선택지가 있어야 합니다");
+        assert.strictEqual(option.disabled, false, item.label + " 선택지는 활성이어야 합니다");
+        assert.ok(option.textContent.indexOf(item.label) !== -1, item.label + " 이름이 선택지에 없습니다");
+
+        select.value = item.value;
+        fire(win, select, "change");
+        assert.ok(
+          env.doc.getElementById("dash-hint").textContent.indexOf(item.label) !== -1,
+          item.label + " 대상 안내 문구가 바뀌어야 합니다"
+        );
+        assert.ok(
+          env.doc.getElementById("dash-input").placeholder.indexOf(item.label) !== -1,
+          item.label + " 입력칸 안내가 바뀌어야 합니다"
+        );
+
+        type(win, env.doc.getElementById("dash-input"), item.label + "에게 보내는 지시");
+        submit(win, env.doc.getElementById("dash-composer"));
+        await wait(40);
+
+        const calls = sendCalls(env.calls);
+        assert.strictEqual(calls.length, 1, item.label + " 전송은 한 번이어야 합니다");
+        assert.strictEqual(calls[0].body.source, item.source, item.label + " source");
+        assert.strictEqual(calls[0].body.message, item.label + "에게 보내는 지시");
+        assert.strictEqual(calls[0].headers.Authorization, "Bearer session-test-token", "세션 토큰 인증이어야 합니다");
+        const chip = env.doc.querySelector("#dash-feed .msg--mine .chip");
+        assert.ok(chip, item.label + " 수신 칩이 붙어야 합니다");
+        assert.strictEqual(chip.textContent, item.chip, item.label + " 수신 칩 문구");
+        assert.strictEqual(env.doc.getElementById("stat-pending").textContent, "1");
+      } finally {
+        env.win.close();
+      }
+    }
+  });
+
+  await test("대시보드: 안티그래비티·Gemini 는 disabled '미연결 · 수동 지원' 선택지이고 제출해도 POST 하지 않는다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const select = env.doc.getElementById("target-select");
+      const blocked = [
+        { value: "antigravity", label: "안티그래비티" },
+        { value: "gemini", label: "Gemini" }
+      ];
+      for (const item of blocked) {
+        const option = select.querySelector('option[value="' + item.value + '"]');
+        assert.ok(option, item.label + " 선택지가 노출되어야 합니다");
+        assert.strictEqual(option.disabled, true, item.label + " 선택지는 disabled 여야 합니다");
+        assert.ok(option.textContent.indexOf(item.label) !== -1, item.label + " 이름이 선택지에 없습니다");
+        assert.ok(
+          option.textContent.indexOf("미연결 · 수동 지원") !== -1,
+          item.label + " 선택지에 '미연결 · 수동 지원' 안내가 없습니다"
+        );
+
+        /* 사용자는 disabled 선택지를 클릭할 수 없지만, 스크립트로 값이 바뀐 경우에도 릴레이로 보내면 안 됩니다. */
+        select.value = item.value;
+        fire(win, select, "change");
+        assert.ok(
+          env.doc.getElementById("dash-hint").textContent.indexOf("미연결 · 수동 지원") !== -1,
+          item.label + " 안내 문구에 미연결 · 수동 지원이 보여야 합니다"
+        );
+        type(win, env.doc.getElementById("dash-input"), item.label + "에게 보내는 지시");
+        submit(win, env.doc.getElementById("dash-composer"));
+        await wait(40);
+
+        assert.strictEqual(sendCalls(env.calls).length, 0, item.label + " 은 /api/muse-chat/send 를 호출하면 안 됩니다");
+        assert.strictEqual(env.server.sendCount, 0, item.label + " 전송으로 집계되면 안 됩니다");
+        assert.ok(
+          env.doc.getElementById("toasts").textContent.indexOf("미연결 · 수동 지원") !== -1,
+          item.label + " 미연결 안내 토스트가 보여야 합니다"
+        );
+        assert.strictEqual(
+          env.doc.getElementById("dash-input").value,
+          item.label + "에게 보내는 지시",
+          item.label + " 전송이 막히면 입력한 글을 지우지 않습니다"
+        );
+        assert.strictEqual(env.doc.getElementById("stat-pending").textContent, "0", "대기 항목을 만들지 않아야 합니다");
+        assert.strictEqual(env.doc.querySelectorAll("#dash-feed .msg").length, 0, "가짜 말풍선을 만들지 않아야 합니다");
+      }
+
+      /* 활성 대상으로 되돌리면 그때부터 정상 전송됩니다. */
+      select.value = "dot";
+      fire(win, select, "change");
+      submit(win, env.doc.getElementById("dash-composer"));
+      await wait(40);
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1, "활성 대상을 고르면 한 번 전송됩니다");
+      assert.strictEqual(calls[0].body.source, "dashboard-dot");
     } finally {
       env.win.close();
     }
