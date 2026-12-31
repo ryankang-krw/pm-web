@@ -3,21 +3,26 @@
  * 비서실 피드와 에이전트 채팅방이 같은 렌더러를 씁니다.
  *
  * 말하는 사람은 서버(pm 릴레이 PR #2, 3823e98)가 인증 결과로 기록한 발신자 필드로 가립니다.
- *   - sender / replied_by          : dashboard(로그인 세션 = Ryan) · bridge(공용 키: 메타 뮤즈·피클AI)
- *                                    · chatgpt(CODEX_API_KEY) · dot(DOT_API_KEY) · relay(회의 다음 턴)
+ * 같은 공용 키를 쓰는 피클과 메타 뮤즈는 인증만으로 개별 발신자를 확정할 수 없으므로
+ * 수신 통로(source)를 발신자로 표시하지 않습니다.
+ *   - sender / replied_by          : dashboard(Google 세션) · bridge(공용 키) · chatgpt(CODEX_API_KEY)
+ *                                    · dot(DOT_API_KEY) · relay(자동 회의 다음 턴)
  *                                    · sryan(SRYAN_BACKUP_API_KEY 예비 백업 키: 피클 창구 대행)
- *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · sryan_backup_key · relay
+ *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_backup_key
  *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · agent-chat · agent-room)
  *
- * 말풍선 구분
- *   - Ryan(세션)     : 오른쪽 노란 말풍선 (기존 그대로)
- *   - 메타 뮤즈      : 왼쪽 연보라     / 피클AI : 왼쪽 민트 (기존 그대로)
- *   - Codex          : 왼쪽 에메랄드   / 닷     : 왼쪽 파랑
- *   - 피클(Sryan)    : 왼쪽 청록(틸) + 테두리 — sryan_backup_key / sender=sryan (피클AI 민트와 구분)
- *   - 발신자 미확인  : 왼쪽 회색 — sender/auth_kind 가 없는 레거시 항목은 Ryan 으로 추정하지 않습니다.
+ * 발신자 표시
+ *   - 대시보드 발신(세션) : 오른쪽 노란 말풍선 + "대시보드 발신" 이름표
+ *   - Codex              : 왼쪽 에메랄드
+ *   - 닷                  : 왼쪽 파랑
+ *   - 피클(Sryan)        : 왼쪽 청록(틸) + 테두리 — sryan_backup_key / sender=sryan
+ *   - 공용 릴레이        : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
+ *                          (피클AI·메타 뮤즈로 단정하지 않습니다)
+ *   - 시스템             : 왼쪽 중립 웜그레이 + 테두리 — relay / sender=relay
+ *                          (피클·뮤즈·Codex로 단정하지 않습니다)
+ *   - 발신자 미확인      : 왼쪽 회색 점선 — sender/auth_kind 가 없는 레거시 항목
  *
- * 공용 키(bridge/api_key)로 답한 메타 뮤즈·피클AI 와 서버가 만든 회의 다음 턴(relay)은
- * sender 만으로 누구인지 알 수 없어 응답 통로(source)로 가립니다.
+ * 수신 대상(target)은 발신자와 섞지 않고 별도 배지(→ 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan))로 붙입니다.
  */
 (function () {
   "use strict";
@@ -78,6 +83,12 @@
     dot: { key: "dot", name: "닷", avatar: "🔵" },
     /* SRYAN_BACKUP_API_KEY 예비 백업 키로 피클 창구를 대행하는 Sryan — 피클AI(🥒 민트)와 다른 아이콘·색 */
     sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
+    /* 공용 키(api_key / sender=bridge): 피클·뮤즈가 같은 키를 쓰므로 source 로 발신자를 단정하지 않습니다. */
+    bridge: { key: "bridge", name: "공용 릴레이", avatar: "🔗" },
+    /* 자동 회의 다음 턴(relay / sender=relay): 서버가 만든 중계문 */
+    relay: { key: "relay", name: "시스템", avatar: "⚙️" },
+    /* Google 로그인 세션(session / sender=dashboard): 오른쪽 노란 말풍선 + 이름표 */
+    dashboard: { key: "dashboard", name: "대시보드 발신", avatar: "🖥️" },
     unknown: { key: "unknown", name: "발신자 미확인", avatar: "❔" }
   };
 
@@ -88,7 +99,7 @@
     return !!chat.CHATGPT_SOURCES[norm(source)];
   };
 
-  /* 이 항목에 답하는(또는 이 항목을 쓴) 에이전트. pickle 통로는 피클AI, ChatGPT 통로는 ChatGPT, 나머지는 메타 뮤즈. */
+  /* 이 항목에 답하기를 기대하는 상대(수신 측)를 통로(source)로 추정합니다. 발신자 판정에는 쓰지 않습니다. */
   chat.responderForSource = function (source) {
     if (chat.isChatgptSource(source)) return chat.PARTNERS.chatgpt;
     return norm(source) === "pickle" ? chat.PARTNERS.pickle : chat.PARTNERS.muse;
@@ -104,9 +115,10 @@
   /*
    * 발신자 필드(sender 또는 replied_by)와 자격 종류(auth_kind 또는 reply_auth_kind)를
    * 실제 말한 주체로 해석합니다.
-   * 반환값: "ryan" | "pickle" | "muse" | "chatgpt" | "dot" | "sryan" | "bridge" | "relay" | "unknown" | null
+   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
-   *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 로 에이전트를 가립니다.
+   *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 를 봐도 누가 썼는지
+   *     확정할 수 없어 그대로 "공용 릴레이" / "시스템" 으로 표시합니다.
    */
   chat.actorFor = function (role, kind) {
     var r = norm(role);
@@ -117,40 +129,27 @@
     /* Sryan 예비 백업 키(피클 창구 대행): auth_kind=sryan_backup_key 또는 sender/replied_by=sryan.
      * source 는 pickle 일 수 있어도 피클AI 와 별개의 말풍선으로 그립니다. */
     if (k === "sryan_backup_key" || r === "sryan") return "sryan";
-    if (k === "session" || r === "dashboard" || r === "ryan") return "ryan";
+    if (k === "session" || r === "dashboard") return "dashboard";
     if (k === "api_key" || r === "bridge") return "bridge";
     if (k === "relay" || r === "relay") return "relay";
-    if (r === "pickle") return "pickle";
-    if (r === "muse") return "muse";
+    /* 그 밖의 값은 인증된 발신자로 확정하지 않습니다(source 로 추정하지 않음). */
     return "unknown";
   };
 
-  /* 공용 키·서버 중계는 응답 통로(source)로 에이전트를 가립니다. */
-  chat.actorForSource = function (source) {
-    var key = norm(source);
-    if (chat.isChatgptSource(key)) return "chatgpt";
-    if (key === "pickle" || key === "dashboard-pickle") return "pickle";
-    if (key === "dot" || key === "dashboard-dot") return "dot";
-    return "muse";
+  chat.resolveActor = function (role, kind) {
+    return chat.actorFor(role, kind);
   };
 
-  chat.resolveActor = function (role, kind, source) {
-    var actor = chat.actorFor(role, kind);
-    if (actor === null) return null;
-    if (actor === "bridge" || actor === "relay") return chat.actorForSource(source);
-    return actor;
-  };
-
-  /* 본문(message)을 누가 썼는지: ryan | pickle | muse | chatgpt | dot | sryan | unknown */
+  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | bridge | relay | unknown */
   chat.senderIdFor = function (pair) {
     if (!pair) return "unknown";
-    return chat.resolveActor(pair.sender, pair.authKind, pair.source) || "unknown";
+    return chat.resolveActor(pair.sender, pair.authKind) || "unknown";
   };
 
   /* 답변(reply)을 누가 썼는지. replied_by/reply_auth_kind 가 없으면 null(레거시). */
   chat.replyIdFor = function (pair) {
     if (!pair || !pair.reply) return null;
-    return chat.resolveActor(pair.repliedBy, pair.replyAuthKind, pair.source);
+    return chat.resolveActor(pair.repliedBy, pair.replyAuthKind);
   };
 
   chat.partnerForId = function (id) {
@@ -167,6 +166,7 @@
     muse: "muse",
     dashboard: "muse",
     chatgpt: "chatgpt",
+    codex: "chatgpt",
     "chat-gpt": "chatgpt",
     "dashboard-chatgpt": "chatgpt",
     dot: "dot",
@@ -187,7 +187,8 @@
     return key ? "→ " + chat.TARGET_NAMES[key] : null;
   };
 
-  /* 한 항목(pair)을 누가 말한 것으로 그릴지(답변을 기다리는 상대). target 을 먼저 보고, 없으면 통로로 가립니다. */
+  /* 한 항목(pair)에 답하기를 기다리는 상대(수신 측)를 고릅니다. target 을 먼저 보고, 없으면 통로(source)로 추정합니다.
+   * 발신자 판정에는 source 를 쓰지 않습니다. */
   chat.partnerFor = function (pair) {
     if (!pair) return chat.PARTNERS.muse;
     var key = chat.targetKey(pair.target);
@@ -258,9 +259,11 @@
 
   /* ------------------------------------------------------------- 말풍선 행 */
 
-  /* Ryan 이 직접 보낸 노란 말풍선. text 를 주면 그 본문으로 그립니다. */
+  /* Google 로그인 세션(sender=dashboard, auth_kind=session)으로 보낸 노란 말풍선.
+   * 누가 보냈는지 이름표("대시보드 발신")를 노란 말풍선 위에 따로 붙이고,
+   * 받는 대상은 메타 줄의 수신 칩/배지로 분리합니다. */
   function mineRow(pair, opts, text, time) {
-    var row = make("div", "msg msg--mine msg--ryan");
+    var row = make("div", "msg msg--mine msg--dashboard");
     if (pair.status === "failed") row.classList.add("is-failed");
 
     var meta = make("div", "msg-meta");
@@ -295,6 +298,7 @@
           ? pair.topic || chat.stripMeetingHeader(pair.message)
           : pair.message;
     var tail = make("div", "msg-tail");
+    tail.appendChild(make("span", "msg-sender msg-sender--dashboard", chat.PARTNERS.dashboard.name));
     tail.appendChild(make("div", "bubble bubble--mine", body));
     row.appendChild(tail);
     return row;
@@ -317,7 +321,7 @@
 
   /*
    * 왼쪽 말풍선 한 줄.
-   *   spec.author  : "pickle" | "muse" | "chatgpt" | "dot" | "sryan" | "unknown"
+   *   spec.author  : "chatgpt" | "dot" | "sryan" | "bridge" | "relay" | "unknown"
    *   spec.text    : 말풍선 본문
    *   spec.time    : 시각 (없으면 repliedAt || createdAt)
    *   spec.note    : 본문 위 제목 줄 (에이전트 글)
@@ -360,11 +364,18 @@
     return row;
   }
 
-  /* 자동 회의 2턴 이후: 내가 쓴 노란 말풍선 대신 가운데 한 줄 배지로 접습니다. */
+  /* 자동 회의 2턴 이후: 내가 쓴 노란 말풍선 대신 가운데 한 줄 배지로 접습니다.
+   * sender=relay/auth_kind=relay 인 서버 생성 턴은 발신자를 "시스템"으로 따로 밝히고
+   * 받는 대상(partner)은 "…에게"로 분리 표시합니다. */
   function relayRow(pair) {
     var partner = chat.partnerFor(pair);
     var state = pair.reply ? "전달 완료" : "전달 중";
     var row = make("div", "relay-row");
+    var senderId = chat.senderIdFor(pair);
+    var sender = senderId !== "unknown" ? chat.PARTNERS[senderId] : null;
+    if (sender) {
+      row.appendChild(make("span", "msg-sender msg-sender--" + sender.key, sender.name));
+    }
     row.appendChild(
       make(
         "span",
@@ -418,8 +429,8 @@
 
       if (hasMessageBubble) {
         if (isPost) {
-          if (senderId === "ryan") {
-            /* 세션으로 남긴 글(예: 🤖 Codex로 등록 모드·WebMCP post_reply)은 서버 기록상 Ryan 발신입니다. */
+          if (senderId === "dashboard") {
+            /* 세션으로 남긴 글(예: 🤖 Codex로 등록 모드·WebMCP post_reply)은 서버 기록상 대시보드 발신입니다. */
             frag.appendChild(mineRow(pair, opts, pair.message, pair.createdAt));
             if (pair.reply && pair.reply !== pair.message) {
               frag.appendChild(mineRow(pair, opts, pair.reply, pair.repliedAt || pair.createdAt));
@@ -435,7 +446,7 @@
               })
             );
           }
-        } else if (senderId === "ryan") {
+        } else if (senderId === "dashboard") {
           frag.appendChild(mineRow(pair, opts));
         } else {
           frag.appendChild(
@@ -450,8 +461,8 @@
       }
 
       if (pair.reply && replyId !== null) {
-        if (replyId === "ryan") {
-          /* 로그인 세션으로 남긴 답변(예: 대시보드 세션이 Codex 항목에 답한 경우)도 Ryan 발신으로 그립니다. */
+        if (replyId === "dashboard") {
+          /* 로그인 세션으로 남긴 답변(예: 대시보드 세션이 Codex 항목에 답한 경우)도 대시보드 발신으로 그립니다. */
           frag.appendChild(mineRow(pair, opts, pair.reply, pair.repliedAt || pair.createdAt));
         } else {
           frag.appendChild(

@@ -38,6 +38,12 @@
   --unknown-soft: #eff1f0;
   --unknown-ink: #3f4a45;
   --unknown-strong: #5c6a63;
+  --shared-soft: #edf1f6;
+  --shared-ink: #22303c;
+  --shared-strong: #5b6f83;
+  --system-soft: #f3f2ed;
+  --system-ink: #35322b;
+  --system-strong: #857d6a;
   --chat-bg: #b2c7d9;
   --shadow-sm: 0 1px 2px rgba(16, 24, 20, 0.06), 0 1px 1px rgba(16, 24, 20, 0.04);
   --shadow-md: 0 12px 32px rgba(16, 24, 20, 0.09);
@@ -866,6 +872,30 @@ p {
   background: #f2f5f3;
 }
 
+/* 대시보드 발신(Google 세션) 이름표 — 노란 말풍선 위에 붙는 발신자 라벨 */
+.msg-sender--dashboard {
+  color: #6a5300;
+  background: rgba(254, 229, 0, 0.32);
+  border: 1px solid rgba(190, 160, 0, 0.22);
+}
+
+.view--dashboard .msg-sender--dashboard {
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-color: transparent;
+}
+
+/* 공용 릴레이·시스템 이름표(회의 중계 줄) — 어느 한 에이전트 색을 쓰지 않는 중립색 */
+.msg-sender--bridge {
+  color: var(--shared-strong);
+  background: var(--shared-soft);
+}
+
+.msg-sender--relay {
+  color: var(--system-strong);
+  background: var(--system-soft);
+}
+
 /* 메타 뮤즈가 직접 올린 글의 제목 줄 */
 .msg-note {
   margin: 0;
@@ -1070,7 +1100,47 @@ p {
   color: var(--sryan-strong);
 }
 
-/* 발신자 미확인(레거시): 회색 점선 말풍선 — Ryan(노랑)으로 추정하지 않습니다. */
+/* 공용 릴레이(api_key / sender=bridge): 피클·뮤즈가 같은 공용 키를 써서 인증만으로 발신자를 확정할 수 없음.
+ * 피클AI 민트·메타 뮤즈 연보라를 쓰지 않는 중립 회색-남색 + 왼쪽 굵은 선 */
+.bubble--theirs.bubble--bridge {
+  background: var(--shared-soft);
+  color: var(--shared-ink);
+  box-shadow: var(--shadow-sm), inset 3px 0 0 var(--shared-strong);
+}
+
+.msg-avatar--bridge {
+  background: var(--shared-soft);
+}
+
+.msg-name--bridge {
+  color: var(--shared-strong);
+}
+
+.view--dashboard .msg-name--bridge {
+  color: var(--shared-strong);
+}
+
+/* 시스템(relay / sender=relay): 서버가 만든 자동 회의 다음 턴. 에이전트 색을 쓰지 않는 중립 웜그레이 + 테두리 */
+.bubble--theirs.bubble--relay {
+  background: var(--system-soft);
+  color: var(--system-ink);
+  border: 1px solid var(--system-strong);
+  box-shadow: none;
+}
+
+.msg-avatar--relay {
+  background: var(--system-soft);
+}
+
+.msg-name--relay {
+  color: var(--system-strong);
+}
+
+.view--dashboard .msg-name--relay {
+  color: var(--system-strong);
+}
+
+/* 발신자 미확인(레거시): 회색 점선 말풍선 — 대시보드 발신(노랑)으로 추정하지 않습니다. */
 .bubble--theirs.bubble--unknown {
   background: var(--unknown-soft);
   color: var(--unknown-ink);

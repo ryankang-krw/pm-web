@@ -82,7 +82,8 @@
       message: String(raw.message || ""),
       source: raw.source || "dashboard",
       /* pm 릴레이 PR #2: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
-       * (Sryan 예비 백업 키는 sender/replied_by="sryan", auth_kind/reply_auth_kind="sryan_backup_key" — 표시 규칙은 chat.js actorFor) */
+       * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템, sryan_backup_key/sryan→피클(Sryan) —
+       *  source 로 발신자를 추정하지 않습니다. 표시 규칙은 chat.js actorFor) */
       sender: raw.sender || null,
       authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,
       authKind: raw.auth_kind || raw.authKind || null,
@@ -135,7 +136,7 @@
 
   function chipFor(pair) {
     if (PM.chat.isMeeting(pair)) return null;
-    /* 서버가 기록한 수신 통로(target)를 먼저 봅니다. target 이 없는 레거시 항목만 source 로 추정합니다. */
+    /* 서버가 기록한 수신 통로(target)를 먼저 봅니다. target 이 없는 레거시 항목만 수신 대상을 source 로 추정합니다(발신자 판정에는 쓰지 않음). */
     var targetKey = PM.chat.targetKey(pair.target);
     if (targetKey === "pickle") return { text: "🥒 피클AI에게", tone: "pickle" };
     if (targetKey === "chatgpt") return { text: "🤖 Codex에게", tone: "chatgpt" };
