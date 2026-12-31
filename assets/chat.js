@@ -60,7 +60,7 @@
   chat.PARTNERS = {
     muse: { key: "muse", name: "메타 뮤즈", avatar: "✨" },
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
-    chatgpt: { key: "chatgpt", name: "ChatGPT", avatar: "🤖" }
+    chatgpt: { key: "chatgpt", name: "Codex", avatar: "🤖" }
   };
 
   /* ChatGPT 는 통로 이름이 여러 개입니다(대시보드 질문은 dashboard-chatgpt). */

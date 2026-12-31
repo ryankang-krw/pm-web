@@ -1251,17 +1251,17 @@ async function test(name, fn) {
     }
   });
 
-  /* ------------------------------------------------------------ ChatGPT */
+  /* ------------------------------------------------------------ Codex (통로 id는 chatgpt) */
 
-  await test("공용 렌더러: ChatGPT 통로(chatgpt · dashboard-chatgpt)는 🤖 ChatGPT 로 그린다", async function () {
+  await test("공용 렌더러: Codex 통로(chatgpt · dashboard-chatgpt)는 🤖 Codex 로 그린다", async function () {
     const env = await createEnv();
     try {
       const chat = env.win.PM.chat;
-      assert.strictEqual(chat.partnerForSource("chatgpt").name, "ChatGPT");
+      assert.strictEqual(chat.partnerForSource("chatgpt").name, "Codex");
       assert.strictEqual(chat.partnerForSource("chatgpt").avatar, "🤖");
       assert.strictEqual(chat.partnerForSource("chatgpt").key, "chatgpt");
-      assert.strictEqual(chat.partnerForSource("dashboard-chatgpt").name, "ChatGPT");
-      assert.strictEqual(chat.partnerForSource(" ChatGPT ").name, "ChatGPT");
+      assert.strictEqual(chat.partnerForSource("dashboard-chatgpt").name, "Codex");
+      assert.strictEqual(chat.partnerForSource(" ChatGPT ").name, "Codex");
       /* 기존 2인 구분은 그대로 */
       assert.strictEqual(chat.partnerForSource("pickle").name, "피클AI");
       assert.strictEqual(chat.partnerForSource("dashboard-pickle").name, "메타 뮤즈");
@@ -1276,7 +1276,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: source=chatgpt 글은 왼쪽 에메랄드 ChatGPT 말풍선", async function () {
+  await test("에이전트 채팅방: source=chatgpt 글은 왼쪽 에메랄드 Codex 말풍선", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -1326,39 +1326,39 @@ async function test(name, fn) {
 
       const list = env.doc.getElementById("agent-list");
       const rows = list.querySelectorAll(".msg--theirs.msg--chatgpt:not(.msg--typing)");
-      assert.strictEqual(rows.length, 3, "ChatGPT 말풍선은 보고 + 답장 + 대기 중 질문");
-      assert.strictEqual(rows[0].querySelector(".msg-name").textContent, "ChatGPT");
+      assert.strictEqual(rows.length, 3, "Codex 말풍선은 보고 + 답장 + 대기 중 질문");
+      assert.strictEqual(rows[0].querySelector(".msg-name").textContent, "Codex");
       assert.strictEqual(rows[0].querySelector(".msg-avatar").textContent, "🤖");
       assert.ok(
         rows[0].querySelector(".bubble").classList.contains("bubble--chatgpt"),
-        "ChatGPT 말풍선 클래스가 붙어야 합니다"
+        "Codex 말풍선 클래스가 붙어야 합니다"
       );
       assert.strictEqual(rows[0].querySelector(".msg-note").textContent, "코드 리뷰 결과");
       Array.prototype.forEach.call(rows, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "ChatGPT");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "Codex");
         assert.ok(row.querySelector(".bubble").classList.contains("bubble--chatgpt"));
         assert.ok(!row.querySelector(".bubble").classList.contains("bubble--mine"));
       });
 
-      /* ChatGPT 글이 뮤즈·피클 말풍선으로 섞이면 안 됩니다 */
+      /* Codex 글이 뮤즈·피클 말풍선으로 섞이면 안 됩니다 */
       const museRows = list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)");
       assert.strictEqual(museRows.length, 1);
       const pickleRows = list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)");
-      assert.strictEqual(pickleRows.length, 0, "ChatGPT 답장이 피클AI 로 보이면 안 됩니다");
+      assert.strictEqual(pickleRows.length, 0, "Codex 답장이 피클AI 로 보이면 안 됩니다");
 
       /* 대시보드에서 보낸 질문은 내 노란 말풍선 하나, 답장만 ChatGPT */
       assert.strictEqual(list.querySelectorAll(".msg--mine").length, 1);
 
       const typing = list.querySelector(".msg--typing");
       assert.ok(typing, "답변 대기 표시가 없습니다");
-      assert.ok(typing.classList.contains("msg--chatgpt"), "ChatGPT 에게 기다리는 중이면 ChatGPT 로 표시");
-      assert.strictEqual(typing.querySelector(".msg-name").textContent, "ChatGPT");
+      assert.ok(typing.classList.contains("msg--chatgpt"), "Codex 에게 기다리는 중이면 Codex 로 표시");
+      assert.strictEqual(typing.querySelector(".msg-name").textContent, "Codex");
     } finally {
       env.win.close();
     }
   });
 
-  await test("에이전트 채팅방: 4인 회의의 ChatGPT 턴도 자기 이름·회의 배지로 그린다", async function () {
+  await test("에이전트 채팅방: 4인 회의의 Codex 턴도 자기 이름·회의 배지로 그린다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -1385,12 +1385,12 @@ async function test(name, fn) {
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--chatgpt").length, 1);
       assert.strictEqual(
         list.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent,
-        "ChatGPT"
+        "Codex"
       );
       assert.strictEqual(list.querySelector(".meeting-chip").textContent, "회의 3/6");
       assert.ok(
-        list.querySelector(".relay-badge").textContent.indexOf("ChatGPT") !== -1,
-        "중계 배지가 ChatGPT 앞으로 표시되어야 합니다"
+        list.querySelector(".relay-badge").textContent.indexOf("Codex") !== -1,
+        "중계 배지가 Codex 앞으로 표시되어야 합니다"
       );
       assert.strictEqual(list.querySelectorAll(".relay-badge").length, 1);
       /* 2턴 이후 회의는 내 노란 말풍선 대신 중계 배지로 접습니다 */
@@ -1400,7 +1400,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 지시 대상 ChatGPT → source=dashboard-chatgpt, 답장은 🤖 ChatGPT 말풍선", async function () {
+  await test("대시보드: 지시 대상 Codex → source=dashboard-chatgpt, 답장은 🤖 Codex 말풍선", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -1408,12 +1408,12 @@ async function test(name, fn) {
       select.value = "chatgpt";
       fire(win, select, "change");
       assert.ok(
-        env.doc.getElementById("dash-hint").textContent.indexOf("ChatGPT") !== -1,
-        "대상 안내 문구가 ChatGPT 로 바뀌어야 합니다"
+        env.doc.getElementById("dash-hint").textContent.indexOf("Codex") !== -1,
+        "대상 안내 문구가 Codex 로 바뀌어야 합니다"
       );
       assert.ok(
-        env.doc.getElementById("dash-input").placeholder.indexOf("ChatGPT") !== -1,
-        "입력칸 안내도 ChatGPT 로 바뀌어야 합니다"
+        env.doc.getElementById("dash-input").placeholder.indexOf("Codex") !== -1,
+        "입력칸 안내도 Codex 로 바뀌어야 합니다"
       );
       type(win, env.doc.getElementById("dash-input"), "이 문장 다듬어줘");
       submit(win, env.doc.getElementById("dash-composer"));
@@ -1440,20 +1440,20 @@ async function test(name, fn) {
 
       const feed = env.doc.getElementById("dash-feed");
       const theirs = feed.querySelectorAll(".msg--theirs.msg--chatgpt");
-      assert.strictEqual(theirs.length, 1, "ChatGPT 답장은 에메랄드 말풍선 하나");
-      assert.strictEqual(theirs[0].querySelector(".msg-name").textContent, "ChatGPT");
+      assert.strictEqual(theirs.length, 1, "Codex 답장은 에메랄드 말풍선 하나");
+      assert.strictEqual(theirs[0].querySelector(".msg-name").textContent, "Codex");
       assert.ok(theirs[0].querySelector(".bubble").classList.contains("bubble--chatgpt"));
       assert.strictEqual(feed.querySelectorAll(".msg--mine").length, 1, "내 질문은 노란 말풍선");
       const chip = feed.querySelector(".msg--mine .chip");
       assert.ok(chip, "내 질문에 대상 칩이 붙어야 합니다");
-      assert.strictEqual(chip.textContent, "🤖 ChatGPT에게");
+      assert.strictEqual(chip.textContent, "🤖 Codex에게");
       assert.ok(chip.classList.contains("chip--chatgpt"));
     } finally {
       env.win.close();
     }
   });
 
-  await test("에이전트 채팅방: 🤖 ChatGPT 참여 토글을 켜면 3인 회의 로스터를 보낸다", async function () {
+  await test("에이전트 채팅방: 🤖 Codex 참여 토글을 켜면 3인 회의 로스터를 보낸다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -1463,17 +1463,17 @@ async function test(name, fn) {
       await wait(30);
 
       const toggle = env.doc.getElementById("agent-chatgpt-toggle");
-      assert.ok(toggle, "ChatGPT 참여 토글이 없습니다");
+      assert.ok(toggle, "Codex 참여 토글이 없습니다");
       assert.strictEqual(toggle.getAttribute("aria-pressed"), "false", "기본은 기존 2인 회의");
       assert.strictEqual(env.win.PM.agentChat.getComposer().withChatgpt, false);
-      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("ChatGPT") === -1);
+      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("Codex") === -1);
 
       toggle.click();
       await wait(30);
       assert.strictEqual(toggle.getAttribute("aria-pressed"), "true");
       assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.chatgpt.v1"), "1");
       assert.ok(
-        env.doc.getElementById("agent-hint").textContent.indexOf("ChatGPT") !== -1,
+        env.doc.getElementById("agent-hint").textContent.indexOf("Codex") !== -1,
         "3인 회의 안내가 보여야 합니다"
       );
 
@@ -1506,9 +1506,9 @@ async function test(name, fn) {
     }
   });
 
-  /* ------------------------------------------------- 🤖 ChatGPT로 보내기 */
+  /* ------------------------------------------------- 🤖 Codex로 보내기 */
 
-  await test("에이전트 채팅방: 🤖 ChatGPT로 보내기 토글은 기본 꺼짐이고 일반 채팅 모드를 그대로 둔다", async function () {
+  await test("에이전트 채팅방: 🤖 Codex로 보내기 토글은 기본 꺼짐이고 일반 채팅 모드를 그대로 둔다", async function () {
     const env = await createEnv();
     try {
       env.doc.getElementById("tab-agent").click();
@@ -1518,7 +1518,7 @@ async function test(name, fn) {
       const bar = env.doc.getElementById("agent-chatgpt-bar");
       const composer = env.doc.getElementById("agent-composer");
       const send = env.doc.getElementById("agent-send");
-      assert.ok(toggle, "🤖 ChatGPT로 보내기 단추가 없습니다");
+      assert.ok(toggle, "🤖 Codex로 보내기 단추가 없습니다");
       assert.strictEqual(toggle.getAttribute("aria-pressed"), "false", "기본은 꺼짐이어야 합니다");
       assert.strictEqual(bar.hidden, true, "꺼져 있으면 대상 선택 줄을 숨깁니다");
       assert.strictEqual(composer.classList.contains("is-chatgpt"), false);
@@ -1527,17 +1527,17 @@ async function test(name, fn) {
       /* 기본값은 저장하지 않아, 다시 열면 항상 일반 채팅으로 시작합니다. */
       assert.strictEqual(env.win.sessionStorage.getItem("pm.agent.chatgptMode"), null);
 
-      /* 켜면 입력창은 그대로 두고 보내기 단추만 ChatGPT 모드로 바뀝니다. */
+      /* 켜면 입력창은 그대로 두고 보내기 단추만 Codex 모드로 바뀝니다. */
       toggle.click();
       await wait(30);
       assert.strictEqual(toggle.getAttribute("aria-pressed"), "true");
       assert.strictEqual(bar.hidden, false, "켜면 대상 선택 줄이 보여야 합니다");
       assert.strictEqual(composer.classList.contains("is-chatgpt"), true);
-      assert.strictEqual(send.textContent, "🤖 ChatGPT로 등록");
+      assert.strictEqual(send.textContent, "🤖 Codex로 등록");
       assert.strictEqual(env.win.PM.agentChat.getComposer().chatgptMode, true);
-      assert.ok(env.doc.getElementById("agent-input").placeholder.indexOf("ChatGPT") !== -1);
-      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("ChatGPT") !== -1);
-      assert.strictEqual(env.doc.getElementById("agent-mode-single").disabled, true, "ChatGPT 모드에서는 회의 모드를 내립니다");
+      assert.ok(env.doc.getElementById("agent-input").placeholder.indexOf("Codex") !== -1);
+      assert.ok(env.doc.getElementById("agent-hint").textContent.indexOf("Codex") !== -1);
+      assert.strictEqual(env.doc.getElementById("agent-mode-single").disabled, true, "Codex 모드에서는 회의 모드를 내립니다");
       assert.strictEqual(env.doc.getElementById("agent-mode-meeting").disabled, true);
 
       /* 다시 끄면 아무 흔적 없이 원래 채팅으로 돌아옵니다. */
@@ -1558,7 +1558,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 🤖 ChatGPT 모드로 보내면 source=chatgpt 로 게시하고 입력창을 비우고 피드를 새로고침한다", async function () {
+  await test("에이전트 채팅방: 🤖 Codex 모드로 보내면 source=chatgpt 로 게시하고 입력창을 비우고 피드를 새로고침한다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -1572,9 +1572,9 @@ async function test(name, fn) {
       submit(win, env.doc.getElementById("agent-composer"));
       await wait(80);
 
-      assert.strictEqual(sendCalls(env.calls).length, 0, "ChatGPT 모드는 /api/muse-chat/send 로 보내면 안 됩니다");
+      assert.strictEqual(sendCalls(env.calls).length, 0, "Codex 모드는 /api/muse-chat/send 로 보내면 안 됩니다");
       const posts = callsTo(env.calls, "/api/agent-chat/post");
-      assert.strictEqual(posts.length, 1, "ChatGPT 글은 /api/agent-chat/post 로 게시합니다");
+      assert.strictEqual(posts.length, 1, "Codex 글은 /api/agent-chat/post 로 게시합니다");
       assert.strictEqual(posts[0].method, "POST");
       assert.strictEqual(posts[0].headers.Authorization, "Bearer session-test-token");
       assert.strictEqual(posts[0].body.source, "chatgpt");
@@ -1585,10 +1585,10 @@ async function test(name, fn) {
       assert.strictEqual(env.doc.getElementById("agent-input").value, "", "전송 후 입력창이 비워져야 합니다");
       const list = env.doc.getElementById("agent-list");
       const bubble = list.querySelector(".msg--theirs.msg--chatgpt .bubble--chatgpt");
-      assert.ok(bubble, "🤖 ChatGPT 에메랄드 말풍선이 바로 보여야 합니다");
+      assert.ok(bubble, "🤖 Codex 에메랄드 말풍선이 바로 보여야 합니다");
       assert.ok(bubble.textContent.indexOf("릴리스 노트 초안") !== -1);
-      assert.strictEqual(list.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent, "ChatGPT");
-      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0, "ChatGPT 글이 내 노란 말풍선으로 보이면 안 됩니다");
+      assert.strictEqual(list.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent, "Codex");
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0, "Codex 글이 내 노란 말풍선으로 보이면 안 됩니다");
       assert.ok(
         callsTo(env.calls, "/api/agent-chat/feed").length >= 1,
         "게시 직후 피드 새로고침이 있어야 합니다"
@@ -1604,7 +1604,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 🤖 ChatGPT 모드에서 대기 중 질문을 고르면 /api/muse-chat/reply 로 답한다", async function () {
+  await test("에이전트 채팅방: 🤖 Codex 모드에서 대기 중 질문을 고르면 /api/muse-chat/reply 로 답한다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -1654,7 +1654,7 @@ async function test(name, fn) {
       const labels = Array.prototype.map.call(select.options, function (option) {
         return { value: option.value, text: option.textContent };
       });
-      assert.strictEqual(labels.length, 3, "새 글 + 대기 중인 ChatGPT 질문 2건");
+      assert.strictEqual(labels.length, 3, "새 글 + 대기 중인 Codex 질문 2건");
       assert.strictEqual(labels[0].value, "", "기본은 새 글로 올리기");
       assert.strictEqual(select.value, "", "처음에는 새 글로 올리기가 선택되어야 합니다");
       assert.ok(labels[1].text.indexOf("릴리스 노트") !== -1, "대기 중 질문 제목이 보여야 합니다");
@@ -1664,7 +1664,7 @@ async function test(name, fn) {
           return label.value === "msg_pending_muse";
         }).length,
         0,
-        "내가 보낸 질문(agent-chat)은 ChatGPT 가 답할 대상이 아닙니다"
+        "내가 보낸 질문(agent-chat)은 Codex 가 답할 대상이 아닙니다"
       );
 
       select.value = "msg_pending_chatgpt";
@@ -1686,7 +1686,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 🤖 ChatGPT 게시가 실패하면 입력한 글을 되돌려 준다", async function () {
+  await test("에이전트 채팅방: 🤖 Codex 게시가 실패하면 입력한 글을 되돌려 준다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -1711,7 +1711,7 @@ async function test(name, fn) {
         0,
         "실패한 글은 말풍선으로 남기지 않습니다"
       );
-      assert.ok(env.doc.getElementById("toasts").textContent.indexOf("ChatGPT") !== -1);
+      assert.ok(env.doc.getElementById("toasts").textContent.indexOf("Codex") !== -1);
     } finally {
       env.win.close();
     }

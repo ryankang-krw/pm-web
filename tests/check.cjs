@@ -134,9 +134,9 @@ const pageText = doc.body.textContent || "";
 if (
   pageText.indexOf("피클AI") !== -1 &&
   pageText.indexOf("메타 뮤즈") !== -1 &&
-  pageText.indexOf("ChatGPT") !== -1
+  pageText.indexOf("Codex") !== -1
 ) {
-  pass("세 지시 대상(피클AI · 메타 뮤즈 · ChatGPT)이 화면에 표시됨");
+  pass("세 지시 대상(피클AI · 메타 뮤즈 · Codex)이 화면에 표시됨");
 } else {
   fail("지시 대상 이름이 화면에 없습니다");
 }
@@ -150,10 +150,10 @@ const targets = Array.prototype.map.call(
 const expectedTargets = [
   { value: "muse", label: "✨ 메타 뮤즈" },
   { value: "pickle", label: "🥒 피클AI" },
-  { value: "chatgpt", label: "🤖 ChatGPT" }
+  { value: "chatgpt", label: "🤖 Codex" }
 ];
 if (JSON.stringify(targets) === JSON.stringify(expectedTargets)) {
-  pass("지시 대상 선택지 3개(메타 뮤즈 · 피클AI · ChatGPT)");
+  pass("지시 대상 선택지 3개(메타 뮤즈 · 피클AI · Codex)");
 } else {
   fail("지시 대상 선택지가 다릅니다: " + JSON.stringify(targets));
 }

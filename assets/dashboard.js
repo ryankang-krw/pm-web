@@ -32,11 +32,11 @@
     },
     chatgpt: {
       key: "chatgpt",
-      label: "ChatGPT",
+      label: "Codex",
       icon: "🤖",
       source: "dashboard-chatgpt",
-      placeholder: "ChatGPT에게 지시하기",
-      hint: "🤖 ChatGPT · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
+      placeholder: "Codex에게 지시하기",
+      hint: "🤖 Codex · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
     }
   };
 
@@ -126,7 +126,7 @@
     if (PM.chat.isMeeting(pair)) return null;
     if (pair.source === TARGETS.pickle.source) return { text: "🥒 피클AI에게", tone: "pickle" };
     if (pair.source === "pickle") return { text: "🥒 피클AI에게", tone: "pickle" };
-    if (PM.chat.isChatgptSource(pair.source)) return { text: "🤖 ChatGPT에게", tone: "chatgpt" };
+    if (PM.chat.isChatgptSource(pair.source)) return { text: "🤖 Codex에게", tone: "chatgpt" };
     if (pair.source === "agent-room") return { text: "🤝 회의", tone: "room" };
     if (pair.source === "agent-chat") return { text: "💬 채팅방", tone: "room" };
     return { text: "✨ 메타 뮤즈에게", tone: "muse" };

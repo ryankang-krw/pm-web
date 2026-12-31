@@ -219,7 +219,7 @@
 
   function sendLabel(busy) {
     if (busy) return "전송 중…";
-    return chatgptMode ? "🤖 ChatGPT로 등록" : "전송";
+    return chatgptMode ? "🤖 Codex로 등록" : "전송";
   }
 
   function setSending(value) {
@@ -314,17 +314,17 @@
     if (els.chatgptBar) els.chatgptBar.hidden = !chatgptMode;
     if (els.input) {
       els.input.placeholder = chatgptMode
-        ? "🤖 ChatGPT로 올릴 글을 입력하세요"
+        ? "🤖 Codex로 올릴 글을 입력하세요"
         : meeting
           ? "회의 주제를 입력하세요 · " + turns + "턴" + (withChatgpt ? " · 3인" : "")
           : "메시지를 입력하세요";
     }
     if (els.hint) {
       els.hint.textContent = chatgptMode
-        ? "🤖 ChatGPT 이름으로 피드에 바로 올립니다 · 위 선택에서 대기 중인 질문을 고르면 그 질문의 답장이 됩니다"
+        ? "🤖 Codex 이름으로 피드에 바로 올립니다 · 위 선택에서 대기 중인 질문을 고르면 그 질문의 답장이 됩니다"
         : meeting
           ? withChatgpt
-            ? "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈 · 피클AI · ChatGPT가 돌아가며 답해요"
+            ? "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈 · 피클AI · Codex가 돌아가며 답해요"
             : "🤝 " + turns + "턴 자동 회의 · 메타 뮤즈와 피클AI가 번갈아 답해요"
           : "보낸 메시지는 릴레이를 거쳐 메타 뮤즈에게 전달됩니다.";
     }
@@ -514,7 +514,7 @@
         entry.status = (res && res.status) || "done";
       }
       if (els.chatgptTarget) els.chatgptTarget.value = "";
-      ctx.announce(answering ? "🤖 ChatGPT 답장을 올렸습니다" : "🤖 ChatGPT 이름으로 피드에 올렸습니다");
+      ctx.announce(answering ? "🤖 Codex 답장을 올렸습니다" : "🤖 Codex 이름으로 피드에 올렸습니다");
       /* 방금 올린 글이 🤖 ChatGPT 말풍선으로 바로 보이도록 즉시 새로고침합니다. */
       await poll();
     } catch (err) {
@@ -525,7 +525,7 @@
         });
       }
       if (!els.input.value) els.input.value = text;
-      ctx.handleApiError(err, answering ? "ChatGPT 답장을 올리지 못했습니다" : "ChatGPT 글을 올리지 못했습니다");
+      ctx.handleApiError(err, answering ? "Codex 답장을 올리지 못했습니다" : "Codex 글을 올리지 못했습니다");
     } finally {
       sending = false;
       setSending(false);

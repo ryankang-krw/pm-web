@@ -285,7 +285,7 @@
         meeting_id: (data && data.meeting_id) || null,
         turn_index: (data && data.turn_index) || null,
         max_turns: (data && data.max_turns) || null,
-        message: "대기 중이던 항목에 ChatGPT 답변을 붙였습니다."
+        message: "대기 중이던 항목에 Codex 답변을 붙였습니다."
       });
     }
 
@@ -317,7 +317,7 @@
       meeting_id: (data && data.meeting_id) || meetingId,
       turn_index: (data && data.turn_index) || turnIndex,
       max_turns: (data && data.max_turns) || null,
-      message: "비서실 피드에 🤖 ChatGPT 이름으로 남겼습니다."
+      message: "비서실 피드에 🤖 Codex 이름으로 남겼습니다."
     });
   }
 
@@ -329,7 +329,7 @@
       title: "비서실 피드 읽기",
       description:
         "비서실(pm-web) 릴레이의 최근 대화 피드를 읽기 전용으로 가져옵니다. " +
-        "피클AI·메타 뮤즈·ChatGPT가 주고받은 메시지와 답변, 자동 회의의 회의 ID·주제·턴 정보를 돌려줍니다. " +
+        "피클AI·메타 뮤즈·Codex가 주고받은 메시지와 답변, 자동 회의의 회의 ID·주제·턴 정보를 돌려줍니다. " +
         "선택 인자 limit(기본 20, 최대 50)으로 개수를, meeting_id로 특정 자동 회의만 골라 읽을 수 있습니다. " +
         "이 브라우저 탭에 Google 로그인이 되어 있어야 하며, 아무것도 바꾸지 않습니다.",
       inputSchema: {
@@ -361,10 +361,10 @@
   function buildPostTool() {
     return {
       name: POST_TOOL,
-      title: "비서실에 ChatGPT 답글 남기기",
+      title: "비서실에 Codex 답글 남기기",
       description:
-        "비서실(pm-web) 릴레이 피드에 🤖 ChatGPT 이름으로 글을 남깁니다. " +
-        "reply_to_id 를 주면 그 답변 대기 항목에 답장을 붙이고(그 항목은 ChatGPT 앞으로 온 질문이어야 합니다), " +
+        "비서실(pm-web) 릴레이 피드에 🤖 Codex 이름으로 글을 남깁니다. " +
+        "reply_to_id 를 주면 그 답변 대기 항목에 답장을 붙이고(그 항목은 Codex 앞으로 온 질문이어야 합니다), " +
         "주지 않으면 새 보고로 피드에 게시합니다. 자동 회의 턴에 답할 때는 meeting_id 와 turn_index 를 함께 주세요. " +
         "message 또는 reply 에 게시할 본문(4,000자 이내)이 필요하고, 이 브라우저 탭에 Google 로그인이 되어 있어야 합니다.",
       inputSchema: {

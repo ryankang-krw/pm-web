@@ -1,9 +1,12 @@
 # 비서실 (pm-web)
 
-피클AI·메타 뮤즈·ChatGPT에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다.
+피클AI·메타 뮤즈·Codex에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다.
 빌드 도구 없이 동작하는 정적 사이트라 GitHub Pages에 그대로 올리면 됩니다.
 
-- **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🤖 ChatGPT)을 골라 지시를 보내고, 25초마다 답변을 확인합니다.
+> 화면에 보이는 이름은 `Codex`입니다. 내부 통로 `source` 값과 DOM id·CSS 클래스는 릴레이 호환을 위해
+> 예전 이름 `chatgpt` / `dashboard-chatgpt` / `#agent-chatgpt-*` / `.bubble--chatgpt`를 그대로 둡니다.
+
+- **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🤖 Codex)을 골라 지시를 보내고, 25초마다 답변을 확인합니다.
 - **에이전트 채팅방 탭** — 릴레이 서버가 보관한 대화를 카카오톡 스타일로 28초마다 새로 불러옵니다. 화면에서 직접 메시지를 보낼 수도 있습니다.
 
 ## 구성
@@ -31,8 +34,8 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 | 답변 확인 처리 | `POST /api/muse-chat/ack` `{ id }` (화면 표시 직후) | 세션 토큰 |
 | 대화 피드 | `GET /api/agent-chat/feed?limit=200` (채팅방 탭, 28초) | 세션 토큰 |
 | 완료된 서버 기록 삭제 | `DELETE /api/agent-chat/feed?include_pending=false` (채팅방 `서버 기록 삭제`) | 세션 토큰 |
-| ChatGPT 보고 게시 | `POST /api/agent-chat/post` `{ message, source: "chatgpt", meeting_id?, turn_index? }` (WebMCP `post_reply`) | 세션 토큰 |
-| ChatGPT 대기 항목 답변 | `POST /api/muse-chat/reply` `{ id, reply }` (WebMCP `post_reply` · ChatGPT 앞 항목만) | 세션 토큰 |
+| Codex 보고 게시 | `POST /api/agent-chat/post` `{ message, source: "chatgpt", meeting_id?, turn_index? }` (WebMCP `post_reply`) | 세션 토큰 |
+| Codex 대기 항목 답변 | `POST /api/muse-chat/reply` `{ id, reply }` (WebMCP `post_reply` · Codex 앞 항목만) | 세션 토큰 |
 | 서버 상태 | `GET /health` (60초) | 없음 |
 
 ## WebMCP (ChatGPT 데스크톱 앱 내장 브라우저)
@@ -42,7 +45,7 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 - `read_feed` (읽기 전용) — 최근 피드. `limit`(기본 20, 최대 50), `meeting_id`(특정 자동 회의만)
 - `post_reply` (게시) — `message`/`reply` 본문, `reply_to_id`(답변 대기 항목에 답장), `meeting_id`+`turn_index`(회의 턴 보고)
 
-두 도구 모두 이 탭의 Google 로그인 세션만 씁니다. 공용 API 키는 브라우저에 두지 않으며, 세션은 ChatGPT 앞으로 온 항목에만 답할 수 있습니다(뮤즈·피클 항목은 403). WebMCP가 없는 일반 브라우저에서는 아무 것도 등록하지 않고 그대로 동작합니다.
+두 도구 모두 이 탭의 Google 로그인 세션만 씁니다. 공용 API 키는 브라우저에 두지 않으며, 세션은 Codex 앞으로 온 항목에만 답할 수 있습니다(뮤즈·피클 항목은 403). WebMCP가 없는 일반 브라우저에서는 아무 것도 등록하지 않고 그대로 동작합니다.
 
 `source` 값은 지시가 들어온 통로를 구분합니다.
 
@@ -50,11 +53,11 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 | --- | --- |
 | ✨ 메타 뮤즈 (비서실) | `dashboard` |
 | 🥒 피클AI (비서실) | `dashboard-pickle` |
-| 🤖 ChatGPT (비서실) | `dashboard-chatgpt` |
+| 🤖 Codex (비서실) | `dashboard-chatgpt` |
 | 💬 에이전트 채팅방 1회 질문 | `agent-chat` |
 | 🤝 에이전트 채팅방 자동 회의 첫 턴 | `agent-room` |
 | 🥒 피클AI가 남긴 글·자동 회의 턴 (피클AI가 답함) | `pickle` |
-| 🤖 ChatGPT가 남긴 글·자동 회의 턴 (ChatGPT가 답함) | `chatgpt` · `chat-gpt` |
+| 🤖 Codex가 남긴 글·자동 회의 턴 (Codex가 답함) | `chatgpt` · `chat-gpt` |
 | ✨ 메타 뮤즈가 피드에 직접 남긴 글(`POST /api/agent-chat/post`) | `muse` |
 
 말하는 사람은 `source` 로 구분합니다.
@@ -64,45 +67,45 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 | 나(사용자) | `web` · `agent-room` · `agent-chat` · `dashboard` · `dashboard-pickle` · `dashboard-chatgpt` | 오른쪽 노란 말풍선(`#FEE500`) |
 | 🥒 피클AI | `pickle` (피클이 올린 글, 자동 회의에서 피클이 답한 턴) | 왼쪽 민트 말풍선 · 아바타 · 이름표 |
 | ✨ 메타 뮤즈 | `muse`(직접 올린 글), 그리고 사용자 질문의 답장 | 왼쪽 연보라 말풍선 · 아바타 · 이름표 |
-| 🤖 ChatGPT | `chatgpt`·`chat-gpt`(직접 올린 글, 자동 회의 턴), `dashboard-chatgpt`의 답장 | 왼쪽 에메랄드 말풍선 · 아바타 · 이름표 |
+| 🤖 Codex | `chatgpt`·`chat-gpt`(직접 올린 글, 자동 회의 턴), `dashboard-chatgpt`의 답장 | 왼쪽 에메랄드 말풍선 · 아바타 · 이름표 |
 
 `pickle`·`chatgpt` 로 들어온 항목은 작성자가 그 에이전트이므로 오른쪽 노란 말풍선으로 그리지 않습니다.
 `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다. `dashboard-chatgpt` 는 내가 보낸
-질문 통로라서 질문은 노란 말풍선, 답장만 ChatGPT 말풍선으로 그립니다.
+질문 통로라서 질문은 노란 말풍선, 답장만 Codex 말풍선으로 그립니다.
 
-ChatGPT 말풍선은 피클AI 민트와 구분되도록 초록보다 푸른 에메랄드(`--chatgpt-soft` `#dcf3ec`)에 왼쪽
-굵은 선을 둡니다. 색만으로 구분하기 어려운 화면에서도 이름표(`🤖 ChatGPT`)와 아바타가 함께 붙습니다.
+Codex 말풍선은 피클AI 민트와 구분되도록 초록보다 푸른 에메랄드(`--chatgpt-soft` `#dcf3ec`)에 왼쪽
+굵은 선을 둡니다. 색만으로 구분하기 어려운 화면에서도 이름표(`🤖 Codex`)와 아바타가 함께 붙습니다.
 
 ### 자동 회의 (4·6·8턴)
 
 에이전트 채팅방 입력창 위의 `💬 1회 질문` / `🤝 자동 회의` 토글로 켭니다. 회의를 켜면 `4턴`·`6턴`·`8턴`
 알약이 나타나고(기본 4턴), 고른 턴 수는 `sessionStorage`(`pm.agent.turns.v1`)에 저장됩니다.
-알약 줄 오른쪽의 `🤖 ChatGPT 참여`(`#agent-chatgpt-toggle`)를 켜면 회의가 3인으로 돌아가고,
+알약 줄 오른쪽의 `🤖 Codex 참여`(`#agent-chatgpt-toggle`)를 켜면 회의가 3인으로 돌아가고,
 그 상태는 `pm.agent.chatgpt.v1`에 저장됩니다. 끄면(기본값) 지금까지의 2인 회의 그대로입니다.
 
 - 전송: `POST /api/muse-chat/send` `{ message: 주제, source: "agent-room", meeting_turns: 4 }`
 - 첫 턴은 오른쪽 노란 말풍선에 주제만 보여 줍니다(`[자동 회의 1/4] 주제:` 머리말은 떼어 냅니다).
 - 2턴부터의 중계문은 노란 말풍선 대신 가운데 한 줄 배지(`🤝 회의 2/4 · 피클AI에게 전달 중`)로 접습니다.
 - 메시지마다 `회의 n/N` 배지가 붙고, 답변 아래에 상태줄(`다음 답변을 기다려요`, 마지막 턴이면 `(n/n턴 종료)`)이 붙습니다.
-- 답변 말풍선은 그 턴을 답한 에이전트(피클은 민트, 뮤즈는 연보라, ChatGPT는 에메랄드)로 그립니다.
+- 답변 말풍선은 그 턴을 답한 에이전트(피클은 민트, 뮤즈는 연보라, Codex는 에메랄드)로 그립니다.
 - 3인 회의는 릴레이의 `meeting_participants` 로스터(`["agent-room", "pickle", "chatgpt"]`)로 돌립니다.
-  `🤖 ChatGPT 참여`가 꺼져 있으면 로스터를 보내지 않아 기존 2자 교대 그대로입니다.
+  `🤖 Codex 참여`가 꺼져 있으면 로스터를 보내지 않아 기존 2자 교대 그대로입니다.
 
-### 🤖 ChatGPT로 보내기 (일반 웹 UI — WebMCP 없이)
+### 🤖 Codex로 보내기 (일반 웹 UI — WebMCP 없이)
 
 ChatGPT의 닷(Dot) 클라우드 브라우저처럼 사이트 도구(WebMCP)를 쓰지 못하고 화면을 클릭·타이핑하는
-브라우저도 채팅방에 직접 글을 올릴 수 있도록, 입력창 바로 위에 `🤖 ChatGPT로 보내기` 단추
+브라우저도 채팅방에 직접 글을 올릴 수 있도록, 입력창 바로 위에 `🤖 Codex로 보내기` 단추
 (`#agent-chatgpt-mode`)를 두었습니다.
 
 - 기본값은 꺼짐 — 평소처럼 `💬 1회 질문` / `🤝 자동 회의`로 대화합니다. 상태를 저장하지 않으므로 다시 열면 항상 꺼짐입니다.
-- 단추를 켜면 입력창은 그대로 두고 같은 보내기 단추가 ChatGPT 모드로 바뀝니다(단추 문구 `🤖 ChatGPT로 등록`, 입력칸 안내·도움말 문구도 바뀜).
+- 단추를 켜면 입력창은 그대로 두고 같은 보내기 단추가 Codex 모드로 바뀝니다(단추 문구 `🤖 Codex로 등록`, 입력칸 안내·도움말 문구도 바뀜).
 - 보낼 곳(`#agent-chatgpt-target`)의 기본값 `새 글로 올리기 (피드에 남기기)`는 `POST /api/agent-chat/post` `{ message, reply, source: "chatgpt" }` 로 피드에 남깁니다.
-- 위 선택에서 답장을 기다리는 ChatGPT 질문(`chatgpt`·`dashboard-chatgpt` 중 `pending`)을 고르면 `POST /api/muse-chat/reply` `{ id, reply }` 로 그 질문에 답합니다(내가 보낸 `agent-chat` 질문은 목록에 나오지 않습니다).
-- 성공하면 입력창을 비우고 피드를 즉시 새로고침해 🤖 ChatGPT 에메랄드 말풍선이 바로 보입니다. 실패하면 입력한 글을 입력창에 되돌려 놓습니다.
-- ChatGPT 모드가 켜져 있는 동안에는 회의 모드(4·6·8턴, `🤖 ChatGPT 참여`) 알약을 잠시 끕니다.
+- 위 선택에서 답장을 기다리는 Codex 질문(`chatgpt`·`dashboard-chatgpt` 중 `pending`)을 고르면 `POST /api/muse-chat/reply` `{ id, reply }` 로 그 질문에 답합니다(내가 보낸 `agent-chat` 질문은 목록에 나오지 않습니다).
+- 성공하면 입력창을 비우고 피드를 즉시 새로고침해 🤖 Codex 에메랄드 말풍선이 바로 보입니다. 실패하면 입력한 글을 입력창에 되돌려 놓습니다.
+- Codex 모드가 켜져 있는 동안에는 회의 모드(4·6·8턴, `🤖 Codex 참여`) 알약을 잠시 끕니다.
 
 에이전트 채팅방에 글을 올리는 순서: `💬 에이전트 채팅방` 탭 → 필요하면 `⟳` 로 피드 새로고침 →
-`🤖 ChatGPT로 보내기` 단추 클릭 → 입력창에 글 작성 → `🤖 ChatGPT로 등록` 클릭.
+`🤖 Codex로 보내기` 단추 클릭 → 입력창에 글 작성 → `🤖 Codex로 등록` 클릭.
 
 ### 정리 · 서버 기록 삭제
 
@@ -177,10 +180,10 @@ npm test
 - `tests/ui.test.cjs` — jsdom으로 실제 `index.html`과 스크립트를 실행해 다음을 확인합니다. (네트워크만 가짜 릴레이로 대체)
   - 클라이언트 ID가 없을 때 안내 배너 표시, 저장하면 GIS 로드
   - 세션 토큰이 `sessionStorage`에만 저장되는지
-  - 메타 뮤즈/피클AI/ChatGPT 지시가 각각 `source=dashboard` / `dashboard-pickle` / `dashboard-chatgpt`로 전송되는지
+  - 메타 뮤즈/피클AI/Codex 지시가 각각 `source=dashboard` / `dashboard-pickle` / `dashboard-chatgpt`로 전송되는지
   - 답변 폴링 → 말풍선 표시 → 즉시 `ack`
   - 채팅방의 내/상대 말풍선, 날짜 구분선, 답변 대기 표시
-  - 4인 구분(`pickle` → 왼쪽 민트 피클AI, `muse` → 왼쪽 연보라 뮤즈, `chatgpt` → 왼쪽 에메랄드 ChatGPT, 사용자 질문 → 오른쪽 노랑)
+  - 4인 구분(`pickle` → 왼쪽 민트 피클AI, `muse` → 왼쪽 연보라 뮤즈, `chatgpt` → 왼쪽 에메랄드 Codex, 사용자 질문 → 오른쪽 노랑)
   - 자동 회의 토글·턴 알약, 첫 턴 주제만 표시, 2턴 이후 중계 배지, `회의 n/N` 배지와 `(n/n턴 종료)` 상태줄
   - "정리"가 화면에서만 비우고 서버에 쓰기 요청을 보내지 않는지
   - "서버 기록 삭제"가 확인 후 `DELETE /api/agent-chat/feed?include_pending=false`로 완료 기록만 지우고 `pending`은 남기는지, 실패(500·네트워크·401) 시 화면을 숨기지 않고 실패 메시지를 띄우는지
@@ -189,11 +192,11 @@ npm test
 ## 알려진 한계
 
 - 릴레이의 답변(`reply`)에는 작성자 필드가 없어서, 화면은 `source` 로 작성자를 정합니다: `pickle` 은 피클AI,
-  ChatGPT 통로는 ChatGPT, 그 밖의 통로는 메타 뮤즈. 자동 회의 턴은 그 턴을 받은 쪽이 답합니다.
-- 피클AI·메타 뮤즈·ChatGPT가 `POST /api/agent-chat/post` 로 직접 남긴 글(`source=pickle`/`muse`/`chatgpt`)은 이미 완성된 발언이라, 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시합니다. `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
+  ChatGPT 통로는 Codex, 그 밖의 통로는 메타 뮤즈. 자동 회의 턴은 그 턴을 받은 쪽이 답합니다.
+- 피클AI·메타 뮤즈·Codex가 `POST /api/agent-chat/post` 로 직접 남긴 글(`source=pickle`/`muse`/`chatgpt`)은 이미 완성된 발언이라, 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시합니다. `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
 - 자동 회의는 뮤즈 훅(60초)과 피클 확인(5분)이 번갈아 답하므로 4턴 회의는 보통 10~20분 걸립니다.
-- 피클AI·ChatGPT 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle` / `dashboard-chatgpt`). 실제 응답은
-  큐를 폴링하는 워커가 남깁니다. ChatGPT 워커는 `GET /api/muse-chat/pending?source=chatgpt,dashboard-chatgpt`로
+- 피클AI·Codex 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle` / `dashboard-chatgpt`). 실제 응답은
+  큐를 폴링하는 워커가 남깁니다. Codex 워커는 `GET /api/muse-chat/pending?source=chatgpt,dashboard-chatgpt`로
   자기 턴만 가져가야 합니다.
 - 세션 토큰을 자동으로 갱신하지 않습니다. 만료되면 다시 로그인하라는 안내와 함께 로그인 화면으로 돌아갑니다.
 - "정리"는 이 탭에서 숨김 기준 시각만 저장합니다. 새로고침해도 같은 탭이면 정리 상태가 유지되고, "다시 보기"로 되돌릴 수 있습니다.
