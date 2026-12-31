@@ -202,8 +202,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-3") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-3 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-4") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-4 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -356,6 +356,22 @@ if (htmlSource.indexOf("accounts.google.com/gsi/client") === -1) {
   pass("GIS 스크립트는 필요할 때만 동적으로 로드");
 } else {
   fail("GIS 스크립트가 HTML에 고정 삽입되어 있습니다");
+}
+
+/* 채팅방 최신 말풍선 자동 스크롤: 최초 진입·탭 활성화·첫 feed 완료에만 강제 이동,
+ * 자동 갱신은 최하단 근처(80px)일 때만 따라가고 위로 스크롤한 상태에서는 위치를 유지합니다. */
+const agentChatSource = fs.readFileSync(path.join(ROOT, "assets/agent-chat.js"), "utf8");
+if (
+  /BOTTOM_THRESHOLD\s*=\s*80/.test(agentChatSource) &&
+  agentChatSource.indexOf("function scrollToLatest") !== -1 &&
+  agentChatSource.indexOf("requestAnimationFrame") !== -1 &&
+  agentChatSource.indexOf("forceScroll") !== -1 &&
+  agentChatSource.indexOf("firstFeedPending") !== -1 &&
+  agentChatSource.indexOf("isNearBottom") !== -1
+) {
+  pass("agent-chat.js: 최신 말풍선 자동 스크롤(80px 추종·강제 이동 플래그·rAF 보정) 정의");
+} else {
+  fail("agent-chat.js 에 최신 말풍선 자동 스크롤 로직이 없습니다");
 }
 
 console.log("");
