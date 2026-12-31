@@ -3068,12 +3068,14 @@ async function test(name, fn) {
       /* 피클AI(민트) 발신자로 단정한 말풍선은 없음 */
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)").length, 0);
 
-      /* 수신 배지: target=pickle·dashboard-pickle → → 피클, target=sryan·dashboard-sryan → → 피클(Sryan) */
+      /* 수신 배지: 요청 말풍선은 target 그대로(pickle→→ 피클, sryan·dashboard-sryan→→ 피클(Sryan)),
+       * 답변 말풍선은 원본 발신자(sender=dashboard·session) 기준 → 대시보드 발신 */
       const targets = Array.prototype.map.call(list.querySelectorAll(".msg-target"), function (node) {
         return node.textContent;
       });
       assert.ok(targets.indexOf("→ 피클") !== -1, "기존 → 피클 배지 유지");
-      assert.strictEqual(targets.filter(function (t) { return t === "→ 피클"; }).length, 7, "target=pickle 항목 7건(질문·답변 쌍 3 × 2 + 백업 게시 글 1)");
+      assert.strictEqual(targets.filter(function (t) { return t === "→ 피클"; }).length, 4, "요청 말풍선 3건 + 백업 게시 글 1건의 target=pickle 배지");
+      assert.strictEqual(targets.filter(function (t) { return t === "→ 대시보드 발신"; }).length, 3, "답변 말풍선 3건은 원본 발신자(대시보드 발신) 기준");
       assert.strictEqual(targets.filter(function (t) { return t === "→ 피클(Sryan)"; }).length, 2, "target=sryan·dashboard-sryan 대기 질문 2건");
       assert.strictEqual(targets.indexOf("→ 피클(Ryan)"), -1, "→ 피클(Ryan) 표기는 쓰지 않습니다(최소 변경)");
 
@@ -3082,6 +3084,212 @@ async function test(name, fn) {
       assert.ok(typing);
       assert.ok(typing.classList.contains("msg--sryan"));
       assert.strictEqual(typing.querySelector(".msg-name").textContent, "피클(Sryan)");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  /* ------------------------------------------------- 답변 말풍선 수신 대상 = 원본 인증 발신자 */
+
+  await test("공용 렌더러: 답변 말풍선 수신 대상은 원본 요청의 인증된 발신자(sender·auth_kind)로만 정하고 미확인이면 target 으로 역추정하지 않는다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      /* 실제 버그 사례 msg_2edd7a92d46a4c2aa5dd: sender=dot·auth_kind=dot_key·target=chatgpt → 답변 수신은 → 닷 */
+      assert.strictEqual(chat.replyTargetLabel({ sender: "dot", authKind: "dot_key", target: "chatgpt" }), "→ 닷");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "chatgpt", authKind: "codex_key", target: "dot" }), "→ Codex");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "codex", target: "dot" }), "→ Codex");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "sryan", authKind: "sryan_key", target: "pickle" }), "→ 피클(Sryan)");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "sryan", authKind: "sryan_backup_key", target: "pickle" }), "→ 피클(Sryan)", "예비 백업 키도 수신 배지 표시는 → 피클(Sryan)");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "dashboard", authKind: "session", target: "chatgpt" }), "→ 대시보드 발신");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "bridge", authKind: "api_key", target: "pickle" }), "→ 공용 릴레이");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "relay", authKind: "relay", target: "pickle" }), "→ 시스템");
+      /* sender 가 비어도 auth_kind 만으로 인증된 발신자를 씁니다. */
+      assert.strictEqual(chat.replyTargetLabel({ authKind: "dot_key", target: "chatgpt" }), "→ 닷");
+      /* 발신자 미확인(레거시)이면 기존 target 으로 역추정하지 않고 수신 배지를 붙이지 않습니다. */
+      assert.strictEqual(chat.replyTargetLabel({ target: "chatgpt" }), null, "sender/auth_kind 없는 레거시");
+      assert.strictEqual(chat.replyTargetLabel({ sender: null, authKind: null, target: "dot" }), null);
+      assert.strictEqual(chat.replyTargetLabel({ sender: "pickle", authKind: "unknown_kind", target: "chatgpt" }), null, "인증되지 않은 sender 로 추정하지 않음");
+      assert.strictEqual(chat.replyTargetLabel({}), null);
+      /* 요청 말풍선(targetLabel)은 기존 target 규칙 그대로 */
+      assert.strictEqual(chat.targetLabel("chatgpt"), "→ Codex");
+      assert.strictEqual(chat.targetLabel("dot"), "→ 닷");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 답변 말풍선 수신 배지를 원본 인증 발신자로 표시한다 (dot→chatgpt 사례 · sryan_key · sryan_backup_key · api_key · session · relay · 레거시 · 자기 자신)", async function () {
+    const env = await createEnv();
+    try {
+      function pair(id, sender, authKind, target, repliedBy, replyKind, minutes) {
+        return {
+          id: id,
+          message: id + " 요청입니다.",
+          reply: id + " 답변입니다.",
+          source: "agent-chat",
+          sender: sender,
+          authenticated_source: sender,
+          auth_kind: authKind,
+          target: target,
+          replied_by: repliedBy,
+          reply_auth_kind: replyKind,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(minutes),
+          replied_at: isoAgo(minutes - 1)
+        };
+      }
+      env.server.feed = [
+        /* 22:01 실제 버그 사례 msg_2edd7a92d46a4c2aa5dd: 닷(dot)이 Codex 에게 보냈고 Codex(codex_key)가 답함 */
+        pair("msg_2edd7a92d46a4c2aa5dd", "dot", "dot_key", "chatgpt", "chatgpt", "codex_key", 60),
+        pair("q_sryan_key", "sryan", "sryan_key", "chatgpt", "chatgpt", "codex_key", 50),
+        pair("q_sryan_backup_key", "sryan", "sryan_backup_key", "dot", "dot", "dot_key", 40),
+        pair("q_api_key", "bridge", "api_key", "muse", "chatgpt", "codex_key", 30),
+        pair("q_session", "dashboard", "session", "chatgpt", "chatgpt", "codex_key", 20),
+        pair("q_relay", "relay", "relay", "pickle", "chatgpt", "codex_key", 10),
+        {
+          id: "q_legacy",
+          message: "q_legacy 요청입니다.",
+          reply: "q_legacy 답변입니다.",
+          source: "chatgpt",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "codex_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(6),
+          replied_at: isoAgo(5)
+        },
+        pair("q_self_codex", "chatgpt", "codex_key", "chatgpt", "chatgpt", "codex_key", 2)
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      function rowWithText(selector, text) {
+        const all = Array.prototype.slice.call(list.querySelectorAll(selector));
+        return all.filter(function (row) {
+          const bubble = row.querySelector(".bubble");
+          return bubble && bubble.textContent === text;
+        })[0];
+      }
+      function badges(row) {
+        return Array.prototype.map.call(row.querySelectorAll(".msg-target"), function (node) {
+          return node.textContent;
+        });
+      }
+
+      /* 1) msg_2edd7a92d46a4c2aa5dd: 요청은 닷 → Codex(target 그대로), 답변은 Codex → 닷 (Codex → Codex 아님) */
+      const reqDot = rowWithText(".msg--theirs.msg--dot", "msg_2edd7a92d46a4c2aa5dd 요청입니다.");
+      assert.ok(reqDot, "원본 요청 말풍선(닷)");
+      assert.deepStrictEqual(badges(reqDot), ["→ Codex"], "원본 요청 말풍선은 기존 target 유지");
+      const repDot = rowWithText(".msg--theirs.msg--chatgpt", "msg_2edd7a92d46a4c2aa5dd 답변입니다.");
+      assert.ok(repDot, "Codex 답변 말풍선");
+      assert.strictEqual(repDot.querySelector(".msg-name").textContent, "Codex");
+      assert.deepStrictEqual(badges(repDot), ["→ 닷"], "답변 말풍선의 수신 대상은 원본 발신자 닷");
+
+      /* 2) sryan_key 요청(sender=sryan) → 답변 수신 배지 → 피클(Sryan) */
+      const repSryan = rowWithText(".msg--theirs.msg--chatgpt", "q_sryan_key 답변입니다.");
+      assert.deepStrictEqual(badges(repSryan), ["→ 피클(Sryan)"]);
+
+      /* 3) sryan_backup_key 요청 → 답변 수신 배지 → 피클(Sryan) */
+      const reqBackup = rowWithText(".msg--theirs.msg--sryan_backup", "q_sryan_backup_key 요청입니다.");
+      assert.strictEqual(reqBackup.querySelector(".msg-name").textContent, "피클(Sryan·백업)");
+      assert.deepStrictEqual(badges(reqBackup), ["→ 닷"], "요청 말풍선은 target 유지");
+      const repBackup = rowWithText(".msg--theirs.msg--dot", "q_sryan_backup_key 답변입니다.");
+      assert.deepStrictEqual(badges(repBackup), ["→ 피클(Sryan)"], "백업 키로 보낸 요청의 답변 수신 배지");
+
+      /* 4) api_key(공용 릴레이) 요청 → 답변 수신 배지 → 공용 릴레이 */
+      const reqBridge = rowWithText(".msg--theirs.msg--bridge", "q_api_key 요청입니다.");
+      assert.deepStrictEqual(badges(reqBridge), ["→ 뮤즈"], "요청 말풍선은 target 유지");
+      const repBridge = rowWithText(".msg--theirs.msg--chatgpt", "q_api_key 답변입니다.");
+      assert.deepStrictEqual(badges(repBridge), ["→ 공용 릴레이"]);
+
+      /* 5) session(대시보드 발신) 요청 → 답변 수신 배지 → 대시보드 발신 */
+      const reqSession = rowWithText(".msg--mine.msg--dashboard", "q_session 요청입니다.");
+      assert.ok(reqSession, "세션 요청은 노란 말풍선");
+      assert.deepStrictEqual(badges(reqSession), ["→ Codex"], "요청 말풍선은 target 유지");
+      const repSession = rowWithText(".msg--theirs.msg--chatgpt", "q_session 답변입니다.");
+      assert.deepStrictEqual(badges(repSession), ["→ 대시보드 발신"]);
+
+      /* 6) relay(시스템) 요청 → 답변 수신 배지 → 시스템 */
+      const reqRelay = rowWithText(".msg--theirs.msg--relay", "q_relay 요청입니다.");
+      assert.deepStrictEqual(badges(reqRelay), ["→ 피클"], "요청 말풍선은 target 유지");
+      const repRelay = rowWithText(".msg--theirs.msg--chatgpt", "q_relay 답변입니다.");
+      assert.deepStrictEqual(badges(repRelay), ["→ 시스템"]);
+
+      /* 7) 레거시(발신자 미확인) → 요청 말풍선은 target 그대로, 답변 말풍선에는 수신 배지를 붙이지 않음(역추정 금지) */
+      const reqLegacy = rowWithText(".msg--theirs.msg--unknown", "q_legacy 요청입니다.");
+      assert.deepStrictEqual(badges(reqLegacy), ["→ Codex"]);
+      const repLegacy = rowWithText(".msg--theirs.msg--chatgpt", "q_legacy 답변입니다.");
+      assert.strictEqual(repLegacy.querySelector(".msg-name").textContent, "Codex");
+      assert.deepStrictEqual(badges(repLegacy), [], "발신자 미확인 요청의 답변에는 수신 배지 없음");
+
+      /* 8) 자기 자신 요청·답변(sender=chatgpt, replied_by=chatgpt)은 그대로 Codex 로 표시 */
+      const reqSelf = rowWithText(".msg--theirs.msg--chatgpt", "q_self_codex 요청입니다.");
+      assert.deepStrictEqual(badges(reqSelf), ["→ Codex"]);
+      const repSelf = rowWithText(".msg--theirs.msg--chatgpt", "q_self_codex 답변입니다.");
+      assert.deepStrictEqual(badges(repSelf), ["→ Codex"]);
+
+      /* 전체 배지 수: 2×7 + 레거시 요청 1 = 15 (레거시 답변에는 배지 없음) */
+      assert.strictEqual(list.querySelectorAll(".msg-target").length, 15);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 답변 말풍선 수신 배지도 원본 인증 발신자 기준이다 (닷→Codex 요청의 답변은 → 닷, 세션 질문의 답변은 → 대시보드 발신)", async function () {
+    const env = await createEnv();
+    try {
+      env.server.replies = [
+        {
+          id: "msg_2edd7a92d46a4c2aa5dd",
+          message: "닷이 Codex 에게 보낸 요청",
+          reply: "Codex 의 답변",
+          source: "agent-chat",
+          sender: "dot",
+          authenticated_source: "dot",
+          auth_kind: "dot_key",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "codex_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(20),
+          replied_at: isoAgo(19)
+        },
+        {
+          id: "dash_q",
+          message: "대시보드가 Codex 에게 보낸 질문",
+          reply: "Codex 의 두 번째 답변",
+          source: "dashboard-chatgpt",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "codex_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(10),
+          replied_at: isoAgo(9)
+        }
+      ];
+      env.doc.getElementById("dash-refresh").click();
+      await wait(180);
+
+      const feed = env.doc.getElementById("dash-feed");
+      const dotRow = feed.querySelector(".msg--theirs.msg--dot");
+      assert.ok(dotRow, "원본 요청(닷) 말풍선");
+      assert.strictEqual(dotRow.querySelector(".msg-target").textContent, "→ Codex", "요청 말풍선은 target 유지");
+      const codexRows = feed.querySelectorAll(".msg--theirs.msg--chatgpt");
+      assert.strictEqual(codexRows.length, 2);
+      assert.strictEqual(codexRows[0].querySelector(".msg-target").textContent, "→ 닷", "닷 요청의 답변 수신 배지");
+      assert.strictEqual(codexRows[1].querySelector(".msg-target").textContent, "→ 대시보드 발신", "세션 질문의 답변 수신 배지");
+      const mine = feed.querySelectorAll(".msg--mine");
+      assert.strictEqual(mine.length, 1);
+      assert.strictEqual(mine[0].querySelector(".chip").textContent, "🤖 Codex에게", "세션 질문의 수신 칩은 target 그대로");
     } finally {
       env.win.close();
     }
