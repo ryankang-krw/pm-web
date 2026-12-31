@@ -134,9 +134,13 @@ const pageText = doc.body.textContent || "";
 if (
   pageText.indexOf("피클AI") !== -1 &&
   pageText.indexOf("메타 뮤즈") !== -1 &&
-  pageText.indexOf("Codex") !== -1
+  pageText.indexOf("Codex") !== -1 &&
+  pageText.indexOf("서브 피클") !== -1 &&
+  pageText.indexOf("닷") !== -1 &&
+  pageText.indexOf("안티그래비티") !== -1 &&
+  pageText.indexOf("Gemini") !== -1
 ) {
-  pass("세 지시 대상(피클AI · 메타 뮤즈 · Codex)이 화면에 표시됨");
+  pass("지시 대상 이름 7개(피클AI · 서브 피클 · 메타 뮤즈 · Codex · 닷 · 안티그래비티 · Gemini)이 화면에 표시됨");
 } else {
   fail("지시 대상 이름이 화면에 없습니다");
 }
@@ -144,18 +148,41 @@ if (
 const targets = Array.prototype.map.call(
   doc.querySelectorAll("#target-select option"),
   function (option) {
-    return { value: option.getAttribute("value"), label: option.textContent.trim() };
+    return {
+      value: option.getAttribute("value"),
+      label: option.textContent.trim(),
+      disabled: option.disabled === true
+    };
   }
 );
 const expectedTargets = [
-  { value: "muse", label: "✨ 메타 뮤즈" },
-  { value: "pickle", label: "🥒 피클AI" },
-  { value: "chatgpt", label: "🤖 Codex" }
+  { value: "muse", label: "✨ 메타 뮤즈", disabled: false },
+  { value: "pickle", label: "🥒 피클AI", disabled: false },
+  { value: "sryan", label: "🌿 서브 피클", disabled: false },
+  { value: "chatgpt", label: "🤖 Codex", disabled: false },
+  { value: "dot", label: "🔵 닷", disabled: false },
+  { value: "antigravity", label: "🛸 안티그래비티 — 미연결 · 수동 지원", disabled: true },
+  { value: "gemini", label: "♊ Gemini — 미연결 · 수동 지원", disabled: true }
 ];
 if (JSON.stringify(targets) === JSON.stringify(expectedTargets)) {
-  pass("지시 대상 선택지 3개(메타 뮤즈 · 피클AI · Codex)");
+  pass("지시 대상 선택지 7개(활성 5: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 / 미연결 2: 안티그래비티 · Gemini disabled)");
 } else {
   fail("지시 대상 선택지가 다릅니다: " + JSON.stringify(targets));
+}
+
+/* 미연결 대상은 disabled 선택지로만 노출되고, 대시보드 스크립트가 릴레이로 보내지 않아야 합니다. */
+const unconnected = targets.filter(function (target) {
+  return target.value === "antigravity" || target.value === "gemini";
+});
+if (
+  unconnected.length === 2 &&
+  unconnected.every(function (target) {
+    return target.disabled === true && target.label.indexOf("미연결 · 수동 지원") !== -1;
+  })
+) {
+  pass("미연결 대상(안티그래비티 · Gemini)은 disabled + '미연결 · 수동 지원' 표시");
+} else {
+  fail("미연결 대상 표시가 잘못되었습니다: " + JSON.stringify(unconnected));
 }
 
 const versions = [];
