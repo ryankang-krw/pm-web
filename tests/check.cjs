@@ -202,8 +202,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-1") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-1 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-3") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-3 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -237,6 +237,58 @@ if (/\.bubble--theirs\.bubble--bridge\s*\{/.test(cssSource)) {
   pass("styles.css: 공용 릴레이 스타일 유지");
 } else {
   fail("styles.css 에 공용 릴레이 스타일이 없습니다");
+}
+
+/* 읽음 표시(read_at/read_by): 상태 3종(완료 · 읽음 · {표시명} · KST 시각 (처리 대기) · 읽음 기록 없음), UI 자동 읽음 금지 */
+const READ_NONE_TEXT = "\uC77D\uC74C \uAE30\uB85D \uC5C6\uC74C";
+const READ_WAIT_TEXT = "(\uCC98\uB9AC \uB300\uAE30)";
+if (
+  chatSource.indexOf("readReceiptState") !== -1 &&
+  chatSource.indexOf(READ_NONE_TEXT) !== -1 &&
+  chatSource.indexOf("\uC77D\uC74C \u00B7 ") !== -1 &&
+  chatSource.indexOf(READ_WAIT_TEXT) !== -1 &&
+  chatSource.indexOf("kstShortLabel") !== -1 &&
+  chatSource.indexOf("readElapsedLabel") !== -1
+) {
+  pass("chat.js: 읽음 상태 배지(읽음 · {표시명} · KST 시각 (처리 대기) · 읽음 기록 없음) · 경과 시간 규칙 정의");
+} else {
+  fail("chat.js 에 읽음 상태 배지 규칙이 없습니다");
+}
+if (
+  /\.msg-read-receipt\s*\{/.test(cssSource) &&
+  /\.msg-read-receipt--read\s*\{/.test(cssSource) &&
+  /\.msg-read-receipt--none\s*\{/.test(cssSource) &&
+  !/\.msg-read-receipt--unread\s*\{/.test(cssSource) &&
+  !/\.msg-read-receipt--unknown\s*\{/.test(cssSource)
+) {
+  pass("styles.css: 읽음 상태 배지 스타일(읽음 · 읽음 기록 없음) 정의");
+} else {
+  fail("styles.css 에 읽음 상태 배지 스타일이 없습니다");
+}
+/* 부정확한 단정 문구 금지: 자산 어디에도 "미열람"·"읽음 미확인" 문구가 없어야 합니다. */
+const FORBIDDEN_WORDING = ["\uBBF8\uC5F4\uB78C", "\uC77D\uC74C \uBBF8\uD655\uC778"];
+const wordingFiles = SCRIPTS.concat(["assets/styles.css", "index.html"]);
+const forbiddenHits = [];
+wordingFiles.forEach(function (file) {
+  const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+  FORBIDDEN_WORDING.forEach(function (word) {
+    if (source.indexOf(word) !== -1) forbiddenHits.push(file + ":" + word);
+  });
+});
+if (!forbiddenHits.length) {
+  pass("UI 자산에 \"미열람\" · \"읽음 미확인\" 문구 없음 — 읽음 기록 없음으로 통일");
+} else {
+  fail("UI 자산에 금지 문구가 있습니다: " + forbiddenHits.join(", "));
+}
+/* UI 자동 새로고침은 읽음 API(POST /api/muse-chat/read, pending?mark_read=true)를 절대 부르지 않습니다. */
+const readApiCalls = SCRIPTS.filter(function (file) {
+  const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+  return source.indexOf("/api/muse-chat/read") !== -1 || source.indexOf("mark_read") !== -1;
+});
+if (!readApiCalls.length) {
+  pass("UI 자산은 읽음 API(/api/muse-chat/read, mark_read)를 호출하지 않음 — 자동 읽음 처리 금지");
+} else {
+  fail("UI 자산이 읽음 API를 호출합니다: " + readApiCalls.join(", "));
 }
 
 /* ------------------------------------------------- 3. 비밀값 · 개인정보 */

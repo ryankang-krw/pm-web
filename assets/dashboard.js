@@ -131,6 +131,11 @@
       target: raw.target || null,
       repliedBy: raw.replied_by || raw.repliedBy || null,
       replyAuthKind: raw.reply_auth_kind || raw.replyAuthKind || null,
+      /* 읽음 표시(read_at/read_by/read_auth_kind): 표시 전용. read_at이 없으면(레거시 필드
+       * 누락 포함) UI는 "읽음 기록 없음"으로 표시합니다(읽지 않았다는 단정 금지). */
+      readAt: raw.read_at || raw.readAt || null,
+      readBy: raw.read_by || raw.readBy || null,
+      readAuthKind: raw.read_auth_kind || raw.readAuthKind || null,
       createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
       repliedAt: raw.replied_at || raw.repliedAt || null,
       reply: reply,
