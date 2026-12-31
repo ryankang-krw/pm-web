@@ -292,6 +292,60 @@
     return "답변 대기";
   };
 
+  /* ------------------------------------------------- 읽음 표시(read_at/read_by) */
+
+  /* 서버가 기록한 읽은 주체(read_auth_kind/read_by)의 표시 이름. */
+  chat.READ_BY_LABELS = {
+    sryan_key: "피클(Sryan)",
+    sryan_backup_key: "피클(Sryan·백업)",
+    sryan: "피클(Sryan)",
+    muse_key: "✨ 뮤즈",
+    muse: "메타 뮤즈",
+    codex_key: "Codex",
+    chatgpt: "Codex",
+    dot_key: "닷",
+    dot: "닷",
+    api_key: "공용 릴레이",
+    bridge: "공용 릴레이",
+    session: "대시보드",
+    dashboard: "대시보드",
+    pickle: "피클AI",
+    relay: "시스템"
+  };
+
+  chat.readByLabel = function (pair) {
+    if (!pair) return "";
+    var kind = norm(pair.readAuthKind);
+    var sender = norm(pair.readBy);
+    if (kind && chat.READ_BY_LABELS[kind]) return chat.READ_BY_LABELS[kind];
+    if (sender && chat.READ_BY_LABELS[sender]) return chat.READ_BY_LABELS[sender];
+    return pair.readBy || pair.readAuthKind || "확인 불가";
+  };
+
+  /*
+   * pending 항목의 읽음 상태 배지.
+   *   - status !== "pending"(done · sending · failed) → null (기존 완료 표시 유지)
+   *   - 읽음 필드가 아예 없는 레거시/미지원 항목 → "읽음 미확인" (허위 읽음 금지)
+   *   - read_at && read_by → "읽음 · {표시명} (처리 대기)"
+   *   - read_at === null (읽음 필드 지원, 아직 안 읽음) → "미열람"
+   * 읽음 필드 지원 여부(pair.readSupported)는 normalize()가 서버 원본의 read_at 키 유무로
+   * 정합니다. UI는 읽음 API를 절대 호출하지 않고 서버가 기록한 값만 그립니다.
+   */
+  chat.readReceiptState = function (pair) {
+    if (!pair || pair.status !== "pending") return null;
+    if (!pair.readSupported) return { key: "unknown", text: "읽음 미확인" };
+    if (pair.readAt) {
+      return { key: "read", text: "읽음 · " + chat.readByLabel(pair) + " (처리 대기)" };
+    }
+    return { key: "unread", text: "미열람" };
+  };
+
+  function readReceiptBadge(pair) {
+    var info = chat.readReceiptState(pair);
+    if (!info) return null;
+    return make("span", "msg-read-receipt msg-read-receipt--" + info.key, info.text);
+  }
+
   function dateSeparator(value) {
     var wrap = make("div", "date-sep");
     wrap.appendChild(make("span", "date-sep-label", chat.dateLabel(value)));
@@ -345,6 +399,8 @@
     if (pair.status === "sending") state.classList.add("is-sending");
     if (pair.status === "failed") state.classList.add("is-error");
     metaLine.appendChild(state);
+    var receipt = readReceiptBadge(pair);
+    if (receipt) metaLine.appendChild(receipt);
     meta.appendChild(metaLine);
     meta.appendChild(make("span", "msg-time", chat.timeLabel(time || pair.createdAt)));
 
@@ -405,6 +461,8 @@
       var badge = spec.replyTarget ? replyTargetBadge(pair) : targetBadge(pair);
       if (badge) nameRow.appendChild(badge);
     }
+    var receipt = readReceiptBadge(pair);
+    if (receipt) nameRow.appendChild(receipt);
     body.appendChild(nameRow);
 
     if (spec.note) body.appendChild(make("p", "msg-note", spec.note));

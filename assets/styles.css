@@ -997,6 +997,34 @@ p {
   background: #f2f5f3;
 }
 
+/* 읽음 표시 배지(pending 항목): 미열람 · 읽음 · {표시명} (처리 대기) · 읽음 미확인 */
+.msg-read-receipt {
+  font-size: 10.4px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  background: #eef1ef;
+  color: var(--muted);
+}
+
+.msg-read-receipt--unread {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.msg-read-receipt--read {
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
+.msg-read-receipt--unknown {
+  background: var(--unknown-soft);
+  color: var(--unknown-ink);
+  border: 1px dashed var(--unknown-strong);
+}
+
 .bubble {
   position: relative;
   padding: 9px 13px;
