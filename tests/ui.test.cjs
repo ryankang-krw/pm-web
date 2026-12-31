@@ -64,6 +64,107 @@ function fire(win, element, name) {
   element.dispatchEvent(new win.Event(name, { bubbles: true }));
 }
 
+/* jsdom 은 레이아웃 높이/스크롤을 계산하지 않으므로, 채팅 목록(#agent-list)에
+ * 실제 브라우저처럼 scrollHeight·clientHeight·scrollTop 이 동작하도록 가짜 기하를 심습니다.
+ * 자식 1개당 100px, 스크롤 가능한 최대값 = max(0, scrollHeight - clientHeight). */
+function installChatScrollMock(env, clientHeight) {
+  const list = env.doc.getElementById("agent-list");
+  let top = 0;
+  let client = clientHeight || 480;
+  function max() {
+    return Math.max(0, list.children.length * 100);
+  }
+  Object.defineProperty(list, "clientHeight", {
+    get: function () {
+      return client;
+    },
+    configurable: true
+  });
+  Object.defineProperty(list, "scrollHeight", {
+    get: function () {
+      return client + max();
+    },
+    configurable: true
+  });
+  Object.defineProperty(list, "scrollTop", {
+    get: function () {
+      return top;
+    },
+    set: function (value) {
+      const n = Number(value) || 0;
+      top = Math.max(0, Math.min(n, max()));
+    },
+    configurable: true
+  });
+  return {
+    el: list,
+    max: max,
+    top: function () {
+      return top;
+    },
+    distance: function () {
+      return list.scrollHeight - top - client;
+    },
+    setClientHeight: function (value) {
+      client = value;
+    },
+    /* 사용자가 스크롤한 것처럼 scroll 이벤트까지 보깝니다. */
+    jumpTo: function (value) {
+      list.scrollTop = value;
+      fire(env.win, list, "scroll");
+    },
+    scrollFromBottom: function (px) {
+      list.scrollTop = max() - px;
+      fire(env.win, list, "scroll");
+    }
+  };
+}
+
+function chatFeed(count, startAgoMinutes) {
+  const items = [];
+  const base = startAgoMinutes || count;
+  for (let i = 0; i < count; i += 1) {
+    const at = new Date(Date.now() - (base - i) * 60000).toISOString();
+    const repliedAt = new Date(Date.parse(at) + 1000).toISOString();
+    items.push({
+      id: "msg_scroll_" + (base - i),
+      message: "과거 대화 " + i,
+      reply: "답변 " + i,
+      source: "agent-chat",
+      sender: "dashboard",
+      authenticated_source: "dashboard",
+      auth_kind: "session",
+      target: "agent-chat",
+      replied_by: "muse",
+      reply_auth_kind: "muse_key",
+      status: "done",
+      acked: true,
+      created_at: at,
+      replied_at: repliedAt
+    });
+  }
+  return items;
+}
+
+function chatFeedItem(id, minutesAgo) {
+  return {
+    id: id,
+    message: "새 메시지 " + id,
+    reply: "새 답변 " + id,
+    source: "agent-chat",
+    sender: "dashboard",
+    authenticated_source: "dashboard",
+    auth_kind: "session",
+    target: "agent-chat",
+    replied_by: "muse",
+    reply_auth_kind: "muse_key",
+    status: "done",
+    acked: true,
+    created_at: isoAgo(minutesAgo === undefined ? 0.1 : minutesAgo),
+    replied_at: isoAgo(0.05)
+  };
+}
+
 /* WebMCP 사이트 도구 목. registerTool 로 넘어온 정의를 그대로 모읍니다. */
 function mockModelContext() {
   const registered = [];
@@ -473,6 +574,150 @@ async function test(name, fn) {
       assert.strictEqual(env.doc.getElementById("view-dashboard").hidden, true);
     } finally {
       env.win.close();
+    }
+  });
+
+  /* ---------------------------------------------------------------- 채팅방 최신 말풍선 자동 스크롤 */
+
+  await test("채팅방 스크롤: 빈 feed 는 오류 없이 빈 화면을 유지한다", async function () {
+    const env = await createEnv();
+    try {
+      const scroll = installChatScrollMock(env, 480);
+      env.server.feed = [];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      const list = env.doc.getElementById("agent-list");
+      assert.strictEqual(list.hidden, true, "빈 feed 이면 목록은 숨겨져야 합니다");
+      assert.strictEqual(env.doc.getElementById("agent-empty").hidden, false, "빈 안내가 보여야 합니다");
+      assert.strictEqual(scroll.top(), 0, "빈 목록에서는 스크롤할 것이 없습니다");
+      /* 빈 상태에서 첫 메시지가 자동 갱신으로 들어와도 최하단으로 따라갑니다. */
+      env.server.feed = [chatFeedItem("msg_after_empty", 0.1)];
+      await env.win.PM.agentChat.refresh();
+      await wait(30);
+      assert.strictEqual(list.hidden, false, "메시지가 생기면 목록이 보여야 합니다");
+      assert.strictEqual(scroll.top(), scroll.max(), "첫 메시지가 보이면 최하단이어야 합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("채팅방 스크롤: 비동기 첫 feed 로딩이 끝나면 최신 말풍선이 보인다", async function () {
+    const env = await createEnv();
+    try {
+      const scroll = installChatScrollMock(env, 480);
+      env.server.feed = chatFeed(12);
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+      const list = env.doc.getElementById("agent-list");
+      assert.ok(scroll.max() > 0, "스크롤 가능한 긴 대화여야 합니다");
+      assert.strictEqual(scroll.top(), scroll.max(), "첫 정상 feed 로딩 완료 직후 최하단으로 이동해야 합니다");
+      assert.strictEqual(scroll.distance(), 0, "바닥에서 떨어진 거리는 0 이어야 합니다");
+      const rows = list.querySelectorAll(".msg");
+      assert.ok(
+        rows[rows.length - 1].textContent.indexOf("답변 11") !== -1,
+        "마지막에 그려진 말풍선이 최신 항목이어야 합니다"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("채팅방 스크롤: 다른 탭을 다녀와 채팅 탭을 다시 열면 최하단으로 이동한다", async function () {
+    const env = await createEnv();
+    try {
+      const scroll = installChatScrollMock(env, 480);
+      env.server.feed = chatFeed(12);
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+      assert.strictEqual(scroll.top(), scroll.max());
+      /* 위로 스크롤해 과거 대화를 보던 중 다른 탭으로 이동했다가 돌아옵니다. */
+      scroll.jumpTo(200);
+      env.doc.getElementById("tab-dashboard").click();
+      await wait(60);
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+      assert.strictEqual(scroll.top(), scroll.max(), "탭 재진입 시 최신 말풍선이 보여야 합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("채팅방 스크롤: 과거 메시지를 읽는 중 자동 갱신이 와도 위치를 유지한다", async function () {
+    const env = await createEnv();
+    try {
+      const scroll = installChatScrollMock(env, 480);
+      env.server.feed = chatFeed(12);
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+      const oldMax = scroll.max();
+      const readingTop = oldMax - 300;
+      scroll.jumpTo(readingTop);
+      /* 28초 자동 갱신과 같은 경로(직접 refresh)로 새 메시지가 들어옵니다. */
+      env.server.feed = env.server.feed.concat([chatFeedItem("msg_new_while_reading", 0.05)]);
+      await env.win.PM.agentChat.refresh();
+      await wait(40);
+      assert.ok(scroll.max() > oldMax, "새 메시지로 내용이 늘어났어야 합니다");
+      assert.strictEqual(scroll.top(), readingTop, "위로 스크롤한 읽던 위치를 강제로 옮기면 안 됩니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("채팅방 스크롤: 최하단 80px 경계(안쪽은 추종, 80px 밖은 유지)", async function () {
+    const env = await createEnv();
+    try {
+      const scroll = installChatScrollMock(env, 480);
+      env.server.feed = chatFeed(12);
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      /* 바닥에서 90px 위(기존 renderPairs 96px 기준에는 걸리지만 이 기능의 80px 밖) → 유지 */
+      const ninetyTop = scroll.max() - 90;
+      scroll.jumpTo(ninetyTop);
+      env.server.feed = env.server.feed.concat([chatFeedItem("msg_beyond_80", 0.08)]);
+      await env.win.PM.agentChat.refresh();
+      await wait(40);
+      assert.strictEqual(scroll.top(), ninetyTop, "바닥에서 80px 밖이면 따라 내려가지 않아야 합니다");
+
+      /* 바닥에서 40px 위(80px 이내) → 새 메시지 쪽 최하단으로 추종 */
+      scroll.scrollFromBottom(40);
+      env.server.feed = env.server.feed.concat([chatFeedItem("msg_within_80", 0.05)]);
+      await env.win.PM.agentChat.refresh();
+      await wait(40);
+      assert.strictEqual(scroll.top(), scroll.max(), "최하단 근처면 새 메시지를 따라 내려가야 합니다");
+      assert.strictEqual(scroll.distance(), 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("채팅방 스크롤: 모바일·데스크톱 높이 모두에서 같은 규칙이 적용된다", async function () {
+    for (const height of [360, 760]) {
+      const env = await createEnv();
+      try {
+        const scroll = installChatScrollMock(env, height);
+        env.server.feed = chatFeed(12);
+        env.doc.getElementById("tab-agent").click();
+        await wait(120);
+        assert.strictEqual(scroll.top(), scroll.max(), "높이 " + height + ": 첫 로딩 후 최하단");
+
+        /* 위로 읽는 중 → 유지 */
+        const readingTop = scroll.max() - 200;
+        scroll.jumpTo(readingTop);
+        env.server.feed = env.server.feed.concat([chatFeedItem("msg_h" + height + "_far", 0.08)]);
+        await env.win.PM.agentChat.refresh();
+        await wait(40);
+        assert.strictEqual(scroll.top(), readingTop, "높이 " + height + ": 읽던 위치 유지");
+
+        /* 최하단 근처 → 추종 */
+        scroll.scrollFromBottom(30);
+        env.server.feed = env.server.feed.concat([chatFeedItem("msg_h" + height + "_near", 0.05)]);
+        await env.win.PM.agentChat.refresh();
+        await wait(40);
+        assert.strictEqual(scroll.top(), scroll.max(), "높이 " + height + ": 최하단 근처면 추종");
+      } finally {
+        env.win.close();
+      }
     }
   });
 

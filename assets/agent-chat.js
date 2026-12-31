@@ -20,6 +20,8 @@
   var CHATGPT_KEY = "pm.agent.chatgpt.v1";
   var POLL_MS = 28000;
   var MAX_TEXT = 4000;
+  /* 최하단 추종 허용 거리(px): 바닥에서 이 안쪽일 때만 새 메시지를 따라 내려갑니다. */
+  var BOTTOM_THRESHOLD = 80;
   var SETTLE_MS = 2500;
   var TURN_CHOICES = [4, 6, 8];
   var DEFAULT_TURNS = 4;
@@ -42,6 +44,12 @@
   /* 🤖 ChatGPT로 보내기 모드: 이 탭을 열 때마다 항상 꺼짐(일반 채팅)으로 시작합니다. */
   var chatgptMode = false;
   var CHATGPT_ROSTER = ["agent-room", "pickle", "chatgpt"];
+  /* 최초 진입·탭 활성화·첫 정상 feed 로딩 완료 직후 한 번은 최하단(최신 말풍선)으로 이동합니다.
+   * 그 뒤 28초 자동 갱신에서는 사용자가 최하단 근처에 있을 때만 따라 내려갑니다. */
+  var forceScroll = true;
+  var firstFeedPending = true;
+  var followLatest = true;
+  var scrollFrame = null;
 
   function meetingHeader(count, topic) {
     return "[자동 회의 1/" + count + "] 주제: " + topic;
@@ -170,16 +178,56 @@
     });
   }
 
+  /* 탭 전환으로 view-agent 가 hidden 이면(모바일·데스크톱 모두) 레이아웃 높이가 0이라
+   * scrollTop 지정이 소용없으므로 실제로 보일 때만 스크롤을 건드립니다. */
+  function isAgentPanelVisible() {
+    var panel = document.getElementById("view-agent");
+    return !panel || !panel.hidden;
+  }
+
+  function isNearBottom(el) {
+    /* 빈 목록·스크롤할 내용 없음(모바일/데스크톱 공통)은 바닥으로 봅니다. */
+    if (!el || el.scrollHeight <= el.clientHeight) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD;
+  }
+
+  function cancelPendingScrollFrame() {
+    if (scrollFrame !== null && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(scrollFrame);
+    }
+    scrollFrame = null;
+  }
+
+  /* 최하단(최신 말풍선)으로 이동합니다. 모바일 브라우저는 탭이 보이게 된 직후·내용이 바뀐 직후
+   * 레이아웃이 다음 프레임에 확정되므로 requestAnimationFrame 에서 한 번 더 맞춥니다.
+   * 그 사이 사용자가 위로 스크롤해 followLatest 가 false가 되면 건드리지 않습니다. */
+  function scrollToLatest(el) {
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    cancelPendingScrollFrame();
+    if (typeof window.requestAnimationFrame !== "function") return;
+    scrollFrame = window.requestAnimationFrame(function () {
+      scrollFrame = null;
+      if (!mounted || !followLatest) return;
+      el.scrollTop = el.scrollHeight;
+    });
+  }
+
   function render() {
     if (!mounted) return;
     var list = combined();
     var newest = list.length ? list[list.length - 1] : null;
     var partner = PM.chat.partnerFor(newest);
-    var nearBottom = els.list.scrollHeight - els.list.scrollTop - els.list.clientHeight < 96;
+    var el = els.list;
+    var panelVisible = isAgentPanelVisible();
+    /* 새 내용을 그리기 전 위치로 판단합니다 — 그린 뒤에는 높이가 바뀌어 판단이 흔들립니다. */
+    var prevScrollTop = el.scrollTop;
+    var nearBottom = isNearBottom(el);
+    var force = forceScroll && panelVisible && list.length > 0;
 
-    PM.chat.renderPairs(els.list, list, {});
+    PM.chat.renderPairs(el, list, {});
     els.empty.hidden = list.length > 0;
-    els.list.hidden = list.length === 0;
+    el.hidden = list.length === 0;
 
     var newestAt = newest ? Date.parse(newest.createdAt) : NaN;
     var waiting = !!(
@@ -189,8 +237,22 @@
       (!isFinite(newestAt) || Date.now() - newestAt < 600000)
     );
     if (waiting) {
-      els.list.appendChild(PM.chat.typingRow(partner));
-      if (nearBottom) els.list.scrollTop = els.list.scrollHeight;
+      el.appendChild(PM.chat.typingRow(partner));
+    }
+
+    if (list.length > 0 && panelVisible) {
+      if (force || nearBottom) {
+        /* 최초 진입·탭 활성화·첫 feed 로딩 완료(force), 또는 최하단 근처(80px 이내)에서 새 내용이 붙은 경우. */
+        scrollToLatest(el);
+        followLatest = true;
+        forceScroll = false;
+      } else {
+        /* 과거 대화를 읽으며 위로 스크롤한 상태: 28초 자동 갱신이 내용을 다시 그려도 읽던 위치를 유지합니다.
+         * (renderPairs 는 자체 96px 기준으로 scrollTop 을 옮길 수 있으므로 여기서 되돌립니다.) */
+        el.scrollTop = prevScrollTop;
+        cancelPendingScrollFrame();
+        followLatest = false;
+      }
     }
 
     els.updated.textContent = lastUpdatedAt ? "갱신 " + PM.chat.timeLabel(lastUpdatedAt) : "—";
@@ -387,6 +449,12 @@
       reconcileOptimistic();
       lastUpdatedAt = new Date();
       persist();
+      /* 이 탭에서 처음으로 정상 feed 가 들어오면, 캐시를 먼저 그려 두었거나 내용이 길어졌더라도
+       * 최신 말풍선이 보이도록 한 번 더 최하단으로 이동합니다. */
+      if (firstFeedPending) {
+        firstFeedPending = false;
+        forceScroll = true;
+      }
       render();
     } catch (err) {
       ctx.handleApiError(err, "대화를 불러오지 못했습니다");
@@ -481,7 +549,11 @@
       updateCount();
       render();
       /* 방금 보낸 메시지는 항상 보이도록 맨 아래로 내립니다. */
-      if (els.list) els.list.scrollTop = els.list.scrollHeight;
+      if (els.list) {
+        scrollToLatest(els.list);
+        followLatest = true;
+        forceScroll = false;
+      }
     }
   }
 
@@ -555,7 +627,11 @@
       setSending(false);
       updateCount();
       render();
-      if (els.list) els.list.scrollTop = els.list.scrollHeight;
+      if (els.list) {
+        scrollToLatest(els.list);
+        followLatest = true;
+        forceScroll = false;
+      }
     }
   }
 
@@ -734,6 +810,11 @@
       updateCount();
       PM.util.autoGrow(els.input);
     });
+    els.list.addEventListener("scroll", function () {
+      if (!mounted || els.list.hidden) return;
+      /* 사용자가 위로 스크롤해 바닥에서 멀어지면 이후 자동 갱신에서 따라 내려가지 않습니다. */
+      followLatest = isNearBottom(els.list);
+    });
     els.input.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send(event);
     });
@@ -747,12 +828,17 @@
 
   function onShow() {
     if (!mounted) return;
+    /* 채팅 탭을 열 때 기본으로 가장 최근 말풍선이 보이게 합니다(캐시 렌더 + 첫 feed 완료). */
+    forceScroll = true;
+    firstFeedPending = true;
+    followLatest = true;
     render();
     poller.start();
   }
 
   function onHide() {
     if (poller) poller.stop();
+    cancelPendingScrollFrame();
   }
 
   function reset() {
@@ -763,6 +849,10 @@
     chatgptMode = false;
     purging = false;
     noticeMode = "view";
+    forceScroll = true;
+    firstFeedPending = true;
+    followLatest = true;
+    cancelPendingScrollFrame();
     if (els.purge) {
       els.purge.disabled = false;
       els.purge.textContent = "서버 기록 삭제";
