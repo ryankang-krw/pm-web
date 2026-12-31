@@ -24,6 +24,11 @@
  *   - 발신자 미확인      : 왼쪽 회색 점선 — sender/auth_kind 가 없는 레거시 항목
  *
  * 수신 대상(target)은 발신자와 섞지 않고 별도 배지(→ 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan))로 붙입니다.
+ *
+ * 원본 요청 말풍선의 수신 배지는 서버가 기록한 target 을 그대로 쓰고,
+ * 답변 말풍선의 수신 배지는 원본 요청의 실제 인증된 발신자(sender/auth_kind)로만 정합니다
+ * (예: sender=dot·target=chatgpt 요청에 replied_by=chatgpt 답변 → 답변 쪽은 "→ 닷").
+ * 발신자 미확인(레거시: sender/auth_kind 없음)이면 target 으로 역추정하지 않고 배지를 붙이지 않습니다.
  */
 (function () {
   "use strict";
@@ -199,6 +204,26 @@
     return key ? "→ " + chat.TARGET_NAMES[key] : null;
   };
 
+  /* 답변 말풍선의 수신 대상 이름 — 원본 요청의 인증된 발신자(sender/auth_kind) 기준.
+   * sryan_backup_key 도 표시는 피클(Sryan) 으로 같습니다(발신자 이름표에서 백업 여부는 따로 구분). */
+  chat.REPLY_TARGET_NAMES = {
+    dot: "닷",
+    chatgpt: "Codex",
+    sryan: "피클(Sryan)",
+    sryan_backup: "피클(Sryan)",
+    dashboard: "대시보드 발신",
+    bridge: "공용 릴레이",
+    relay: "시스템"
+  };
+
+  /* 답변 말풍선에 붙일 수신 배지 문구. 발신자 미확인(레거시)이면 null — target 으로 역추정하지 않습니다. */
+  chat.replyTargetLabel = function (pair) {
+    if (!pair) return null;
+    var senderId = chat.senderIdFor(pair);
+    var name = senderId ? chat.REPLY_TARGET_NAMES[senderId] : null;
+    return name ? "→ " + name : null;
+  };
+
   /* 한 항목(pair)에 답하기를 기다리는 상대(수신 측)를 고릅니다. target 을 먼저 보고, 없으면 통로(source)로 추정합니다.
    * 발신자 판정에는 source 를 쓰지 않습니다. */
   chat.partnerFor = function (pair) {
@@ -269,12 +294,18 @@
     return label ? make("span", "msg-target", label) : null;
   }
 
+  /* 답변 말풍선 전용 수신 배지 — 원본 요청의 인증된 발신자 기준(미확인이면 배지 없음). */
+  function replyTargetBadge(pair) {
+    var label = chat.replyTargetLabel(pair);
+    return label ? make("span", "msg-target", label) : null;
+  }
+
   /* ------------------------------------------------------------- 말풍선 행 */
 
   /* Google 로그인 세션(sender=dashboard, auth_kind=session)으로 보낸 노란 말풍선.
    * 누가 보냈는지 이름표("대시보드 발신")를 노란 말풍선 위에 따로 붙이고,
    * 받는 대상은 메타 줄의 수신 칩/배지로 분리합니다. */
-  function mineRow(pair, opts, text, time) {
+  function mineRow(pair, opts, text, time, isReply) {
     var row = make("div", "msg msg--mine msg--dashboard");
     if (pair.status === "failed") row.classList.add("is-failed");
 
@@ -282,6 +313,10 @@
     var metaLine = make("div", "msg-meta-line");
     if (chat.isMeeting(pair)) {
       metaLine.appendChild(meetingChip(pair));
+    } else if (isReply) {
+      /* 세션으로 단 답변도 수신 대상은 원본 요청의 인증된 발신자로 표시합니다. */
+      var replyBadge = replyTargetBadge(pair);
+      if (replyBadge) metaLine.appendChild(replyBadge);
     } else {
       var chipInfo = typeof opts.chip === "function" ? opts.chip(pair) : null;
       if (chipInfo) {
@@ -339,6 +374,7 @@
    *   spec.note    : 본문 위 제목 줄 (에이전트 글)
    *   spec.status  : 회의 상태줄 표시 여부
    *   spec.withTarget : 수신 대상 배지 표시 여부 (기본 true)
+   *   spec.replyTarget : true 면 원본 발신자 기준 답변 수신 배지(미확인이면 없음), 아니면 target 기준
    */
   function theirsRow(pair, opts, spec) {
     var author = chat.partnerForId(spec.author);
@@ -353,7 +389,7 @@
     nameRow.appendChild(make("span", "msg-name msg-name--" + author.key, author.name));
     if (chat.isMeeting(pair)) nameRow.appendChild(meetingChip(pair));
     if (spec.withTarget !== false) {
-      var badge = targetBadge(pair);
+      var badge = spec.replyTarget ? replyTargetBadge(pair) : targetBadge(pair);
       if (badge) nameRow.appendChild(badge);
     }
     body.appendChild(nameRow);
@@ -475,7 +511,7 @@
       if (pair.reply && replyId !== null) {
         if (replyId === "dashboard") {
           /* 로그인 세션으로 남긴 답변(예: 대시보드 세션이 Codex 항목에 답한 경우)도 대시보드 발신으로 그립니다. */
-          frag.appendChild(mineRow(pair, opts, pair.reply, pair.repliedAt || pair.createdAt));
+          frag.appendChild(mineRow(pair, opts, pair.reply, pair.repliedAt || pair.createdAt, true));
         } else {
           frag.appendChild(
             theirsRow(pair, opts, {
@@ -483,7 +519,8 @@
               text: pair.reply,
               time: pair.repliedAt || pair.createdAt,
               status: meeting,
-              withTarget: !hasMessageBubble ? false : true
+              withTarget: !hasMessageBubble ? false : true,
+              replyTarget: true
             })
           );
         }
