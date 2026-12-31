@@ -59,6 +59,15 @@
       id: String(raw.id || ""),
       message: String(raw.message || ""),
       source: raw.source || "dashboard",
+      /* pm 릴레이 PR #2: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
+       * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템, sryan_backup_key/sryan→피클(Sryan) —
+       *  source 로 발신자를 추정하지 않습니다. 말풍선·대상 배지 규칙은 chat.js) */
+      sender: raw.sender || null,
+      authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,
+      authKind: raw.auth_kind || raw.authKind || null,
+      target: raw.target || null,
+      repliedBy: raw.replied_by || raw.repliedBy || null,
+      replyAuthKind: raw.reply_auth_kind || raw.replyAuthKind || null,
       status: raw.status || (reply ? "done" : "pending"),
       acked: !!raw.acked,
       createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
@@ -414,6 +423,13 @@
       id: "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
       message: sending_meeting ? meetingHeader(meetingTurns, text) : text,
       source: sending_meeting ? "agent-room" : "agent-chat",
+      /* 로그인 세션으로 보낸 메시지: 서버가 sender="dashboard", auth_kind="session" 으로 기록합니다. */
+      sender: "dashboard",
+      authenticatedSource: "dashboard",
+      authKind: "session",
+      target: sending_meeting ? "agent-room" : "agent-chat",
+      repliedBy: null,
+      replyAuthKind: null,
       status: "sending",
       acked: false,
       createdAt: new Date().toISOString(),
@@ -483,6 +499,13 @@
         id: "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
         message: text,
         source: "chatgpt",
+        /* 🤖 Codex로 등록 모드는 로그인 세션으로 게시합니다(서버 기록: sender="dashboard", auth_kind="session"). */
+        sender: "dashboard",
+        authenticatedSource: "dashboard",
+        authKind: "session",
+        target: null,
+        repliedBy: null,
+        replyAuthKind: null,
         status: "sending",
         acked: false,
         createdAt: new Date().toISOString(),
