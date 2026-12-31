@@ -59,7 +59,8 @@
       id: String(raw.id || ""),
       message: String(raw.message || ""),
       source: raw.source || "dashboard",
-      /* pm 릴레이 PR #2: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체 */
+      /* pm 릴레이 PR #2: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
+       * (Sryan 예비 백업 키는 sender/replied_by="sryan", auth_kind/reply_auth_kind="sryan_backup_key" — 말풍선·대상 배지 규칙은 chat.js) */
       sender: raw.sender || null,
       authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,
       authKind: raw.auth_kind || raw.authKind || null,

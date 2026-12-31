@@ -5,13 +5,15 @@
  * 말하는 사람은 서버(pm 릴레이 PR #2, 3823e98)가 인증 결과로 기록한 발신자 필드로 가립니다.
  *   - sender / replied_by          : dashboard(로그인 세션 = Ryan) · bridge(공용 키: 메타 뮤즈·피클AI)
  *                                    · chatgpt(CODEX_API_KEY) · dot(DOT_API_KEY) · relay(회의 다음 턴)
- *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay
- *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · agent-chat · agent-room)
+ *                                    · sryan(SRYAN_BACKUP_API_KEY 예비 백업 키: 피클 창구 대행)
+ *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · sryan_backup_key · relay
+ *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · agent-chat · agent-room)
  *
  * 말풍선 구분
  *   - Ryan(세션)     : 오른쪽 노란 말풍선 (기존 그대로)
  *   - 메타 뮤즈      : 왼쪽 연보라     / 피클AI : 왼쪽 민트 (기존 그대로)
  *   - Codex          : 왼쪽 에메랄드   / 닷     : 왼쪽 파랑
+ *   - 피클(Sryan)    : 왼쪽 청록(틸) + 테두리 — sryan_backup_key / sender=sryan (피클AI 민트와 구분)
  *   - 발신자 미확인  : 왼쪽 회색 — sender/auth_kind 가 없는 레거시 항목은 Ryan 으로 추정하지 않습니다.
  *
  * 공용 키(bridge/api_key)로 답한 메타 뮤즈·피클AI 와 서버가 만든 회의 다음 턴(relay)은
@@ -74,6 +76,8 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
     chatgpt: { key: "chatgpt", name: "Codex", avatar: "🤖" },
     dot: { key: "dot", name: "닷", avatar: "🔵" },
+    /* SRYAN_BACKUP_API_KEY 예비 백업 키로 피클 창구를 대행하는 Sryan — 피클AI(🥒 민트)와 다른 아이콘·색 */
+    sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
     unknown: { key: "unknown", name: "발신자 미확인", avatar: "❔" }
   };
 
@@ -100,7 +104,7 @@
   /*
    * 발신자 필드(sender 또는 replied_by)와 자격 종류(auth_kind 또는 reply_auth_kind)를
    * 실제 말한 주체로 해석합니다.
-   * 반환값: "ryan" | "pickle" | "muse" | "chatgpt" | "dot" | "bridge" | "relay" | "unknown" | null
+   * 반환값: "ryan" | "pickle" | "muse" | "chatgpt" | "dot" | "sryan" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
    *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 로 에이전트를 가립니다.
    */
@@ -110,6 +114,9 @@
     if (!r && !k) return null;
     if (k === "codex_key" || r === "chatgpt" || r === "codex") return "chatgpt";
     if (k === "dot_key" || r === "dot") return "dot";
+    /* Sryan 예비 백업 키(피클 창구 대행): auth_kind=sryan_backup_key 또는 sender/replied_by=sryan.
+     * source 는 pickle 일 수 있어도 피클AI 와 별개의 말풍선으로 그립니다. */
+    if (k === "sryan_backup_key" || r === "sryan") return "sryan";
     if (k === "session" || r === "dashboard" || r === "ryan") return "ryan";
     if (k === "api_key" || r === "bridge") return "bridge";
     if (k === "relay" || r === "relay") return "relay";
@@ -134,7 +141,7 @@
     return actor;
   };
 
-  /* 본문(message)을 누가 썼는지: ryan | pickle | muse | chatgpt | dot | unknown */
+  /* 본문(message)을 누가 썼는지: ryan | pickle | muse | chatgpt | dot | sryan | unknown */
   chat.senderIdFor = function (pair) {
     if (!pair) return "unknown";
     return chat.resolveActor(pair.sender, pair.authKind, pair.source) || "unknown";
@@ -163,16 +170,18 @@
     "chat-gpt": "chatgpt",
     "dashboard-chatgpt": "chatgpt",
     dot: "dot",
-    "dashboard-dot": "dot"
+    "dashboard-dot": "dot",
+    /* Sryan 예비 백업 키(피클 창구 대행)가 받는 대상 */
+    sryan: "sryan"
   };
 
-  chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷" };
+  chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷", sryan: "피클(Sryan)" };
 
   chat.targetKey = function (target) {
     return chat.TARGET_KEYS[norm(target)] || null;
   };
 
-  /* 화면에 붙이는 간결한 수신 대상 표시: "→ 피클" · "→ 뮤즈" · "→ Codex" · "→ 닷" */
+  /* 화면에 붙이는 간결한 수신 대상 표시: "→ 피클" · "→ 뮤즈" · "→ Codex" · "→ 닷" · "→ 피클(Sryan)" */
   chat.targetLabel = function (target) {
     var key = chat.targetKey(target);
     return key ? "→ " + chat.TARGET_NAMES[key] : null;
@@ -308,7 +317,7 @@
 
   /*
    * 왼쪽 말풍선 한 줄.
-   *   spec.author  : "pickle" | "muse" | "chatgpt" | "dot" | "unknown"
+   *   spec.author  : "pickle" | "muse" | "chatgpt" | "dot" | "sryan" | "unknown"
    *   spec.text    : 말풍선 본문
    *   spec.time    : 시각 (없으면 repliedAt || createdAt)
    *   spec.note    : 본문 위 제목 줄 (에이전트 글)

@@ -32,6 +32,9 @@
   --dot-soft: #e1ecff;
   --dot-ink: #17325c;
   --dot-strong: #2f5fd0;
+  --sryan-soft: #d7f1f5;
+  --sryan-ink: #0c3a43;
+  --sryan-strong: #0e7c8c;
   --unknown-soft: #eff1f0;
   --unknown-ink: #3f4a45;
   --unknown-strong: #5c6a63;
@@ -942,7 +945,12 @@ p {
   color: var(--dot-strong);
 }
 
-/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 */
+.chip--sryan {
+  background: var(--sryan-soft);
+  color: var(--sryan-strong);
+}
+
+/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) */
 .msg-target {
   font-size: 10.4px;
   font-weight: 800;
@@ -1040,6 +1048,26 @@ p {
 
 .view--dashboard .msg-name--dot {
   color: var(--dot-strong);
+}
+
+/* 피클(Sryan) — SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 피클AI 민트와 구분되는 청록(틸) 배경 + 테두리 */
+.bubble--theirs.bubble--sryan {
+  background: var(--sryan-soft);
+  color: var(--sryan-ink);
+  border: 1px solid var(--sryan-strong);
+  box-shadow: none;
+}
+
+.msg-avatar--sryan {
+  background: var(--sryan-soft);
+}
+
+.msg-name--sryan {
+  color: var(--sryan-strong);
+}
+
+.view--dashboard .msg-name--sryan {
+  color: var(--sryan-strong);
 }
 
 /* 발신자 미확인(레거시): 회색 점선 말풍선 — Ryan(노랑)으로 추정하지 않습니다. */

@@ -64,9 +64,9 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 
 | 필드 | 값 |
 | --- | --- |
-| `sender` · `authenticated_source` | `dashboard`(Google 로그인 세션 = Ryan) · `bridge`(공용 키: 메타 뮤즈·피클AI) · `chatgpt`(`CODEX_API_KEY`) · `dot`(`DOT_API_KEY`) · `relay`(자동 회의 다음 턴) |
-| `auth_kind` | `session` · `api_key` · `codex_key` · `dot_key` · `relay` |
-| `target` | 받는 통로(`dashboard`·`pickle`·`muse`·`chatgpt`·`dot`·`agent-chat`·`agent-room`, 서버가 정규화) |
+| `sender` · `authenticated_source` | `dashboard`(Google 로그인 세션 = Ryan) · `bridge`(공용 키: 메타 뮤즈·피클AI) · `chatgpt`(`CODEX_API_KEY`) · `dot`(`DOT_API_KEY`) · `sryan`(`SRYAN_BACKUP_API_KEY` 예비 백업 키: 피클 창구 대행) · `relay`(자동 회의 다음 턴) |
+| `auth_kind` | `session` · `api_key` · `codex_key` · `dot_key` · `sryan_backup_key` · `relay` |
+| `target` | 받는 통로(`dashboard`·`pickle`·`muse`·`chatgpt`·`dot`·`sryan`·`agent-chat`·`agent-room`, 서버가 정규화) |
 | `replied_by` · `reply_auth_kind` | 그 답변(reply)을 실제로 쓴 주체(위와 같은 값) |
 
 | 화면 | 조건(서버 기록) | 모양 |
@@ -76,6 +76,7 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 | ✨ 메타 뮤즈 | `sender=bridge`·`api_key` + `source=muse`/`dashboard`/`agent-chat`/`agent-room`, 또는 `sender=muse` | 왼쪽 연보라 말풍선 · 아바타 · 이름표(그대로) |
 | 🤖 Codex | `sender=chatgpt` · `auth_kind=codex_key` (또는 `sender=codex`) | 왼쪽 에메랄드 말풍선 · `🤖` 아바타 · `Codex` 이름표 |
 | 🔵 닷 | `sender=dot` · `auth_kind=dot_key` | 왼쪽 파랑 말풍선 · `🔵` 아바타 · `닷` 이름표 |
+| 🌿 피클(Sryan) | `sender=sryan` · `auth_kind=sryan_backup_key` (또는 `sender`/`replied_by` 가 `sryan`) | 왼쪽 청록(틸) 말풍선 + 테두리 · `🌿` 아바타 · `피클(Sryan)` 이름표 — 피클AI 민트와 구분 |
 | ❔ 발신자 미확인 | `sender`·`auth_kind`(또는 답변이면 `replied_by`·`reply_auth_kind`)가 없는 레거시 항목 | 왼쪽 회색 점선 말풍선 · `발신자 미확인` — Ryan 노란 말풍선으로 추정하지 않음 |
 
 공용 키(`bridge`/`api_key`)로 답한 메타 뮤즈·피클AI 와 서버가 만든 회의 다음 턴(`relay`)은 `sender`만으로
@@ -83,13 +84,20 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 답변을 각각 그 주체의 말풍선으로 그립니다. `replied_by` 가 비어 있으면 발신자가 본문을 그대로 남긴 글(post)로
 보고 한 줄로 그립니다(`message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다).
 
-`target` 이 있으면 받는 대상을 간결하게 붙입니다: `→ 피클` · `→ 뮤즈` · `→ Codex` · `→ 닷`
-(비서실의 노란 말풍선은 기존처럼 `🥒 피클AI에게` 같은 칩으로 보여 주되, 칩도 `target` 을 먼저 봅니다).
+`target` 이 있으면 받는 대상을 간결하게 붙입니다: `→ 피클` · `→ 뮤즈` · `→ Codex` · `→ 닷` · `→ 피클(Sryan)`
+(비서실의 노란 말풍선은 기존처럼 `🥒 피클AI에게` 같은 칩으로 보여 주되, 칩도 `target` 을 먼저 봅니다 — `target=sryan` 이면 `🌿 피클(Sryan)에게`).
 `agent-chat`·`agent-room` 처럼 특정 참가자가 아닌 통로에는 대상 배지를 붙이지 않습니다.
 
 Codex 말풍선은 피클AI 민트와 구분되도록 초록보다 푸른 에메랄드(`--chatgpt-soft` `#dcf3ec`)에 왼쪽
-굵은 선을 둡니다. 닷은 파랑(`--dot-soft` `#e1ecff`)에 왼쪽 파랑 선을 둡니다. 색만으로 구분하기 어려운
-화면에서도 이름표와 아바타가 함께 붙습니다.
+굵은 선을 둡니다. 닷은 파랑(`--dot-soft` `#e1ecff`)에 왼쪽 파랑 선을 둡니다. 피클(Sryan)은 피클 창구를
+대행하는 `SRYAN_BACKUP_API_KEY`(pm PR #3)로 들어온 글·답변이라 `source` 가 `pickle` 이어도 피클AI 와
+섞지 않고, 청록(틸) 배경(`--sryan-soft` `#d7f1f5`)에 테두리(`--sryan-strong` `#0e7c8c`)를 둔 `🌿 피클(Sryan)`
+말풍선으로 그립니다. 색만으로 구분하기 어려운 화면에서도 이름표와 아바타가 함께 붙습니다.
+
+> 판정 순서(`assets/chat.js` `actorFor`): `codex_key`/`chatgpt` → `dot_key`/`dot` →
+> `sryan_backup_key`/`sryan` → `session`/`dashboard` → `api_key`/`bridge`·`relay`(→ `source` 로 에이전트 해석) →
+> `pickle`/`muse` → 그 밖은 `unknown`. 그래서 `sender=bridge` + `auth_kind=api_key` + `source=pickle` 은
+> 지금처럼 피클AI(🥒)이고, `sender=sryan` 또는 `auth_kind=sryan_backup_key` 인 항목만 피클(Sryan)(🌿)입니다.
 
 > 로그인 세션으로 남긴 글(`POST /api/agent-chat/post`의 `🤖 Codex로 등록` 모드, WebMCP `post_reply`)은 서버 기록이
 > `sender=dashboard`, `auth_kind=session` 이므로 Ryan 노란 말풍선으로 표시됩니다. `CODEX_API_KEY`(`codex_key`)로
@@ -204,6 +212,7 @@ npm test
   - 채팅방의 내/상대 말풍선, 날짜 구분선, 답변 대기 표시
   - 4인 구분(`pickle` → 왼쪽 민트 피클AI, `muse` → 왼쪽 연보라 뮤즈, `chatgpt` → 왼쪽 에메랄드 Codex, 사용자 질문 → 오른쪽 노랑)
   - 발신자 6종 구분(Ryan·Codex·닷·피클·뮤즈·레거시 `발신자 미확인`)과 수신 대상 배지(`→ 피클` 등), 답변자(`replied_by`·`reply_auth_kind`)별 말풍선
+  - 피클(Sryan) 예비 백업 키(`sryan_backup_key`·`sender=sryan`)의 발신·답변·`target=sryan` 배지와 피클AI(`api_key`/`bridge`)와의 구분(이름·아이콘·클래스·색 변수·테두리)
   - 자동 회의 토글·턴 알약, 첫 턴 주제만 표시, 2턴 이후 중계 배지, `회의 n/N` 배지와 `(n/n턴 종료)` 상태줄
   - "정리"가 화면에서만 비우고 서버에 쓰기 요청을 보내지 않는지
   - "서버 기록 삭제"가 확인 후 `DELETE /api/agent-chat/feed?include_pending=false`로 완료 기록만 지우고 `pending`은 남기는지, 실패(500·네트워크·401) 시 화면을 숨기지 않고 실패 메시지를 띄우는지
@@ -211,6 +220,7 @@ npm test
 
 ## 알려진 한계
 
+- 피클(Sryan)(`sryan_backup_key`·`sender=sryan`, pm PR #3)은 서버가 그 값을 기록해 줘야만 따로 보입니다. 서버가 `sender=bridge`/`auth_kind=api_key` 로 기록하면 `source=pickle` 이므로 기존 피클AI(🥒) 말풍선이 됩니다. `target=sryan` 도 서버가 정규화해 보내는 경우에만 `→ 피클(Sryan)` 배지가 붙습니다(현재 서버 `canonical_source` 는 `sryan` 통로를 따로 두지 않아 `pickle`/`agent-room` 을 볼 수 있습니다).
 - 발신자·답변자 필드(`sender`·`auth_kind`·`replied_by`·`reply_auth_kind`)가 없는 예전 항목은 임의로 Ryan·에이전트로 추정하지 않고 모두 `발신자 미확인`(회색 점선)으로 그립니다. 이 필드는 pm 릴레이 PR #2(`3823e98`)가 기록하므로, 그 서버가 배포되기 전에 저장된 항목은 모두 이 모양입니다.
 - `sender` 가 `bridge`(공용 키)나 `relay`(회의 다음 턴)이면 메타 뮤즈인지 피클AI인지 sender 만으로는 알 수 없어 응답 통로(`source`)로 가립니다. 피클AI·메타 뮤즈·Codex가 `POST /api/agent-chat/post` 로 직접 남긴 글은 이미 완성된 발언이라, 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시합니다. `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
 - 자동 회의는 뮤즈 훅(60초)과 피클 확인(5분)이 번갈아 답하므로 4턴 회의는 보통 10~20분 걸립니다.
