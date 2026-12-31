@@ -2198,7 +2198,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 발신자 7종(대시보드 발신·Codex·닷·피클(Sryan)·공용 릴레이·시스템·발신자 미확인)을 말풍선·이름·색으로 구분한다", async function () {
+  await test("에이전트 채팅방: 발신자 7종(대시보드 발신·Codex·닷·피클(Sryan·백업)·공용 릴레이·시스템·발신자 미확인)을 말풍선·이름·색으로 구분한다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -2382,12 +2382,12 @@ async function test(name, fn) {
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)").length, 0, "공용 키를 피클AI 발신자로 단정하지 않습니다");
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)").length, 0, "공용 키를 메타 뮤즈 발신자로 단정하지 않습니다");
 
-      /* 4b) 피클(Sryan) → 왼쪽 청록 + 🌿, source=pickle 이어도 피클AI 민트가 아님 */
-      const sryan = list.querySelectorAll(".msg--theirs.msg--sryan:not(.msg--typing)");
+      /* 4b) 피클(Sryan·백업) → 왼쪽 청록 + 점선 테두리 + 🛡️, source=pickle 이어도 피클AI 민트가 아님 */
+      const sryan = list.querySelectorAll(".msg--theirs.msg--sryan_backup:not(.msg--typing)");
       assert.strictEqual(sryan.length, 1);
-      assert.strictEqual(sryan[0].querySelector(".msg-name").textContent, "피클(Sryan)");
-      assert.strictEqual(sryan[0].querySelector(".msg-avatar").textContent, "🌿");
-      assert.ok(sryan[0].querySelector(".bubble--theirs.bubble--sryan"));
+      assert.strictEqual(sryan[0].querySelector(".msg-name").textContent, "피클(Sryan·백업)");
+      assert.strictEqual(sryan[0].querySelector(".msg-avatar").textContent, "🛡️");
+      assert.ok(sryan[0].querySelector(".bubble--theirs.bubble--sryan_backup"));
 
       /* 4c) 회의 다음 턴(relay) → 왼쪽 중립 "시스템" (source=pickle 이어도 피클AI 로 단정하지 않음) */
       const system = list.querySelectorAll(".msg--theirs.msg--relay:not(.msg--typing)");
@@ -2640,31 +2640,42 @@ async function test(name, fn) {
     }
   });
 
-  /* ------------------------------------------------- 피클(Sryan) 예비 백업 키 (sryan_backup_key) */
+  /* ------------------------------------------------- 피클(Sryan) 독립 키 · 예비 백업 키 (sryan_key · sryan_backup_key) */
 
-  await test("공용 렌더러: sryan_backup_key·sender=sryan 을 피클(Sryan)으로 해석하고 공용 릴레이(api_key·bridge)와 구분한다", async function () {
+  await test("공용 렌더러: sryan_key·sryan 은 피클(Sryan), sryan_backup_key 는 피클(Sryan·백업)으로 해석하고 공용 릴레이(api_key·bridge)와 구분한다", async function () {
     const env = await createEnv();
     try {
       const chat = env.win.PM.chat;
-      /* pm PR #3: sryan_backup_key 는 sender/replied_by="sryan", auth_kind/reply_auth_kind="sryan_backup_key" */
-      assert.strictEqual(chat.actorFor("sryan", "sryan_backup_key"), "sryan");
-      assert.strictEqual(chat.actorFor(null, "sryan_backup_key"), "sryan", "sender 가 비어도 auth_kind=sryan_backup_key 만으로 피클(Sryan)");
-      assert.strictEqual(chat.actorFor("sryan", null), "sryan", "auth_kind 가 비어도 sender=sryan 만으로 피클(Sryan)");
-      assert.strictEqual(chat.actorFor("SRYAN", "SRYAN_BACKUP_KEY"), "sryan", "대소문자는 무시합니다");
+      /* pm 신규 키 계약: sryan_key → sender/replied_by="sryan", auth_kind/reply_auth_kind="sryan_key" (평소 독립)
+       *                   sryan_backup_key → sender/replied_by="sryan", auth_kind/reply_auth_kind="sryan_backup_key" (예비 백업) */
+      assert.strictEqual(chat.actorFor("sryan", "sryan_key"), "sryan");
+      assert.strictEqual(chat.actorFor(null, "sryan_key"), "sryan", "sender 가 비어도 auth_kind=sryan_key 만으로 피클(Sryan)");
+      assert.strictEqual(chat.actorFor("sryan", null), "sryan", "auth_kind 가 비어도(백업 키가 아니면) sender=sryan 만으로 피클(Sryan)");
+      assert.strictEqual(chat.actorFor("SRYAN", "SRYAN_KEY"), "sryan", "대소문자는 무시합니다");
+      assert.strictEqual(chat.actorFor("sryan", "sryan_backup_key"), "sryan_backup");
+      assert.strictEqual(chat.actorFor(null, "sryan_backup_key"), "sryan_backup", "sender 가 비어도 auth_kind=sryan_backup_key 만으로 피클(Sryan·백업)");
+      assert.strictEqual(chat.actorFor("sryan", "SRYAN_BACKUP_KEY"), "sryan_backup", "대소문자는 무시합니다");
 
-      assert.strictEqual(chat.senderIdFor({ sender: "sryan", authKind: "sryan_backup_key", source: "pickle" }), "sryan");
+      assert.strictEqual(chat.senderIdFor({ sender: "sryan", authKind: "sryan_key", source: "sryan" }), "sryan");
+      assert.strictEqual(chat.senderIdFor({ sender: "sryan", authKind: "sryan_key", source: "pickle" }), "sryan");
+      assert.strictEqual(
+        chat.senderIdFor({ sender: "sryan", authKind: "sryan_backup_key", source: "pickle" }),
+        "sryan_backup",
+        "source=pickle/agent-room 이어도 피클AI 말풍선으로 섞지 않습니다"
+      );
       assert.strictEqual(
         chat.senderIdFor({ sender: "sryan", authKind: "sryan_backup_key", source: "agent-room" }),
-        "sryan",
-        "source=pickle/agent-room 이어도 피클AI 말풍선으로 섞지 않습니다"
+        "sryan_backup"
       );
       /* 공용 키는 source=pickle 이어도 피클AI 가 아니라 공용 릴레이 */
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "pickle" }), "bridge");
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "dashboard-pickle" }), "bridge");
 
-      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "sryan", replyAuthKind: "sryan_backup_key" }), "sryan");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "sryan", replyAuthKind: "sryan_key" }), "sryan");
       assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "sryan" }), "sryan");
-      assert.strictEqual(chat.replyIdFor({ reply: "x", replyAuthKind: "sryan_backup_key" }), "sryan");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", replyAuthKind: "sryan_key" }), "sryan");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "sryan", replyAuthKind: "sryan_backup_key" }), "sryan_backup");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", replyAuthKind: "sryan_backup_key" }), "sryan_backup");
       assert.strictEqual(
         chat.replyIdFor({ reply: "x", repliedBy: "bridge", replyAuthKind: "api_key", source: "dashboard-pickle" }),
         "bridge",
@@ -2674,17 +2685,25 @@ async function test(name, fn) {
       assert.strictEqual(chat.PARTNERS.sryan.name, "피클(Sryan)");
       assert.strictEqual(chat.PARTNERS.sryan.avatar, "🌿");
       assert.notStrictEqual(chat.PARTNERS.sryan.avatar, chat.PARTNERS.pickle.avatar, "피클AI(🥒)와 다른 아이콘");
+      assert.strictEqual(chat.PARTNERS.sryan_backup.name, "피클(Sryan·백업)");
+      assert.strictEqual(chat.PARTNERS.sryan_backup.avatar, "🛡️");
+      assert.notStrictEqual(chat.PARTNERS.sryan_backup.avatar, chat.PARTNERS.sryan.avatar, "평소 피클(Sryan)(🌿)과 다른 아이콘");
+      assert.notStrictEqual(chat.PARTNERS.sryan_backup.avatar, chat.PARTNERS.pickle.avatar);
       assert.strictEqual(chat.PARTNERS.bridge.name, "공용 릴레이");
       assert.strictEqual(chat.PARTNERS.relay.name, "시스템");
       assert.strictEqual(chat.PARTNERS.dashboard.name, "대시보드 발신");
 
       assert.strictEqual(chat.targetKey("sryan"), "sryan");
+      assert.strictEqual(chat.targetKey("dashboard-sryan"), "sryan");
       assert.strictEqual(chat.targetLabel("sryan"), "→ 피클(Sryan)");
       assert.strictEqual(chat.targetLabel("SRYAN"), "→ 피클(Sryan)");
+      assert.strictEqual(chat.targetLabel("dashboard-sryan"), "→ 피클(Sryan)");
       assert.strictEqual(chat.targetLabel("pickle"), "→ 피클", "기존 대상 배지 유지");
+      assert.strictEqual(chat.targetLabel("dashboard-pickle"), "→ 피클", "기존 대상 배지 유지");
       assert.strictEqual(chat.partnerFor({ target: "sryan" }).key, "sryan");
+      assert.strictEqual(chat.partnerFor({ target: "dashboard-sryan" }).key, "sryan");
 
-      /* 색·테두리: 피클AI 민트·Codex 에메랄드·닷 파랑과 다른 청록(틸) 계열 + 테두리 */
+      /* 색·테두리: 피클AI 민트·Codex 에메랄드·닷 파랑과 다른 청록(틸) 계열 + 실선(평소)/점선(백업) 테두리 */
       const css = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
       function cssVar(name) {
         const match = css.match(new RegExp(name + ":\\s*([^;]+);"));
@@ -2697,8 +2716,11 @@ async function test(name, fn) {
       assert.notStrictEqual(sryanSoft, cssVar("--dot-soft"));
       assert.notStrictEqual(sryanSoft, cssVar("--shared-soft"));
       assert.notStrictEqual(sryanSoft, cssVar("--system-soft"));
-      assert.ok(/\.bubble--theirs\.bubble--sryan\s*\{[^}]*border:\s*1px solid/.test(css), "피클(Sryan) 말풍선 테두리");
+      assert.ok(/\.bubble--theirs\.bubble--sryan\s*\{[^}]*border:\s*1px solid/.test(css), "피클(Sryan) 말풍선 실선 테두리");
+      assert.ok(/\.bubble--theirs\.bubble--sryan_backup\s*\{[^}]*border:\s*1px dashed/.test(css), "피클(Sryan·백업) 말풍선 점선 테두리");
       assert.ok(/\.msg-name--sryan\s*\{/.test(css));
+      assert.ok(/\.msg-name--sryan_backup\s*\{/.test(css));
+      assert.ok(/\.msg-avatar--sryan_backup\s*\{/.test(css));
       assert.ok(/\.chip--sryan\s*\{/.test(css));
 
       /* 공용 릴레이·시스템은 중립/별도 전용 스타일 (피클AI·뮤즈·Codex 색과 다름) */
@@ -2722,7 +2744,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 피클(Sryan) 발신·답변 말풍선을 피클AI(민트)와 구분하고 target=sryan 을 → 피클(Sryan)으로 그린다", async function () {
+  await test("에이전트 채팅방: 피클(Sryan)·피클(Sryan·백업) 말풍선을 피클AI(민트)·공용 릴레이와 구분하고 target=sryan 을 → 피클(Sryan)으로 그린다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -2736,7 +2758,7 @@ async function test(name, fn) {
           auth_kind: "session",
           target: "pickle",
           replied_by: "sryan",
-          reply_auth_kind: "sryan_backup_key",
+          reply_auth_kind: "sryan_key",
           status: "done",
           acked: true,
           created_at: isoAgo(30),
@@ -2796,9 +2818,9 @@ async function test(name, fn) {
 
       const list = env.doc.getElementById("agent-list");
 
-      /* 피클(Sryan): 답변 1건 + 게시 글 1건 = 왼쪽 청록 말풍선 2건 (노란 말풍선·피클AI 민트 아님) */
+      /* 피클(Sryan) 평소(sryan_key): 답변 1건 → 왼쪽 청록 + 실선 테두리 + 🌿 (노란 말풍선·피클AI 민트 아님) */
       const sryan = list.querySelectorAll(".msg--theirs.msg--sryan:not(.msg--typing)");
-      assert.strictEqual(sryan.length, 2, "피클(Sryan) 말풍선 2건");
+      assert.strictEqual(sryan.length, 1, "평소 피클(Sryan) 말풍선 1건");
       sryan.forEach(function (row) {
         assert.strictEqual(row.querySelector(".msg-name").textContent, "피클(Sryan)");
         assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🌿");
@@ -2807,8 +2829,17 @@ async function test(name, fn) {
         assert.ok(!row.querySelector(".bubble--mine"), "Ryan 노란 말풍선으로 그리면 안 됩니다");
       });
       assert.strictEqual(sryan[0].querySelector(".bubble").textContent, "Sryan 이 피클 창구 대신 답했습니다.");
-      assert.strictEqual(sryan[1].querySelector(".bubble").textContent, "피클 창구 대리 응답입니다.");
-      assert.strictEqual(sryan[1].querySelector(".msg-target").textContent, "→ 피클", "Sryan 이 보낸 글의 수신 대상");
+
+      /* 피클(Sryan·백업)(sryan_backup_key): 게시 글 1건 → 왼쪽 청록 + 점선 테두리 + 🛡️ */
+      const backup = list.querySelectorAll(".msg--theirs.msg--sryan_backup:not(.msg--typing)");
+      assert.strictEqual(backup.length, 1, "피클(Sryan·백업) 말풍선 1건");
+      assert.strictEqual(backup[0].querySelector(".msg-name").textContent, "피클(Sryan·백업)");
+      assert.strictEqual(backup[0].querySelector(".msg-avatar").textContent, "🛡️");
+      assert.ok(backup[0].querySelector(".bubble--theirs.bubble--sryan_backup"));
+      assert.ok(!backup[0].querySelector(".bubble--sryan"), "평소 피클(Sryan) 말풍선으로 그리면 안 됩니다");
+      assert.ok(!backup[0].querySelector(".bubble--pickle"), "피클AI 민트로 그리면 안 됩니다");
+      assert.strictEqual(backup[0].querySelector(".bubble").textContent, "피클 창구 대리 응답입니다.");
+      assert.strictEqual(backup[0].querySelector(".msg-target").textContent, "→ 피클", "target=pickle 대상 배지 유지");
 
       /* 같은 source=pickle 이어도 공용 키(bridge/api_key)는 피클AI 가 아니라 공용 릴레이 */
       const shared = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
@@ -2835,7 +2866,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 피클(Sryan) 답변(replied_by=sryan)을 피클AI와 구분하고 target=sryan 칩을 🌿 피클(Sryan)에게 로 그린다", async function () {
+  await test("대시보드: 피클(Sryan)·피클(Sryan·백업) 답변을 피클AI·공용 릴레이와 구분하고 target=sryan·dashboard-sryan 칩을 🌿 피클(Sryan)에게 로 그린다", async function () {
     const env = await createEnv();
     try {
       function question(id, source, target, reply, repliedBy, replyKind, minutes) {
@@ -2857,9 +2888,11 @@ async function test(name, fn) {
         };
       }
       env.server.replies = [
-        question("q_sryan", "dashboard-pickle", "pickle", "Sryan 이 대행해 답했습니다.", "sryan", "sryan_backup_key", 30),
+        question("q_sryan", "dashboard-pickle", "pickle", "Sryan 이 답했습니다.", "sryan", "sryan_key", 40),
+        question("q_sryan_backup", "dashboard-pickle", "pickle", "Sryan 이 백업으로 답했습니다.", "sryan", "sryan_backup_key", 30),
         question("q_pickle", "dashboard-pickle", "pickle", "피클AI 가 답했습니다.", "bridge", "api_key", 20),
-        question("q_to_sryan", "dashboard-pickle", "sryan", null, null, null, 10)
+        question("q_to_sryan", "dashboard-pickle", "sryan", null, null, null, 12),
+        question("q_to_sryan_dash", "dashboard-sryan", "dashboard-sryan", null, null, null, 8)
       ];
       env.doc.getElementById("dash-refresh").click();
       await wait(180);
@@ -2872,25 +2905,183 @@ async function test(name, fn) {
       assert.strictEqual(sryan[0].querySelector(".msg-avatar").textContent, "🌿");
       assert.ok(sryan[0].querySelector(".bubble--theirs.bubble--sryan"));
       assert.ok(!sryan[0].querySelector(".bubble--pickle"));
-      assert.strictEqual(sryan[0].querySelector(".bubble").textContent, "Sryan 이 대행해 답했습니다.");
+      assert.strictEqual(sryan[0].querySelector(".bubble").textContent, "Sryan 이 답했습니다.");
+
+      const backup = feed.querySelectorAll(".msg--theirs.msg--sryan_backup");
+      assert.strictEqual(backup.length, 1, "피클(Sryan·백업) 답변 1건");
+      assert.strictEqual(backup[0].querySelector(".msg-name").textContent, "피클(Sryan·백업)");
+      assert.strictEqual(backup[0].querySelector(".msg-avatar").textContent, "🛡️");
+      assert.ok(backup[0].querySelector(".bubble--theirs.bubble--sryan_backup"));
+      assert.ok(!backup[0].querySelector(".bubble--sryan"));
+      assert.ok(!backup[0].querySelector(".bubble--pickle"));
+      assert.strictEqual(backup[0].querySelector(".bubble").textContent, "Sryan 이 백업으로 답했습니다.");
 
       const shared = feed.querySelectorAll(".msg--theirs.msg--bridge");
       assert.strictEqual(shared.length, 1, "공용 키(api_key·bridge) 답변 1건은 공용 릴레이");
       assert.strictEqual(shared[0].querySelector(".msg-name").textContent, "공용 릴레이");
       assert.ok(shared[0].querySelector(".bubble--theirs.bubble--bridge"));
       assert.ok(!shared[0].querySelector(".bubble--sryan"));
+      assert.ok(!shared[0].querySelector(".bubble--sryan_backup"));
       assert.ok(!shared[0].querySelector(".bubble--pickle"), "공용 키를 피클AI 민트로 그리면 안 됩니다");
       assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--pickle").length, 0, "source=dashboard-pickle 을 피클AI 발신자로 단정하지 않습니다");
 
-      /* target=sryan 칩은 피클AI(🥒)와 구분되는 🌿 피클(Sryan)에게 + chip--sryan 색 */
+      /* target=sryan·dashboard-sryan 칩은 피클AI(🥒)와 구분되는 🌿 피클(Sryan)에게 + chip--sryan 색 */
       const chips = Array.prototype.map.call(feed.querySelectorAll(".msg--mine .chip"), function (node) {
         return node.textContent;
       });
-      assert.deepStrictEqual(chips, ["🥒 피클AI에게", "🥒 피클AI에게", "🌿 피클(Sryan)에게"]);
-      const sryanChip = feed.querySelector(".msg--mine .chip--sryan");
-      assert.ok(sryanChip, "피클(Sryan) 대상 칩 색");
-      assert.strictEqual(sryanChip.textContent, "🌿 피클(Sryan)에게");
+      assert.deepStrictEqual(chips, ["🥒 피클AI에게", "🥒 피클AI에게", "🥒 피클AI에게", "🌿 피클(Sryan)에게", "🌿 피클(Sryan)에게"]);
+      const sryanChips = feed.querySelectorAll(".msg--mine .chip--sryan");
+      assert.strictEqual(sryanChips.length, 2, "target=sryan·dashboard-sryan 칩 색");
+      Array.prototype.forEach.call(sryanChips, function (node) {
+        assert.strictEqual(node.textContent, "🌿 피클(Sryan)에게");
+      });
       assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--unknown").length, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 피클(Sryan)·피클(Sryan·백업)·공용 릴레이 3종을 한 화면에 동시에 그려도 서로 섞이지 않고 → 피클(Sryan)과 → 피클(기존)을 함께 표시한다", async function () {
+    const env = await createEnv();
+    try {
+      function question(id, target, reply, repliedBy, replyKind, minutes) {
+        return {
+          id: id,
+          message: id + " 질문",
+          reply: reply,
+          source: target === "pickle" ? "dashboard-pickle" : "dashboard-sryan",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: target,
+          replied_by: repliedBy,
+          reply_auth_kind: replyKind,
+          status: reply ? "done" : "pending",
+          acked: !!reply,
+          created_at: isoAgo(minutes),
+          replied_at: reply ? isoAgo(minutes - 1) : null
+        };
+      }
+      env.server.feed = [
+        question("q_to_pickle", "pickle", "Sryan 평소 키가 답했습니다.", "sryan", "sryan_key", 60),
+        question("q_to_pickle_bk", "pickle", "Sryan 백업 키가 답했습니다.", "sryan", "sryan_backup_key", 50),
+        question("q_to_pickle_shared", "pickle", "공용 키가 답했습니다.", "bridge", "api_key", 40),
+        {
+          id: "post_sryan",
+          message: "Sryan 피클 보고입니다.",
+          reply: "Sryan 피클 보고입니다.",
+          source: "sryan",
+          sender: "sryan",
+          authenticated_source: "sryan",
+          auth_kind: "sryan_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(30),
+          replied_at: isoAgo(30)
+        },
+        {
+          id: "post_sryan_backup",
+          message: "Sryan 백업 피클 보고입니다.",
+          reply: "Sryan 백업 피클 보고입니다.",
+          source: "pickle",
+          sender: "sryan",
+          authenticated_source: "sryan",
+          auth_kind: "sryan_backup_key",
+          target: "pickle",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(20),
+          replied_at: isoAgo(20)
+        },
+        {
+          id: "post_shared",
+          message: "공용 키 보고입니다.",
+          reply: "공용 키 보고입니다.",
+          source: "pickle",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(10),
+          replied_at: isoAgo(10)
+        },
+        question("q_to_sryan", "sryan", null, null, null, 5),
+        question("q_to_sryan_dash", "dashboard-sryan", null, null, null, 2)
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      const chat = env.win.PM.chat;
+
+      /* 기존 target=pickle 표기는 → 피클 그대로 유지 */
+      assert.strictEqual(chat.targetLabel("pickle"), "→ 피클");
+      assert.strictEqual(chat.targetLabel("dashboard-pickle"), "→ 피클");
+      assert.strictEqual(chat.targetLabel("sryan"), "→ 피클(Sryan)");
+      assert.strictEqual(chat.targetLabel("dashboard-sryan"), "→ 피클(Sryan)");
+
+      /* 피클(Sryan) 평소: 답변 2건(키 답변 + sryan 통로 게시 글) */
+      const sryanRows = list.querySelectorAll(".msg--theirs.msg--sryan:not(.msg--typing)");
+      assert.strictEqual(sryanRows.length, 2, "피클(Sryan) 말풍선 2건");
+      sryanRows.forEach(function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "피클(Sryan)");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🌿");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--sryan"));
+        assert.ok(!row.querySelector(".bubble--sryan_backup"));
+        assert.ok(!row.querySelector(".bubble--pickle"));
+        assert.ok(!row.querySelector(".bubble--bridge"));
+      });
+
+      /* 피클(Sryan·백업): 답변 1건 + 백업 게시 글 1건 */
+      const backupRows = list.querySelectorAll(".msg--theirs.msg--sryan_backup:not(.msg--typing)");
+      assert.strictEqual(backupRows.length, 2, "피클(Sryan·백업) 말풍선 2건");
+      backupRows.forEach(function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "피클(Sryan·백업)");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🛡️");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--sryan_backup"));
+        assert.ok(!row.querySelector(".bubble--sryan"));
+        assert.ok(!row.querySelector(".bubble--pickle"));
+        assert.ok(!row.querySelector(".bubble--bridge"));
+      });
+
+      /* 공용 릴레이: 답변 1건 + 게시 글 1건 — 피클(Sryan)·백업으로 세지 않음 */
+      const sharedRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
+      assert.strictEqual(sharedRows.length, 2, "공용 릴레이 말풍선 2건");
+      sharedRows.forEach(function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 릴레이");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
+        assert.ok(!row.querySelector(".bubble--sryan"));
+        assert.ok(!row.querySelector(".bubble--sryan_backup"));
+        assert.ok(!row.querySelector(".bubble--pickle"));
+      });
+
+      /* 피클AI(민트) 발신자로 단정한 말풍선은 없음 */
+      assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)").length, 0);
+
+      /* 수신 배지: target=pickle·dashboard-pickle → → 피클, target=sryan·dashboard-sryan → → 피클(Sryan) */
+      const targets = Array.prototype.map.call(list.querySelectorAll(".msg-target"), function (node) {
+        return node.textContent;
+      });
+      assert.ok(targets.indexOf("→ 피클") !== -1, "기존 → 피클 배지 유지");
+      assert.strictEqual(targets.filter(function (t) { return t === "→ 피클"; }).length, 7, "target=pickle 항목 7건(질문·답변 쌍 3 × 2 + 백업 게시 글 1)");
+      assert.strictEqual(targets.filter(function (t) { return t === "→ 피클(Sryan)"; }).length, 2, "target=sryan·dashboard-sryan 대기 질문 2건");
+      assert.strictEqual(targets.indexOf("→ 피클(Ryan)"), -1, "→ 피클(Ryan) 표기는 쓰지 않습니다(최소 변경)");
+
+      /* 대기 표시는 target=sryan 쪽이므로 피클(Sryan)으로 그린다 */
+      const typing = list.querySelector(".msg--typing");
+      assert.ok(typing);
+      assert.ok(typing.classList.contains("msg--sryan"));
+      assert.strictEqual(typing.querySelector(".msg-name").textContent, "피클(Sryan)");
     } finally {
       env.win.close();
     }
