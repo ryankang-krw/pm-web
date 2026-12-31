@@ -322,22 +322,74 @@
     return pair.readBy || pair.readAuthKind || "확인 불가";
   };
 
+  /* KST(Asia/Seoul, UTC+9) 기준 연·월·일·시·분. 브라우저 로컬 시간대와 무관하게 계산합니다. */
+  chat.KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+  function kstParts(value) {
+    var date = toDate(value);
+    if (!date) return null;
+    var kst = new Date(date.getTime() + chat.KST_OFFSET_MS);
+    return {
+      year: kst.getUTCFullYear(),
+      month: kst.getUTCMonth() + 1,
+      day: kst.getUTCDate(),
+      hour: kst.getUTCHours(),
+      minute: kst.getUTCMinutes()
+    };
+  }
+
   /*
-   * pending 항목의 읽음 상태 배지.
-   *   - status !== "pending"(done · sending · failed) → null (기존 완료 표시 유지)
-   *   - 읽음 필드가 아예 없는 레거시/미지원 항목 → "읽음 미확인" (허위 읽음 금지)
-   *   - read_at && read_by → "읽음 · {표시명} (처리 대기)"
-   *   - read_at === null (읽음 필드 지원, 아직 안 읽음) → "미열람"
-   * 읽음 필드 지원 여부(pair.readSupported)는 normalize()가 서버 원본의 read_at 키 유무로
-   * 정합니다. UI는 읽음 API를 절대 호출하지 않고 서버가 기록한 값만 그립니다.
+   * 읽음 시각 표시(KST): 오늘(KST)이면 HH:mm, 날짜가 다르면 MM/DD HH:mm.
+   * now 는 테스트용 기준 시각(없으면 현재).
    */
-  chat.readReceiptState = function (pair) {
+  chat.kstShortLabel = function (value, now) {
+    var parts = kstParts(value);
+    if (!parts) return "";
+    var ref = kstParts(now || new Date());
+    var clock = pad(parts.hour) + ":" + pad(parts.minute);
+    var sameDay = ref && ref.year === parts.year && ref.month === parts.month && ref.day === parts.day;
+    return sameDay ? clock : pad(parts.month) + "/" + pad(parts.day) + " " + clock;
+  };
+
+  /*
+   * 읽음 후 오래 처리 대기 중일 때만 짧은 경과 시간(10분 이상): N분 / N시간 / N일 경과.
+   * 임계치 미만이거나 시각이 없으면 빈 문자열(표시 없음).
+   */
+  chat.READ_ELAPSED_MIN_MINUTES = 10;
+
+  chat.readElapsedLabel = function (value, now) {
+    var date = toDate(value);
+    if (!date) return "";
+    var ref = toDate(now || new Date());
+    if (!ref) return "";
+    var minutes = Math.floor((ref.getTime() - date.getTime()) / 60000);
+    if (minutes < chat.READ_ELAPSED_MIN_MINUTES) return "";
+    if (minutes < 60) return minutes + "분 경과";
+    var hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours + "시간 경과";
+    return Math.floor(hours / 24) + "일 경과";
+  };
+
+  /*
+   * pending 항목의 읽음 상태 배지 — 상태 3종으로만 통일합니다.
+   *   - status !== "pending"(done · sending · failed) → null (기존 완료 표시 유지)
+   *   - read_at && read_by → "읽음 · {인증 표시명} · {KST 시각} (처리 대기)"
+   *       · 날짜가 오늘(KST)과 다르면 MM/DD HH:mm
+   *       · 읽음 후 오래 대기 중이면 같은 배지 안에 "· N분 경과" 를 덧붙임
+   *   - read_at 없음(null이든 레거시 필드 누락이든 모두) → "읽음 기록 없음"
+   * 읽지 않았다고 단정하는 문구는 절대 쓰지 않습니다(자동 읽음 미지원/미설치 워커도 같은 모양).
+   * UI는 읽음 API를 절대 호출하지 않고 서버가 기록한 값만 그립니다.
+   */
+  chat.readReceiptState = function (pair, now) {
     if (!pair || pair.status !== "pending") return null;
-    if (!pair.readSupported) return { key: "unknown", text: "읽음 미확인" };
-    if (pair.readAt) {
-      return { key: "read", text: "읽음 · " + chat.readByLabel(pair) + " (처리 대기)" };
+    if (pair.readAt && pair.readBy) {
+      var elapsed = chat.readElapsedLabel(pair.readAt, now);
+      var text =
+        "읽음 · " + chat.readByLabel(pair) + " · " + chat.kstShortLabel(pair.readAt, now) +
+        (elapsed ? " (처리 대기 · " + elapsed + ")" : " (처리 대기)");
+      return { key: "read", text: text };
     }
-    return { key: "unread", text: "미열람" };
+    return { key: "none", text: "읽음 기록 없음" };
   };
 
   function readReceiptBadge(pair) {

@@ -69,16 +69,11 @@
       target: raw.target || null,
       repliedBy: raw.replied_by || raw.repliedBy || null,
       replyAuthKind: raw.reply_auth_kind || raw.replyAuthKind || null,
-      /* 읽음 표시(read_at/read_by/read_auth_kind): 서버 원본에 read_at 키가 있는 항목만
-       * 읽음 필드 지원으로 봅니다. 레거시/미지원(필드 누락)은 읽음 미확인으로 남깁니다. */
+      /* 읽음 표시(read_at/read_by/read_auth_kind): 표시 전용. read_at이 없으면(레거시 필드
+       * 누락 포함) UI는 "읽음 기록 없음"으로 표시합니다(읽지 않았다는 단정 금지). */
       readAt: raw.read_at || raw.readAt || null,
       readBy: raw.read_by || raw.readBy || null,
       readAuthKind: raw.read_auth_kind || raw.readAuthKind || null,
-      readSupported:
-        typeof raw.readSupported === "boolean"
-          ? raw.readSupported
-          : Object.prototype.hasOwnProperty.call(raw, "read_at") ||
-            Object.prototype.hasOwnProperty.call(raw, "readAt"),
       status: raw.status || (reply ? "done" : "pending"),
       acked: !!raw.acked,
       createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),

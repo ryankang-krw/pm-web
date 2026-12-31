@@ -3808,48 +3808,95 @@ async function test(name, fn) {
 
   /* ------------------------------------------------- 읽음 표시 (read_at / read_by) */
 
-  await test("읽음 표시: pending 항목을 미열람 · 읽음 · {표시명} (처리 대기) · 읽음 미확인으로 구분하고 done 은 기존 표시를 유지한다", async function () {
+  await test("읽음 표시: pending 항목을 읽음 · {표시명} · KST 시각 (처리 대기) / 읽음 기록 없음으로 구분하고 done 은 기존 표시를 유지한다", async function () {
     const env = await createEnv();
     try {
       const chat = env.win.PM.chat;
-      /* 규칙 단위 확인: 읽음 필드 지원 여부와 read_by/read_auth_kind 표시명 */
-      const unreadState = chat.readReceiptState({ status: "pending", readSupported: true, readAt: null, readBy: null });
-      assert.strictEqual(unreadState.key, "unread");
-      assert.strictEqual(unreadState.text, "미열람");
-      const unknownState = chat.readReceiptState({ status: "pending", readSupported: false, readAt: null, readBy: null });
-      assert.strictEqual(unknownState.key, "unknown");
-      assert.strictEqual(unknownState.text, "읽음 미확인", "읽음 필드가 없는 레거시 항목은 읽음 미확인");
-      const readState = chat.readReceiptState({
-        status: "pending",
-        readSupported: true,
-        readAt: isoAgo(5),
-        readBy: "sryan",
-        readAuthKind: "sryan_key"
-      });
-      assert.strictEqual(readState.key, "read");
-      assert.strictEqual(readState.text, "읽음 · 피클(Sryan) (처리 대기)");
-      assert.strictEqual(
-        chat.readReceiptState({ status: "pending", readSupported: true, readAt: isoAgo(5), readBy: "sryan", readAuthKind: "sryan_backup_key" }).text,
-        "읽음 · 피클(Sryan·백업) (처리 대기)"
-      );
-      assert.strictEqual(
-        chat.readReceiptState({ status: "pending", readSupported: true, readAt: isoAgo(5), readBy: "dot", readAuthKind: "dot_key" }).text,
-        "읽음 · 닷 (처리 대기)"
-      );
-      assert.strictEqual(
-        chat.readReceiptState({ status: "pending", readSupported: true, readAt: isoAgo(5), readBy: "muse", readAuthKind: "muse_key" }).text,
-        "읽음 · ✨ 뮤즈 (처리 대기)"
-      );
-      assert.strictEqual(
-        chat.readReceiptState({ status: "pending", readSupported: true, readAt: isoAgo(5), readBy: "chatgpt", readAuthKind: "codex_key" }).text,
-        "읽음 · Codex (처리 대기)"
-      );
-      assert.strictEqual(chat.readReceiptState({ status: "done", readSupported: true, readAt: isoAgo(5), readBy: "sryan" }), null, "done 항목에는 읽음 배지를 붙이지 않습니다");
+      /* 기준 시각: 2027-01-01 03:54Z = KST 2027-01-01 12:54 */
+      const now = new Date("2027-01-01T03:54:00.000Z");
 
+      /* KST 시각 표기: 오늘(KST)은 HH:mm, 날짜가 다르면 MM/DD HH:mm */
+      assert.strictEqual(chat.kstShortLabel("2027-01-01T01:20:00.000Z", now), "10:20", "KST 오늘은 HH:mm");
+      assert.strictEqual(
+        chat.kstShortLabel("2026-12-31T16:30:00.000Z", now),
+        "01:30",
+        "UTC 날짜가 달라도 KST로는 오늘(2027-01-01 01:30)이면 HH:mm만"
+      );
+      assert.strictEqual(
+        chat.kstShortLabel("2026-12-31T14:59:00.000Z", now),
+        "12/31 23:59",
+        "KST 날짜가 오늘과 다르면 MM/DD HH:mm"
+      );
+
+      /* 경과 시간: 10분 미만은 표시 없음, 이후 분/시간/일 단위 */
+      assert.strictEqual(chat.readElapsedLabel("2027-01-01T03:45:00.000Z", now), "", "9분은 임계치 미만");
+      assert.strictEqual(chat.readElapsedLabel("2027-01-01T03:44:00.000Z", now), "10분 경과");
+      assert.strictEqual(chat.readElapsedLabel("2027-01-01T03:24:00.000Z", now), "30분 경과");
+      assert.strictEqual(chat.readElapsedLabel("2027-01-01T00:54:00.000Z", now), "3시간 경과");
+      assert.strictEqual(chat.readElapsedLabel("2026-12-30T03:54:00.000Z", now), "2일 경과");
+      assert.strictEqual(chat.readElapsedLabel("2027-01-01T04:00:00.000Z", now), "", "미래 시각은 경과 없음");
+
+      /* 상태 3종 규칙: pending + read_at && read_by = 읽음, read_at 없음(레거시 포함) = 읽음 기록 없음, done = null */
+      const noneNull = chat.readReceiptState({ status: "pending", readAt: null, readBy: null });
+      assert.strictEqual(noneNull.key, "none");
+      assert.strictEqual(noneNull.text, "읽음 기록 없음");
+      const noneLegacy = chat.readReceiptState({ status: "pending" });
+      assert.strictEqual(noneLegacy.key, "none");
+      assert.strictEqual(noneLegacy.text, "읽음 기록 없음", "레거시 필드 누락도 읽음 기록 없음");
+      assert.strictEqual(noneLegacy.text.indexOf("미열람"), -1);
+
+      const readState = chat.readReceiptState(
+        { status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "sryan", readAuthKind: "sryan_key" },
+        now
+      );
+      assert.strictEqual(readState.key, "read");
+      assert.strictEqual(readState.text, "읽음 · 피클(Sryan) · 12:50 (처리 대기)");
+      assert.strictEqual(
+        chat.readReceiptState(
+          { status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "sryan", readAuthKind: "sryan_backup_key" },
+          now
+        ).text,
+        "읽음 · 피클(Sryan·백업) · 12:50 (처리 대기)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "dot", readAuthKind: "dot_key" }, now).text,
+        "읽음 · 닷 · 12:50 (처리 대기)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "muse", readAuthKind: "muse_key" }, now).text,
+        "읽음 · ✨ 뮤즈 · 12:50 (처리 대기)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "chatgpt", readAuthKind: "codex_key" }, now).text,
+        "읽음 · Codex · 12:50 (처리 대기)"
+      );
+      /* 날짜가 다르면 MM/DD HH:mm, 오래 대기하면 같은 배지 안에 경과 시간 */
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2026-12-31T14:59:00.000Z", readBy: "sryan", readAuthKind: "sryan_key" }, now).text,
+        "읽음 · 피클(Sryan) · 12/31 23:59 (처리 대기 · 12시간 경과)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:24:00.000Z", readBy: "sryan", readAuthKind: "sryan_key" }, now).text,
+        "읽음 · 피클(Sryan) · 12:24 (처리 대기 · 30분 경과)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "sryan", readAuthKind: "sryan_key" }, now).text,
+        "읽음 · 피클(Sryan) · 12:50 (처리 대기)",
+        "10분 미만은 경과 시간 없이 처리 대기만"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "done", readAt: "2027-01-01T01:20:00.000Z", readBy: "sryan" }, now),
+        null,
+        "done 항목에는 읽음 배지를 붙이지 않습니다"
+      );
+
+      /* 화면 렌더링: pending 4건에만 배지, done 은 기존 완료 표시만 */
+      const readAtRecent = new Date(Date.now() - 2 * 60000).toISOString();
+      const readAtLong = new Date(Date.now() - 30 * 60000).toISOString();
       env.server.feed = [
         {
-          id: "msg_rr_unread",
-          message: "아직 안 읽은 지시",
+          id: "msg_rr_none_null",
+          message: "읽음 기록이 없는 지시(read_at null)",
           reply: null,
           source: "sryan",
           sender: "bridge",
@@ -3861,41 +3908,7 @@ async function test(name, fn) {
           read_at: null,
           read_by: null,
           read_auth_kind: null,
-          created_at: isoAgo(16),
-          replied_at: null
-        },
-        {
-          id: "msg_rr_read",
-          message: "피클(Sryan)이 읽은 지시",
-          reply: null,
-          source: "sryan",
-          sender: "dashboard",
-          authenticated_source: "dashboard",
-          auth_kind: "session",
-          target: "sryan",
-          status: "pending",
-          acked: false,
-          read_at: isoAgo(14),
-          read_by: "sryan",
-          read_auth_kind: "sryan_key",
-          created_at: isoAgo(15),
-          replied_at: null
-        },
-        {
-          id: "msg_rr_read_backup",
-          message: "백업 키가 읽은 지시",
-          reply: null,
-          source: "sryan",
-          sender: "bridge",
-          authenticated_source: "bridge",
-          auth_kind: "api_key",
-          target: "sryan",
-          status: "pending",
-          acked: false,
-          read_at: isoAgo(13),
-          read_by: "sryan",
-          read_auth_kind: "sryan_backup_key",
-          created_at: isoAgo(14),
+          created_at: isoAgo(45),
           replied_at: null
         },
         {
@@ -3909,7 +3922,41 @@ async function test(name, fn) {
           target: "sryan",
           status: "pending",
           acked: false,
-          created_at: isoAgo(12),
+          created_at: isoAgo(44),
+          replied_at: null
+        },
+        {
+          id: "msg_rr_read",
+          message: "피클(Sryan)이 읽은 지시",
+          reply: null,
+          source: "sryan",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "sryan",
+          status: "pending",
+          acked: false,
+          read_at: readAtRecent,
+          read_by: "sryan",
+          read_auth_kind: "sryan_key",
+          created_at: isoAgo(15),
+          replied_at: null
+        },
+        {
+          id: "msg_rr_read_long",
+          message: "백업 키가 읽고 오래 대기 중인 지시",
+          reply: null,
+          source: "sryan",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: "sryan",
+          status: "pending",
+          acked: false,
+          read_at: readAtLong,
+          read_by: "sryan",
+          read_auth_kind: "sryan_backup_key",
+          created_at: isoAgo(40),
           replied_at: null
         },
         {
@@ -3932,6 +3979,12 @@ async function test(name, fn) {
           replied_at: isoAgo(10)
         }
       ];
+      const expectedRecent =
+        "읽음 · 피클(Sryan) · " + chat.kstShortLabel(readAtRecent) + " (처리 대기)";
+      const expectedLong =
+        "읽음 · 피클(Sryan·백업) · " + chat.kstShortLabel(readAtLong) + " (처리 대기 · " +
+        chat.readElapsedLabel(readAtLong) + ")";
+
       env.doc.getElementById("tab-agent").click();
       await wait(120);
 
@@ -3941,14 +3994,26 @@ async function test(name, fn) {
       const texts = Array.prototype.map.call(badges, function (el) {
         return el.textContent;
       });
-      assert.ok(texts.indexOf("미열람") !== -1, "read_at:null 항목은 미열람: " + JSON.stringify(texts));
-      assert.ok(texts.indexOf("읽음 미확인") !== -1, "필드 누락 레거시는 읽음 미확인: " + JSON.stringify(texts));
-      assert.ok(texts.indexOf("읽음 · 피클(Sryan) (처리 대기)") !== -1, "읽은 주체 표시명: " + JSON.stringify(texts));
-      assert.ok(texts.indexOf("읽음 · 피클(Sryan·백업) (처리 대기)") !== -1, "백업 키 표시명: " + JSON.stringify(texts));
+      assert.strictEqual(
+        texts.filter(function (t) {
+          return t === "읽음 기록 없음";
+        }).length,
+        2,
+        "read_at:null 과 레거시 필드 누락 모두 읽음 기록 없음: " + JSON.stringify(texts)
+      );
+      assert.ok(texts.indexOf(expectedRecent) !== -1, "읽음 · 표시명 · KST 시각 (처리 대기): " + JSON.stringify(texts) + " vs " + expectedRecent);
+      assert.ok(texts.indexOf(expectedLong) !== -1, "오래 대기 경과 표기: " + JSON.stringify(texts) + " vs " + expectedLong);
+      assert.ok(
+        texts.every(function (t) {
+          return t.indexOf("미열람") === -1;
+        }),
+        "미열람 문구 금지"
+      );
 
-      assert.ok(list.querySelector(".msg-read-receipt--unread"), "미열람 배지 클래스");
+      assert.strictEqual(list.querySelector(".msg-read-receipt--unread"), null, "미열람 배지 없음");
+      assert.strictEqual(list.querySelector(".msg-read-receipt--unknown"), null, "읽음 미확인 배지 없음");
       assert.ok(list.querySelector(".msg-read-receipt--read"), "읽음 배지 클래스");
-      assert.ok(list.querySelector(".msg-read-receipt--unknown"), "읽음 미확인 배지 클래스");
+      assert.ok(list.querySelector(".msg-read-receipt--none"), "읽음 기록 없음 배지 클래스");
 
       /* 대시보드가 보낸 지시(노란 말풍선)에도 읽음 배지가 붙고 기존 상태 문구는 유지됩니다. */
       const mineRow = Array.prototype.filter.call(list.querySelectorAll(".msg--mine"), function (row) {
@@ -3956,7 +4021,7 @@ async function test(name, fn) {
       })[0];
       assert.ok(mineRow, "대시보드 발신 지시 말풍선이 있어야 합니다");
       assert.strictEqual(mineRow.querySelector(".msg-state").textContent, "답변 대기", "기존 답변 대기 표시 유지");
-      assert.strictEqual(mineRow.querySelector(".msg-read-receipt").textContent, "읽음 · 피클(Sryan) (처리 대기)");
+      assert.strictEqual(mineRow.querySelector(".msg-read-receipt").textContent, expectedRecent);
 
       /* done 항목은 기존 표시만 남기고 읽음 배지를 붙이지 않습니다. */
       const doneRows = Array.prototype.filter.call(list.querySelectorAll(".msg--theirs"), function (row) {
@@ -3980,7 +4045,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("읽음 표시: 대시보드 자동 새로고침은 읽음 API를 호출하지 않고, 방금 보낸 pending 항목은 읽음 미확인으로 둔다(허위 읽음 금지)", async function () {
+  await test("읽음 표시: 대시보드 자동 새로고침은 읽음 API를 호출하지 않고, 방금 보낸 pending 항목은 읽음 기록 없음으로 둔다(허위 읽음 금지)", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -3994,8 +4059,8 @@ async function test(name, fn) {
       const feed = env.doc.getElementById("dash-feed");
       const badge = feed.querySelector(".msg-read-receipt");
       assert.ok(badge, "보낸 pending 지시에 읽음 상태 배지가 있어야 합니다");
-      assert.strictEqual(badge.textContent, "읽음 미확인", "전송 응답만으로는 읽음을 추정하지 않습니다(허위 읽음 금지)");
-      assert.ok(badge.classList.contains("msg-read-receipt--unknown"));
+      assert.strictEqual(badge.textContent, "읽음 기록 없음", "전송 응답만으로는 읽음을 추정하지 않습니다(허위 읽음 금지)");
+      assert.ok(badge.classList.contains("msg-read-receipt--none"));
 
       env.server.replies = [
         {
