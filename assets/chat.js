@@ -8,7 +8,8 @@
  *   - sender / replied_by          : dashboard(Google 세션) · bridge(공용 키) · chatgpt(CODEX_API_KEY)
  *                                    · dot(DOT_API_KEY) · relay(자동 회의 다음 턴)
  *                                    · sryan(SRYAN_API_KEY: 피클(Sryan) / SRYAN_BACKUP_API_KEY: 피클(Sryan·백업))
- *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key
+ *                                    · muse(MUSE_API_KEY: 메타 뮤즈 인증 키 = ✨ 뮤즈)
+ *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key · muse_key
  *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · dashboard-sryan · agent-chat · agent-room)
  *
  * 발신자 표시
@@ -17,6 +18,8 @@
  *   - 닷                  : 왼쪽 파랑
  *   - 피클(Sryan)        : 왼쪽 청록(틸) + 실선 테두리 — sryan_key / (백업 키가 아닌) sender=sryan
  *   - 피클(Sryan·백업)   : 왼쪽 청록(틸) + 점선 테두리 — sryan_backup_key (피클 창구 대행)
+ *   - 뮤즈(MUSE_API_KEY) : 왼쪽 뮤즈 연보라 + 왼쪽 굵은 선 — muse_key / sender=muse, 이름표 "✨ 뮤즈"
+ *                          (서버가 인증한 뮤즈 키 전용. 공용 키는 여전히 "공용 릴레이"로만 표시)
  *   - 공용 릴레이        : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
  *                          (피클AI·메타 뮤즈로 단정하지 않습니다)
  *   - 시스템             : 왼쪽 중립 웜그레이 + 테두리 — relay / sender=relay
@@ -91,6 +94,8 @@
     sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
     /* SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 평소 피클(Sryan)과 점선 테두리·🛡️ 로 즉시 구분 */
     sryan_backup: { key: "sryan_backup", name: "피클(Sryan·백업)", avatar: "🛡️" },
+    /* MUSE_API_KEY: 서버가 인증한 메타 뮤즈 전용 이름표(✨ 뮤즈). 공용 릴레이(bridge)와 구분합니다. */
+    muse_key: { key: "muse_key", name: "✨ 뮤즈", avatar: "✨" },
     /* 공용 키(api_key / sender=bridge): 피클·뮤즈가 같은 키를 쓰므로 source 로 발신자를 단정하지 않습니다. */
     bridge: { key: "bridge", name: "공용 릴레이", avatar: "🔗" },
     /* 자동 회의 다음 턴(relay / sender=relay): 서버가 만든 중계문 */
@@ -126,10 +131,14 @@
   /*
    * 발신자 필드(sender 또는 replied_by)와 자격 종류(auth_kind 또는 reply_auth_kind)를
    * 실제 말한 주체로 해석합니다.
-   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "bridge" | "relay" | "unknown" | null
+   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
    *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 를 봐도 누가 썼는지
    *     확정할 수 없어 그대로 "공용 릴레이" / "시스템" 으로 표시합니다.
+   *
+   * 뮤즈 인증 키(MUSE_API_KEY)
+   *   - muse_key 또는 서버 인증 sender/replied_by=muse → "muse_key" (이름표 "✨ 뮤즈")
+   *   - 공용 키(api_key/bridge)는 sender 가 muse 여도 절대 뮤즈로 단정하지 않고 "공용 릴레이"
    *
    * 피클(Sryan) 구분(pm 신규 키 계약)
    *   - 피클(Sryan)      : sryan_key, 또는 백업 키가 아닌 sender(replied_by)=sryan
@@ -148,6 +157,9 @@
     if (k === "session" || r === "dashboard") return "dashboard";
     if (k === "api_key" || r === "bridge") return "bridge";
     if (k === "relay" || r === "relay") return "relay";
+    /* 뮤즈 전용 키(MUSE_API_KEY): auth_kind=muse_key 또는 서버 인증 sender/replied_by=muse.
+     * 공용 키(api_key)는 위에서 이미 "bridge" 로 빠지므로 임의 문자열로 뮤즈를 사칭할 수 없습니다. */
+    if (k === "muse_key" || r === "muse") return "muse_key";
     /* 그 밖의 값은 인증된 발신자로 확정하지 않습니다(source 로 추정하지 않음). */
     return "unknown";
   };
@@ -156,7 +168,7 @@
     return chat.actorFor(role, kind);
   };
 
-  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | bridge | relay | unknown */
+  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | muse_key | bridge | relay | unknown */
   chat.senderIdFor = function (pair) {
     if (!pair) return "unknown";
     return chat.resolveActor(pair.sender, pair.authKind) || "unknown";
@@ -211,6 +223,7 @@
     chatgpt: "Codex",
     sryan: "피클(Sryan)",
     sryan_backup: "피클(Sryan)",
+    muse_key: "뮤즈",
     dashboard: "대시보드 발신",
     bridge: "공용 릴레이",
     relay: "시스템"
@@ -368,7 +381,7 @@
 
   /*
    * 왼쪽 말풍선 한 줄.
-   *   spec.author  : "chatgpt" | "dot" | "sryan" | "sryan_backup" | "bridge" | "relay" | "unknown"
+   *   spec.author  : "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "bridge" | "relay" | "unknown"
    *   spec.text    : 말풍선 본문
    *   spec.time    : 시각 (없으면 repliedAt || createdAt)
    *   spec.note    : 본문 위 제목 줄 (에이전트 글)
