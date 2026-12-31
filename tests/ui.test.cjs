@@ -3548,6 +3548,264 @@ async function test(name, fn) {
     }
   });
 
+  /* ------------------------------------------------- 메타 뮤즈 인증 키 (MUSE_API_KEY · muse_key) */
+
+  await test("공용 렌더러: muse_key·sender=muse 는 ✨ 뮤즈로 해석하고 공용 키(api_key·bridge)는 공용 릴레이로 유지한다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      /* pm MUSE_API_KEY 계약: auth_kind=muse_key → sender/authenticated_source=muse */
+      assert.strictEqual(chat.actorFor("muse", "muse_key"), "muse_key");
+      assert.strictEqual(chat.actorFor(null, "muse_key"), "muse_key", "sender 가 비어도 auth_kind=muse_key 만으로 뮤즈");
+      assert.strictEqual(chat.actorFor("muse", null), "muse_key", "auth_kind 가 비어도 서버 인증 sender=muse 만으로 뮤즈");
+      assert.strictEqual(chat.actorFor("MUSE", "MUSE_KEY"), "muse_key", "대소문자는 무시합니다");
+      /* 공용 키는 sender/muse 문자열이 있어도 절대 뮤즈로 단정하지 않습니다. */
+      assert.strictEqual(chat.actorFor("bridge", "api_key"), "bridge");
+      assert.strictEqual(chat.actorFor("muse", "api_key"), "bridge", "공용 키(api_key)로는 뮤즈를 사칭할 수 없습니다");
+      assert.strictEqual(chat.actorFor(null, "api_key"), "bridge");
+      assert.strictEqual(chat.actorFor("muse", "api_key") === "muse_key", false);
+
+      assert.strictEqual(chat.senderIdFor({ sender: "muse", authKind: "muse_key", source: "dot" }), "muse_key");
+      assert.strictEqual(chat.senderIdFor({ sender: "muse", authKind: "muse_key", source: "dashboard-dot" }), "muse_key");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "muse", replyAuthKind: "muse_key" }), "muse_key");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "dot", replyAuthKind: "dot_key" }), "dot");
+      assert.strictEqual(
+        chat.replyIdFor({ reply: "x", repliedBy: "bridge", replyAuthKind: "api_key", source: "dashboard-dot" }),
+        "bridge",
+        "공용 키 답변은 여전히 공용 릴레이"
+      );
+
+      assert.strictEqual(chat.PARTNERS.muse_key.name, "✨ 뮤즈");
+      assert.strictEqual(chat.PARTNERS.muse_key.avatar, "✨");
+      assert.strictEqual(chat.PARTNERS.muse_key.key, "muse_key");
+      assert.strictEqual(chat.PARTNERS.bridge.name, "공용 릴레이", "공용 키 배지 유지");
+      assert.strictEqual(chat.PARTNERS.muse.name, "메타 뮤즈", "수신 대상 이름(메타 뮤즈)은 그대로");
+
+      /* 뮤즈 → 닷: 수신 배지와 답변 수신 배지(닷 → 뮤즈) */
+      assert.strictEqual(chat.targetLabel("dot"), "→ 닷");
+      assert.strictEqual(chat.partnerFor({ target: "dot" }).key, "dot");
+      assert.strictEqual(
+        chat.replyTargetLabel({ sender: "muse", authKind: "muse_key", target: "dot" }),
+        "→ 뮤즈",
+        "닷이 답한 말풍선의 수신 배지는 뮤즈"
+      );
+      assert.strictEqual(
+        chat.replyTargetLabel({ sender: "muse", authKind: "api_key", target: "dot" }),
+        "→ 공용 릴레이",
+        "공용 키로 보낸 요청에는 뮤즈 수신 배지를 붙이지 않습니다"
+      );
+
+      const css = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
+      assert.ok(/\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--muse-soft\)/.test(css), "뮤즈 전용 말풍선 스타일");
+      assert.ok(/\.msg-name--muse_key\s*\{/.test(css));
+      assert.ok(/\.msg-avatar--muse_key\s*\{/.test(css));
+      assert.ok(/\.bubble--theirs\.bubble--bridge\s*\{/.test(css), "공용 릴레이 스타일 유지");
+      assert.ok(!/\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--shared-soft\)/.test(css), "뮤즈 배지는 공용 릴레이 색을 쓰지 않습니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 뮤즈→닷 지시는 ✨ 뮤즈 → 닷으로 표시되고 닷 답변은 → 뮤즈로 이어지며 공용 키는 공용 릴레이로 남는다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_muse_dot_pending",
+          message: "[발신: 뮤즈 → 수신: 닷] 주간 점검 지시",
+          reply: null,
+          source: "dot",
+          sender: "muse",
+          authenticated_source: "muse",
+          auth_kind: "muse_key",
+          target: "dot",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(12),
+          replied_at: null
+        },
+        {
+          id: "msg_muse_dot_done",
+          message: "[발신: 뮤즈 → 수신: 닷] 점검 완료해줘",
+          reply: "닷 처리 완료입니다.",
+          source: "dot",
+          sender: "muse",
+          authenticated_source: "muse",
+          auth_kind: "muse_key",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(10),
+          replied_at: isoAgo(9)
+        },
+        {
+          id: "msg_muse_post_report",
+          message: "뮤즈 야간 보고입니다.",
+          reply: "뮤즈 야간 보고입니다.",
+          source: "muse",
+          sender: "muse",
+          authenticated_source: "muse",
+          auth_kind: "muse_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(8),
+          replied_at: isoAgo(8)
+        },
+        {
+          id: "msg_legacy_bridge_dot",
+          message: "[발신: 뮤즈 → 수신: 닷] 공용 키로 post 한 옛 지시",
+          reply: "[발신: 뮤즈 → 수신: 닷] 공용 키로 post 한 옛 지시",
+          source: "dashboard-dot",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(7),
+          replied_at: isoAgo(7)
+        },
+        {
+          id: "msg_forged_muse_sender",
+          message: "공용 키인데 sender=muse 로 적힌 항목",
+          reply: "공용 키인데 sender=muse 로 적힌 항목",
+          source: "muse",
+          sender: "muse",
+          authenticated_source: "muse",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(6),
+          replied_at: isoAgo(6)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+
+      /* 서버 인증 뮤즈(muse_key): ✨ 뮤즈 이름표 + 뮤즈 연보라 전용 말풍선 3건(대기 1·답변 1·보고 1) */
+      const museRows = list.querySelectorAll(".msg--theirs.msg--muse_key:not(.msg--typing)");
+      assert.strictEqual(museRows.length, 3, "muse_key 발신 말풍선 3건");
+      Array.prototype.forEach.call(museRows, function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "✨ 뮤즈");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "✨");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--muse_key"));
+        assert.ok(!row.querySelector(".bubble--bridge"), "공용 릴레이 말풍선으로 그리면 안 됩니다");
+        assert.ok(!row.querySelector(".bubble--mine"), "노란 말풍선으로 그리면 안 됩니다");
+      });
+      assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)").length, 0, "수신자용 muse 클래스로 그리지 않습니다");
+
+      /* 뮤즈 → 닷: 이름표(✨ 뮤즈)와 수신 배지(→ 닷)가 한 줄에 나란히 붙습니다. */
+      const pendingRow = museRows[0];
+      assert.strictEqual(pendingRow.querySelector(".bubble").textContent, "[발신: 뮤즈 → 수신: 닷] 주간 점검 지시");
+      assert.strictEqual(pendingRow.querySelector(".msg-target").textContent, "→ 닷");
+      const pendingNameRow = pendingRow.querySelector(".msg-name-row").textContent;
+      assert.ok(pendingNameRow.indexOf("✨ 뮤즈") !== -1 && pendingNameRow.indexOf("→ 닷") !== -1, "뮤즈 → 닷 표기");
+      assert.ok(pendingNameRow.indexOf("✨ 뮤즈") < pendingNameRow.indexOf("→ 닷"), "발신 뮤즈 다음에 수신 닷");
+      assert.strictEqual(museRows[1].querySelector(".msg-target").textContent, "→ 닷", "답변 완료 항목도 뮤즈 → 닷");
+
+      /* 닷 답변 말풍선: 발신 닷 + 답변 수신 배지 → 뮤즈 */
+      const dotRows = list.querySelectorAll(".msg--theirs.msg--dot:not(.msg--typing)");
+      assert.strictEqual(dotRows.length, 1, "닷 답변 말풍선 1건");
+      assert.strictEqual(dotRows[0].querySelector(".msg-name").textContent, "닷");
+      assert.strictEqual(dotRows[0].querySelector(".bubble").textContent, "닷 처리 완료입니다.");
+      assert.strictEqual(dotRows[0].querySelector(".msg-target").textContent, "→ 뮤즈", "닷 답변의 수신 배지는 → 뮤즈");
+
+      /* 레거시 공용 키(post·source=dashboard-dot)와 api_key 사칭은 계속 공용 릴레이(🔗) */
+      const bridgeRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
+      assert.strictEqual(bridgeRows.length, 2, "공용 키 2건(레거시 post + api_key 사칭)");
+      Array.prototype.forEach.call(bridgeRows, function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 릴레이");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
+        assert.ok(!row.querySelector(".bubble--muse_key"), "공용 키를 뮤즈로 단정하지 않습니다");
+        assert.strictEqual(row.querySelector(".msg-target"), null, "post 항목(target=null)에는 수신 배지 없음");
+      });
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 뮤즈→닷 요청과 닷 답변이 ✨ 뮤즈 → 닷 · 닷 → 뮤즈로 표시되고 공용 키 레거시는 공용 릴레이로 남는다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.replies = [
+        {
+          id: "dash_muse_dot",
+          message: "닷에게 업무 지시",
+          reply: "닷 처리 결과입니다.",
+          source: "dot",
+          sender: "muse",
+          authenticated_source: "muse",
+          auth_kind: "muse_key",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          status: "done",
+          acked: false,
+          created_at: isoAgo(4),
+          replied_at: isoAgo(3)
+        },
+        {
+          id: "dash_bridge_legacy",
+          message: "공용 키로 보낸 옛 지시",
+          reply: "공용 키로 남은 옛 답변",
+          source: "dashboard-dot",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
+          status: "done",
+          acked: false,
+          created_at: isoAgo(2),
+          replied_at: isoAgo(1)
+        }
+      ];
+      env.doc.getElementById("tab-dashboard").click();
+      await wait(60);
+      env.doc.getElementById("dash-refresh").click();
+      await wait(150);
+
+      const feed = env.doc.getElementById("dash-feed");
+      const museRows = feed.querySelectorAll(".msg--theirs.msg--muse_key");
+      assert.strictEqual(museRows.length, 1, "대시보드 뮤즈 질문 말풍선 1건");
+      assert.strictEqual(museRows[0].querySelector(".msg-name").textContent, "✨ 뮤즈");
+      assert.strictEqual(museRows[0].querySelector(".msg-target").textContent, "→ 닷");
+      assert.ok(museRows[0].querySelector(".bubble--theirs.bubble--muse_key"));
+
+      const dotRows = feed.querySelectorAll(".msg--theirs.msg--dot");
+      assert.strictEqual(dotRows.length, 1, "대시보드 닷 답변 말풍선 1건");
+      assert.strictEqual(dotRows[0].querySelector(".msg-name").textContent, "닷");
+      assert.strictEqual(dotRows[0].querySelector(".msg-target").textContent, "→ 뮤즈");
+
+      const bridgeRows = feed.querySelectorAll(".msg--theirs.msg--bridge");
+      assert.strictEqual(bridgeRows.length, 2, "공용 키 질문·답변 모두 공용 릴레이");
+      Array.prototype.forEach.call(bridgeRows, function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 릴레이");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
+        assert.ok(!row.querySelector(".bubble--muse_key"));
+      });
+      assert.strictEqual(feed.querySelector(".msg--mine"), null, "뮤즈·닷 항목은 대시보드 발신 노란 말풍선이 아닙니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
   console.log("");
   console.log("통과 " + passes + "건" + (failures ? ", 실패 " + failures + "건" : ""));
   if (failures) process.exit(1);

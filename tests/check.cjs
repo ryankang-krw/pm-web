@@ -197,6 +197,48 @@ const staleAsset = versions.filter(function (ref) {
 if (!staleAsset.length) pass("모든 로컬 스크립트/스타일에 ?v= 캐시 무효화 값이 있음");
 else fail("?v= 없는 로컬 자산: " + staleAsset.join(", "));
 
+const versionValues = versions.map(function (ref) {
+  const match = /\?v=([^&]+)/.exec(ref);
+  return match ? match[1] : null;
+});
+const uniqueVersions = Array.from(new Set(versionValues));
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-1") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-1 로 일치");
+} else {
+  fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
+}
+
+/* 뮤즈 인증 키(MUSE_API_KEY) 전용 배지: 서버 인증 뮤즈만 ✨ 뮤즈, 공용 키는 계속 공용 릴레이 */
+const chatSource = fs.readFileSync(path.join(ROOT, "assets/chat.js"), "utf8");
+if (
+  chatSource.indexOf('muse_key: { key: "muse_key", name: "✨ 뮤즈"') !== -1 &&
+  /k === "muse_key" \|\| r === "muse"/.test(chatSource)
+) {
+  pass("chat.js: muse_key/sender=muse → ✨ 뮤즈 전용 발신자 해석");
+} else {
+  fail("chat.js 에 muse_key → ✨ 뮤즈 발신자 규칙이 없습니다");
+}
+if (chatSource.indexOf('bridge: { key: "bridge", name: "공용 릴레이"') !== -1) {
+  pass("chat.js: 공용 키(api_key/bridge)는 공용 릴레이 배지 유지");
+} else {
+  fail("공용 릴레이 배지가 사라졌습니다");
+}
+const cssSource = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
+if (
+  /\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--muse-soft\)/.test(cssSource) &&
+  /\.msg-name--muse_key\s*\{/.test(cssSource) &&
+  /\.msg-avatar--muse_key\s*\{/.test(cssSource)
+) {
+  pass("styles.css: ✨ 뮤즈 전용 배지 스타일(muse_key) 정의");
+} else {
+  fail("styles.css 에 muse_key 전용 스타일이 없습니다");
+}
+if (/\.bubble--theirs\.bubble--bridge\s*\{/.test(cssSource)) {
+  pass("styles.css: 공용 릴레이 스타일 유지");
+} else {
+  fail("styles.css 에 공용 릴레이 스타일이 없습니다");
+}
+
 /* ------------------------------------------------- 3. 비밀값 · 개인정보 */
 section("[3] 비밀값 · 개인정보 스캔");
 
