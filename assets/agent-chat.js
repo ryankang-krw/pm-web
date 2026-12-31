@@ -814,6 +814,14 @@
       if (!mounted || els.list.hidden) return;
       /* 사용자가 위로 스크롤해 바닥에서 멀어지면 이후 자동 갱신에서 따라 내려가지 않습니다. */
       followLatest = isNearBottom(els.list);
+      /* 캐시 대화를 먼저 보여 준 뒤 첫 정상 feed 응답을 기다리는 동안 사용자가 명시적으로
+       * 위로 스크롤해 최하단 80px 밖으로 벗어나면, 지연 도착한 첫 feed 의 강제 최하단
+       * 이동(forceScroll)과 예약된 rAF 보정을 취소해 읽던 위치를 지킵니다. */
+      if (!followLatest && firstFeedPending) {
+        firstFeedPending = false;
+        forceScroll = false;
+        cancelPendingScrollFrame();
+      }
     });
     els.input.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send(event);

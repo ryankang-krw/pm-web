@@ -642,6 +642,74 @@ async function test(name, fn) {
     }
   });
 
+  await test("채팅방 스크롤: 캐시 표시 후 첫 feed 가 지연되는 사이 위로 스크롤하면 지연 도착해도 읽던 위치를 유지한다", async function () {
+    const env = await createEnv();
+    try {
+      const scroll = installChatScrollMock(env, 480);
+      env.server.feed = chatFeed(12);
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+      assert.strictEqual(scroll.top(), scroll.max());
+      assert.ok(
+        env.win.sessionStorage.getItem("pm.agent.feed.v1"),
+        "첫 정상 feed 가 sessionStorage 캐시로 저장돼 있어야 합니다"
+      );
+
+      /* 다른 탭으로 갔다가 돌아오는데, 첫 정상 feed 응답을 일부러 붙잡아 둡니다(지연 응답). */
+      env.doc.getElementById("tab-dashboard").click();
+      await wait(60);
+      const originalFetch = env.win.fetch;
+      let releaseFeed = null;
+      let heldCount = 0;
+      env.win.fetch = function (input, init) {
+        const url = typeof input === "string" ? input : input.url;
+        const method = (init && init.method) || "GET";
+        if (method === "GET" && url.indexOf("/api/agent-chat/feed") !== -1) {
+          heldCount += 1;
+          return new Promise(function (resolve) {
+            releaseFeed = function () {
+              resolve(originalFetch(input, init));
+            };
+          });
+        }
+        return originalFetch(input, init);
+      };
+      /* 지연 도착할 feed 에는 새 항목이 하나 더합니다. */
+      env.server.feed = env.server.feed.concat([chatFeedItem("msg_delayed_first_feed", 0.05)]);
+
+      /* 탭 재진입: 캐시 대화가 즉시 최하단으로 표시됩니다. */
+      env.doc.getElementById("tab-agent").click();
+      await wait(80);
+      assert.ok(heldCount > 0 && releaseFeed, "첫 feed 요청이 지연 상태로 붙잡혀 있어야 합니다");
+      const list = env.doc.getElementById("agent-list");
+      assert.strictEqual(list.hidden, false, "캐시 대화가 즉시 보여야 합니다");
+      assert.ok(list.children.length > 0, "캐시 대화 말풍선이 그려져 있어야 합니다");
+      assert.strictEqual(scroll.top(), scroll.max(), "캐시 표시 직후에는 최하단이어야 합니다");
+
+      /* 첫 feed 를 기다리는 동안 사용자가 명시적으로 위로 스크롤합니다(최하단 80px 밖). */
+      const readingTop = Math.max(0, scroll.max() - 500);
+      scroll.jumpTo(readingTop);
+      assert.ok(scroll.distance() > 80, "읽는 위치가 최하단 80px 밖이어야 합니다");
+      assert.notStrictEqual(readingTop, scroll.max());
+
+      /* 이제 지연된 첫 정상 feed 가 도착합니다. */
+      releaseFeed();
+      await wait(100);
+      assert.ok(
+        list.textContent.indexOf("msg_delayed_first_feed") !== -1,
+        "지연된 첫 feed 내용이 실제로 반영돼야 합니다"
+      );
+      assert.strictEqual(
+        scroll.top(),
+        readingTop,
+        "지연 도착한 첫 feed 가 위로 스크롤한 읽던 위치를 맨 아래로 강제 이동시키면 안 됩니다"
+      );
+      assert.ok(scroll.distance() > 80, "여전히 최하단에서 떨어진 읽던 위치여야 합니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
   await test("채팅방 스크롤: 과거 메시지를 읽는 중 자동 갱신이 와도 위치를 유지한다", async function () {
     const env = await createEnv();
     try {
