@@ -997,6 +997,29 @@ p {
   background: #f2f5f3;
 }
 
+/* 읽음 표시 배지(pending 항목) — 상태 3종: 완료(배지 없음) · 읽음 · {표시명} · {KST 시각} (처리 대기) · 읽음 기록 없음 */
+.msg-read-receipt {
+  font-size: 10.4px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  background: #eef1ef;
+  color: var(--muted);
+}
+
+.msg-read-receipt--read {
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
+.msg-read-receipt--none {
+  background: var(--unknown-soft);
+  color: var(--unknown-ink);
+  border: 1px dashed var(--unknown-strong);
+}
+
 .bubble {
   position: relative;
   padding: 9px 13px;
