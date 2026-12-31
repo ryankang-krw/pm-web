@@ -29,6 +29,12 @@
   --chatgpt-soft: #dcf3ec;
   --chatgpt-ink: #0a3f34;
   --chatgpt-strong: #0c7a63;
+  --dot-soft: #e1ecff;
+  --dot-ink: #17325c;
+  --dot-strong: #2f5fd0;
+  --unknown-soft: #eff1f0;
+  --unknown-ink: #3f4a45;
+  --unknown-strong: #5c6a63;
   --chat-bg: #b2c7d9;
   --shadow-sm: 0 1px 2px rgba(16, 24, 20, 0.06), 0 1px 1px rgba(16, 24, 20, 0.04);
   --shadow-md: 0 12px 32px rgba(16, 24, 20, 0.09);
@@ -931,6 +937,28 @@ p {
   color: var(--chatgpt-strong);
 }
 
+.chip--dot {
+  background: var(--dot-soft);
+  color: var(--dot-strong);
+}
+
+/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 */
+.msg-target {
+  font-size: 10.4px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: #3d566b;
+  background: rgba(255, 255, 255, 0.75);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.view--dashboard .msg-target {
+  color: var(--muted);
+  background: #f2f5f3;
+}
+
 .bubble {
   position: relative;
   padding: 9px 13px;
@@ -993,6 +1021,45 @@ p {
 
 .view--dashboard .msg-name--chatgpt {
   color: var(--chatgpt-strong);
+}
+
+/* 닷(닷 어시스턴트, DOT_API_KEY) 말풍선: 파랑 계열 + 왼쪽 굵은 파랑 선 */
+.bubble--theirs.bubble--dot {
+  background: var(--dot-soft);
+  color: var(--dot-ink);
+  box-shadow: var(--shadow-sm), inset 3px 0 0 var(--dot-strong);
+}
+
+.msg-avatar--dot {
+  background: var(--dot-soft);
+}
+
+.msg-name--dot {
+  color: var(--dot-strong);
+}
+
+.view--dashboard .msg-name--dot {
+  color: var(--dot-strong);
+}
+
+/* 발신자 미확인(레거시): 회색 점선 말풍선 — Ryan(노랑)으로 추정하지 않습니다. */
+.bubble--theirs.bubble--unknown {
+  background: var(--unknown-soft);
+  color: var(--unknown-ink);
+  border: 1px dashed #b3c0b9;
+  box-shadow: none;
+}
+
+.msg-avatar--unknown {
+  background: var(--unknown-soft);
+}
+
+.msg-name--unknown {
+  color: var(--unknown-strong);
+}
+
+.view--dashboard .msg-name--unknown {
+  color: var(--unknown-strong);
 }
 
 .msg-avatar--pickle {

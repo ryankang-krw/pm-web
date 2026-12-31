@@ -426,6 +426,12 @@ async function test(name, fn) {
           message: "보고서 요약해줘",
           reply: "네, 세 줄로 요약했습니다.",
           source: "dashboard",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "dashboard",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
           status: "done",
           acked: true,
           created_at: isoAgo(90),
@@ -436,6 +442,12 @@ async function test(name, fn) {
           message: "일정 알려줘",
           reply: null,
           source: "agent-chat",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "agent-chat",
+          replied_by: null,
+          reply_auth_kind: null,
           status: "pending",
           acked: false,
           created_at: isoAgo(1),
@@ -939,6 +951,12 @@ async function test(name, fn) {
           message: "야간 점검 결과",
           reply: "야간 점검을 마쳤습니다. 특이사항 없음.",
           source: "pickle",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
           status: "done",
           acked: true,
           created_at: isoAgo(6),
@@ -949,6 +967,12 @@ async function test(name, fn) {
           message: "일일 브리핑",
           reply: "일정 3건과 미확인 메일 2건을 정리했습니다.",
           source: "muse",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
           status: "done",
           acked: true,
           created_at: isoAgo(4),
@@ -959,6 +983,12 @@ async function test(name, fn) {
           message: "오늘 남은 작업",
           reply: null,
           source: "pickle",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: "pickle",
+          replied_by: null,
+          reply_auth_kind: null,
           status: "pending",
           acked: false,
           created_at: isoAgo(1),
@@ -1136,6 +1166,12 @@ async function test(name, fn) {
           message: "[자동 회의 " + index + "/4] 주제: 주간 인프라 점검",
           reply: reply,
           source: source,
+          sender: index === 1 ? "dashboard" : "relay",
+          authenticated_source: index === 1 ? "dashboard" : "relay",
+          auth_kind: index === 1 ? "session" : "relay",
+          target: source,
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
           status: "done",
           acked: true,
           created_at: isoAgo(20 - index * 3),
@@ -1211,6 +1247,12 @@ async function test(name, fn) {
           message: "오늘 일정 정리해줘",
           reply: "일정 3건입니다.",
           source: "dashboard",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "dashboard",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
           status: "done",
           created_at: isoAgo(9),
           replied_at: isoAgo(8)
@@ -1220,6 +1262,12 @@ async function test(name, fn) {
           message: "[자동 회의 2/4] 주제: 주간 점검",
           reply: "2턴 답변입니다.",
           source: "pickle",
+          sender: "relay",
+          authenticated_source: "relay",
+          auth_kind: "relay",
+          target: "pickle",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
           status: "done",
           created_at: isoAgo(7),
           replied_at: isoAgo(6),
@@ -1285,6 +1333,12 @@ async function test(name, fn) {
           message: "코드 리뷰 결과",
           reply: "중복 로직 두 곳을 찾았습니다.",
           source: "chatgpt",
+          sender: "chatgpt",
+          authenticated_source: "chatgpt",
+          auth_kind: "codex_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
           status: "done",
           acked: true,
           created_at: isoAgo(8),
@@ -1295,6 +1349,12 @@ async function test(name, fn) {
           message: "일일 브리핑",
           reply: "일정 2건을 정리했습니다.",
           source: "muse",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
           status: "done",
           acked: true,
           created_at: isoAgo(6),
@@ -1305,6 +1365,12 @@ async function test(name, fn) {
           message: "이번 주 릴리스 노트 써줘",
           reply: null,
           source: "chatgpt",
+          sender: "chatgpt",
+          authenticated_source: "chatgpt",
+          auth_kind: "codex_key",
+          target: "chatgpt",
+          replied_by: null,
+          reply_auth_kind: null,
           status: "pending",
           acked: false,
           created_at: isoAgo(2),
@@ -1315,6 +1381,12 @@ async function test(name, fn) {
           message: "대시보드에서 보낸 질문",
           reply: "대시보드 질문의 답입니다.",
           source: "dashboard-chatgpt",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "codex_key",
           status: "done",
           acked: true,
           created_at: isoAgo(4),
@@ -1367,6 +1439,12 @@ async function test(name, fn) {
           message: "[자동 회의 3/6] 주제: 주간 점검",
           reply: "3턴: ChatGPT 의견입니다.",
           source: "chatgpt",
+          sender: "relay",
+          authenticated_source: "relay",
+          auth_kind: "relay",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "codex_key",
           status: "done",
           acked: true,
           created_at: isoAgo(4),
@@ -1430,6 +1508,12 @@ async function test(name, fn) {
           message: "이 문장 다듬어줘",
           reply: "다듬은 문장입니다.",
           source: "dashboard-chatgpt",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "codex_key",
           status: "done",
           created_at: isoAgo(1),
           replied_at: isoAgo(0)
@@ -1584,11 +1668,16 @@ async function test(name, fn) {
 
       assert.strictEqual(env.doc.getElementById("agent-input").value, "", "전송 후 입력창이 비워져야 합니다");
       const list = env.doc.getElementById("agent-list");
-      const bubble = list.querySelector(".msg--theirs.msg--chatgpt .bubble--chatgpt");
-      assert.ok(bubble, "🤖 Codex 에메랄드 말풍선이 바로 보여야 합니다");
+      /* 🤖 Codex로 등록 모드는 로그인 세션으로 게시합니다 — 서버 기록은 sender=dashboard, auth_kind=session 이므로
+         PR #2 발신자 기준으로는 Ryan 직접 발신(노란 말풍선)입니다. Codex 발신은 codex_key 로 들어온 글에만 붙습니다. */
+      const bubble = list.querySelector(".msg--mine.msg--ryan .bubble--mine");
+      assert.ok(bubble, "세션으로 게시한 글은 Ryan 노란 말풍선으로 보여야 합니다");
       assert.ok(bubble.textContent.indexOf("릴리스 노트 초안") !== -1);
-      assert.strictEqual(list.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent, "Codex");
-      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0, "Codex 글이 내 노란 말풍선으로 보이면 안 됩니다");
+      assert.strictEqual(
+        list.querySelectorAll(".msg--theirs.msg--chatgpt").length,
+        0,
+        "로그인 세션 게시 글을 Codex 발신자로 표시하면 안 됩니다"
+      );
       assert.ok(
         callsTo(env.calls, "/api/agent-chat/feed").length >= 1,
         "게시 직후 피드 새로고침이 있어야 합니다"
@@ -2032,6 +2121,426 @@ async function test(name, fn) {
       const payload = payloadOf(await read.execute({ limit: 1 }));
       assert.strictEqual(payload.ok, true);
       assert.strictEqual(payload.count, 1, "limit=1 이면 한 건");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  /* ------------------------------------------------- 발신자별 말풍선 · 수신 대상 (pm PR #2 스키마) */
+
+  await test("공용 렌더러: 서버 발신자 필드(sender·auth_kind·replied_by·target)를 말하는 사람으로 해석한다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      /* pm PR #2(#3823e98): 세션=dashboard, 공용 키=bridge, codex_key=chatgpt, dot_key=dot, 회의 다음 턴=relay */
+      assert.strictEqual(chat.actorFor("dashboard", "session"), "ryan");
+      assert.strictEqual(chat.actorFor(null, "session"), "ryan");
+      assert.strictEqual(chat.actorFor("chatgpt", "codex_key"), "chatgpt");
+      assert.strictEqual(chat.actorFor(null, "codex_key"), "chatgpt", "sender 가 비어도 auth_kind=codex_key 로 Codex");
+      assert.strictEqual(chat.actorFor("dot", "dot_key"), "dot");
+      assert.strictEqual(chat.actorFor(null, "dot_key"), "dot");
+      assert.strictEqual(chat.actorFor("bridge", "api_key"), "bridge");
+      assert.strictEqual(chat.actorFor("relay", "relay"), "relay");
+      assert.strictEqual(chat.actorFor(null, null), null, "발신자 정보가 없으면 null(레거시)");
+
+      assert.strictEqual(chat.senderIdFor({ sender: "dashboard", authKind: "session", source: "agent-chat" }), "ryan");
+      assert.strictEqual(chat.senderIdFor({ sender: "chatgpt", authKind: "codex_key", source: "agent-chat" }), "chatgpt");
+      assert.strictEqual(chat.senderIdFor({ sender: "dot", authKind: "dot_key", source: "muse" }), "dot");
+      assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "pickle" }), "pickle");
+      assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "dashboard-pickle" }), "pickle");
+      assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "muse" }), "muse");
+      assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "dashboard" }), "muse");
+      assert.strictEqual(chat.senderIdFor({ sender: "relay", authKind: "relay", source: "pickle" }), "pickle");
+      assert.strictEqual(chat.senderIdFor({ sender: "relay", authKind: "relay", source: "chatgpt" }), "chatgpt");
+      assert.strictEqual(chat.senderIdFor({ source: "dashboard" }), "unknown", "발신자 필드가 없는 레거시는 미확인");
+
+      assert.strictEqual(chat.replyIdFor({ reply: "x" }), null, "답변자 기록이 없으면 null");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "chatgpt", replyAuthKind: "codex_key" }), "chatgpt");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "dot", replyAuthKind: "dot_key" }), "dot");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "bridge", replyAuthKind: "api_key", source: "pickle" }), "pickle");
+
+      assert.strictEqual(chat.targetLabel("pickle"), "→ 피클");
+      assert.strictEqual(chat.targetLabel("dashboard-pickle"), "→ 피클");
+      assert.strictEqual(chat.targetLabel("muse"), "→ 뮤즈");
+      assert.strictEqual(chat.targetLabel("dashboard"), "→ 뮤즈", "대시보드의 뮤즈 통로(source=dashboard)는 target 도 dashboard");
+      assert.strictEqual(chat.targetLabel("chatgpt"), "→ Codex");
+      assert.strictEqual(chat.targetLabel("dashboard-chatgpt"), "→ Codex");
+      assert.strictEqual(chat.targetLabel("dot"), "→ 닷");
+      assert.strictEqual(chat.targetLabel("agent-chat"), null, "에이전트 채팅방 공통 통로는 대상 배지를 붙이지 않습니다");
+      assert.strictEqual(chat.PARTNERS.dot.name, "닷");
+      assert.strictEqual(chat.PARTNERS.unknown.name, "발신자 미확인");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 발신자 6종(Ryan·Codex·닷·피클·뮤즈·레거시 미확인)을 말풍선·이름·색으로 구분한다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_ryan",
+          message: "피클에게 지시: 아침 브리핑 준비해줘",
+          reply: null,
+          source: "dashboard-pickle",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "pickle",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(60),
+          replied_at: null
+        },
+        {
+          id: "msg_codex_task",
+          message: "Codex 업무 지시: 릴리스 노트를 먼저 정리해 주세요",
+          reply: null,
+          source: "agent-chat",
+          sender: "chatgpt",
+          authenticated_source: "chatgpt",
+          auth_kind: "codex_key",
+          target: "pickle",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(50),
+          replied_at: null
+        },
+        {
+          id: "msg_dot_post",
+          message: "닷: 오늘 일정 요약입니다",
+          reply: "닷: 오늘 일정 요약입니다",
+          source: "dot",
+          sender: "dot",
+          authenticated_source: "dot",
+          auth_kind: "dot_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(40),
+          replied_at: isoAgo(40)
+        },
+        {
+          id: "msg_dot_to_muse",
+          message: "닷: 뮤즈에게 자료 정리 부탁",
+          reply: null,
+          source: "muse",
+          sender: "dot",
+          authenticated_source: "dot",
+          auth_kind: "dot_key",
+          target: "muse",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(32),
+          replied_at: null
+        },
+        {
+          id: "msg_pickle_post",
+          message: "야간 점검 결과",
+          reply: "야간 점검을 마쳤습니다.",
+          source: "pickle",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(24),
+          replied_at: isoAgo(24)
+        },
+        {
+          id: "msg_muse_post",
+          message: "일일 브리핑",
+          reply: "일정 3건을 정리했습니다.",
+          source: "muse",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(16),
+          replied_at: isoAgo(16)
+        },
+        {
+          id: "msg_legacy",
+          message: "예전 질문",
+          reply: "예전 답변입니다.",
+          source: "dashboard",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(8),
+          replied_at: isoAgo(7)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+
+      /* 1) Ryan 세션 발신 → 오른쪽 노란 말풍선 + 수신 대상 "→ 피클" */
+      const mine = list.querySelectorAll(".msg--mine.msg--ryan:not(.msg--typing)");
+      assert.strictEqual(mine.length, 1, "Ryan 직접 발신 1건만 노란 말풍선");
+      assert.ok(mine[0].querySelector(".bubble--mine"));
+      assert.strictEqual(mine[0].querySelector(".msg-target").textContent, "→ 피클");
+
+      /* 2) Codex API 발신 → 왼쪽 에메랄드 Codex 말풍선 (노란색이면 안 됨) */
+      const codex = list.querySelectorAll(".msg--theirs.msg--chatgpt:not(.msg--typing)");
+      assert.strictEqual(codex.length, 1, "Codex 발신 1건");
+      assert.strictEqual(codex[0].querySelector(".msg-name").textContent, "Codex");
+      assert.ok(codex[0].querySelector(".bubble--theirs.bubble--chatgpt"));
+      assert.ok(!codex[0].querySelector(".bubble--mine"));
+      assert.strictEqual(codex[0].querySelector(".msg-target").textContent, "→ 피클");
+
+      /* 3) 닷 발신 → 왼쪽 파랑 닷 말풍선 2건(보고 + 뮤즈로 보낸 지시) */
+      const dot = list.querySelectorAll(".msg--theirs.msg--dot:not(.msg--typing)");
+      assert.strictEqual(dot.length, 2, "닷 말풍선 2건");
+      dot.forEach(function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "닷");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔵");
+        assert.ok(row.querySelector(".bubble--theirs.bubble--dot"));
+      });
+      assert.strictEqual(dot[1].querySelector(".msg-target").textContent, "→ 뮤즈");
+
+      /* 4) 피클·뮤즈(공용 키 bridge + 통로 source) → 기존 민트/연보라 그대로 */
+      const pickle = list.querySelectorAll(".msg--theirs.msg--pickle:not(.msg--typing)");
+      assert.strictEqual(pickle.length, 1);
+      assert.strictEqual(pickle[0].querySelector(".msg-name").textContent, "피클AI");
+      assert.ok(pickle[0].querySelector(".bubble--theirs.bubble--pickle"));
+      const muse = list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)");
+      assert.strictEqual(muse.length, 1);
+      assert.strictEqual(muse[0].querySelector(".msg-name").textContent, "메타 뮤즈");
+      assert.ok(muse[0].querySelector(".bubble--theirs.bubble--muse"));
+
+      /* 5) 레거시(발신자 필드 없음) → 회색 "발신자 미확인" (노란 말풍선으로 그리지 않음) */
+      const unknown = list.querySelectorAll(".msg--theirs.msg--unknown:not(.msg--typing)");
+      assert.strictEqual(unknown.length, 1, "레거시 1건은 발신자 미확인");
+      assert.strictEqual(unknown[0].querySelector(".msg-name").textContent, "발신자 미확인");
+      assert.ok(unknown[0].querySelector(".bubble--theirs.bubble--unknown"));
+      assert.ok(!unknown[0].querySelector(".bubble--mine"));
+      assert.strictEqual(unknown[0].querySelector(".msg-note").textContent, "예전 질문");
+      assert.ok(unknown[0].textContent.indexOf("예전 답변입니다.") !== -1);
+
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 1, "레거시·에이전트 글을 노란 말풍선으로 그리면 안 됩니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 답변자(replied_by·reply_auth_kind)별로 Codex·닷·피클·뮤즈·미확인 답변을 구분한다", async function () {
+    const env = await createEnv();
+    try {
+      function question(id, source, target, reply, repliedBy, replyKind) {
+        return {
+          id: id,
+          message: id + " 질문",
+          reply: reply,
+          source: source,
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: target,
+          replied_by: repliedBy,
+          reply_auth_kind: replyKind,
+          status: "done",
+          created_at: isoAgo(20),
+          replied_at: isoAgo(19)
+        };
+      }
+      env.server.replies = [
+        question("q_codex", "dashboard-chatgpt", "chatgpt", "다듬은 문장입니다.", "chatgpt", "codex_key"),
+        question("q_muse", "dashboard", "dashboard", "일정 3건입니다.", "bridge", "api_key"),
+        question("q_pickle", "dashboard-pickle", "pickle", "브리핑을 준비했습니다.", "bridge", "api_key"),
+        question("q_dot", "dashboard-dot", "dot", "닷이 정리했습니다.", "dot", "dot_key"),
+        {
+          id: "q_legacy",
+          message: "예전 질문",
+          reply: "레거시 답변입니다.",
+          source: "dashboard",
+          status: "done",
+          created_at: isoAgo(30),
+          replied_at: isoAgo(29)
+        }
+      ];
+      env.doc.getElementById("dash-refresh").click();
+      await wait(180);
+
+      const feed = env.doc.getElementById("dash-feed");
+      assert.strictEqual(feed.querySelectorAll(".msg--mine.msg--ryan").length, 4, "세션 질문 4건만 노란 말풍선");
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--chatgpt").length, 1);
+      assert.strictEqual(feed.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent, "Codex");
+      assert.ok(feed.querySelector(".msg--theirs.msg--chatgpt .bubble--chatgpt"));
+
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--pickle").length, 1, "dashboard-pickle 질문에는 피클AI 가 답합니다");
+      assert.strictEqual(feed.querySelector(".msg--theirs.msg--pickle .msg-name").textContent, "피클AI");
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--muse").length, 1);
+      assert.strictEqual(feed.querySelector(".msg--theirs.msg--muse .msg-name").textContent, "메타 뮤즈");
+
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--dot").length, 1);
+      assert.strictEqual(feed.querySelector(".msg--theirs.msg--dot .msg-name").textContent, "닷");
+      assert.ok(feed.querySelector(".msg--theirs.msg--dot .bubble--dot"));
+
+      /* 레거시(답변자 기록 없음)는 미확인 한 줄로만 그리고 노란 말풍선을 만들지 않습니다. */
+      const unknown = feed.querySelectorAll(".msg--theirs.msg--unknown");
+      assert.strictEqual(unknown.length, 1);
+      assert.strictEqual(unknown[0].querySelector(".msg-name").textContent, "발신자 미확인");
+      assert.ok(unknown[0].querySelector(".bubble--unknown"));
+
+      /* 내 질문의 수신 대상 칩은 target(서버 기록)을 기준으로 붙습니다. */
+      const chips = Array.prototype.map.call(feed.querySelectorAll(".msg--mine .chip"), function (node) {
+        return node.textContent;
+      });
+      assert.deepStrictEqual(chips, ["🤖 Codex에게", "✨ 메타 뮤즈에게", "🥒 피클AI에게", "🔵 닷에게"]);
+      assert.ok(feed.querySelector(".msg--mine .chip--dot"), "닷 대상 칩 색");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 발신자 기록이 없는 레거시 메시지는 노란 말풍선 없이 '발신자 미확인'으로만 그린다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_legacy_done",
+          message: "예전 질문",
+          reply: "예전 답변입니다.",
+          source: "dashboard",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(30),
+          replied_at: isoAgo(29)
+        },
+        {
+          id: "msg_legacy_pending",
+          message: "예전 대기 질문",
+          reply: null,
+          source: "agent-chat",
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(2),
+          replied_at: null
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0, "레거시를 Ryan 노란 말풍선으로 그리면 안 됩니다");
+      assert.strictEqual(list.querySelectorAll(".bubble--mine").length, 0);
+      const unknown = list.querySelectorAll(".msg--theirs.msg--unknown:not(.msg--typing)");
+      assert.strictEqual(unknown.length, 2, "레거시 2건 모두 발신자 미확인");
+      unknown.forEach(function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "발신자 미확인");
+        assert.ok(row.querySelector(".bubble--unknown"));
+      });
+      assert.strictEqual(unknown[0].querySelector(".msg-note").textContent, "예전 질문");
+      assert.strictEqual(unknown[0].querySelector(".bubble").textContent, "예전 답변입니다.");
+      assert.strictEqual(unknown[1].querySelector(".bubble").textContent, "예전 대기 질문");
+      assert.strictEqual(list.querySelectorAll(".msg-target").length, 0, "target 이 없는 레거시에는 대상 배지를 붙이지 않습니다");
+      /* 답변 대기 표시는 레거시가 아니라 예상 응답자(통로 기준)로 그립니다. */
+      assert.ok(list.querySelector(".msg--typing.msg--muse"));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 로그인 세션으로 남긴 글(Codex 등록 모드·WebMCP)은 Ryan 노란 말풍선, codex_key 글만 Codex", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_session_post",
+          message: "세션으로 등록한 글",
+          reply: "세션으로 등록한 글",
+          source: "chatgpt",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(10),
+          replied_at: isoAgo(10)
+        },
+        {
+          id: "msg_codex_post",
+          message: "Codex가 codex_key 로 올린 보고",
+          reply: "Codex가 codex_key 로 올린 보고",
+          source: "chatgpt",
+          sender: "chatgpt",
+          authenticated_source: "chatgpt",
+          auth_kind: "codex_key",
+          target: null,
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(5),
+          replied_at: isoAgo(5)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      const mine = list.querySelectorAll(".msg--mine.msg--ryan");
+      assert.strictEqual(mine.length, 1, "세션 게시 글은 Ryan 발신");
+      assert.strictEqual(mine[0].querySelector(".bubble--mine").textContent, "세션으로 등록한 글");
+      const codex = list.querySelectorAll(".msg--theirs.msg--chatgpt");
+      assert.strictEqual(codex.length, 1, "codex_key 게시 글만 Codex");
+      assert.strictEqual(codex[0].querySelector(".msg-name").textContent, "Codex");
+      assert.strictEqual(codex[0].querySelector(".bubble").textContent, "Codex가 codex_key 로 올린 보고");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 로그인 세션으로 단 답변(replied_by=dashboard, reply_auth_kind=session)도 Ryan 노란 말풍선", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_codex_q",
+          message: "Codex가 물어본 항목",
+          reply: "세션이 직접 단 답변입니다.",
+          source: "chatgpt",
+          sender: "chatgpt",
+          authenticated_source: "chatgpt",
+          auth_kind: "codex_key",
+          target: null,
+          replied_by: "dashboard",
+          reply_auth_kind: "session",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(6),
+          replied_at: isoAgo(5)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      const codex = list.querySelectorAll(".msg--theirs.msg--chatgpt");
+      assert.strictEqual(codex.length, 1, "질문 본문은 Codex 말풍선");
+      const mine = list.querySelectorAll(".msg--mine.msg--ryan");
+      assert.strictEqual(mine.length, 1, "세션 답변은 Ryan 노란 말풍선");
+      assert.strictEqual(mine[0].querySelector(".bubble--mine").textContent, "세션이 직접 단 답변입니다.");
+      assert.strictEqual(list.querySelectorAll(".msg--unknown").length, 0, "세션 답변을 발신자 미확인으로 그리면 안 됩니다");
     } finally {
       env.win.close();
     }
