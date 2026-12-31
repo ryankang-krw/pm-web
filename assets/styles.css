@@ -1080,7 +1080,7 @@ p {
   color: var(--dot-strong);
 }
 
-/* 피클(Sryan) — SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 피클AI 민트와 구분되는 청록(틸) 배경 + 테두리 */
+/* 피클(Sryan) — SRYAN_API_KEY 평소 독립 키: 피클AI 민트와 구분되는 청록(틸) 배경 + 실선 테두리 */
 .bubble--theirs.bubble--sryan {
   background: var(--sryan-soft);
   color: var(--sryan-ink);
@@ -1097,6 +1097,27 @@ p {
 }
 
 .view--dashboard .msg-name--sryan {
+  color: var(--sryan-strong);
+}
+
+/* 피클(Sryan·백업) — SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행):
+ * 평소 피클(Sryan)과 같은 청록 계열에 점선 테두리 + 🛡️ 로 즉시 구분합니다. */
+.bubble--theirs.bubble--sryan_backup {
+  background: var(--sryan-soft);
+  color: var(--sryan-ink);
+  border: 1px dashed var(--sryan-strong);
+  box-shadow: none;
+}
+
+.msg-avatar--sryan_backup {
+  background: var(--sryan-soft);
+}
+
+.msg-name--sryan_backup {
+  color: var(--sryan-strong);
+}
+
+.view--dashboard .msg-name--sryan_backup {
   color: var(--sryan-strong);
 }
 

@@ -59,8 +59,9 @@
       id: String(raw.id || ""),
       message: String(raw.message || ""),
       source: raw.source || "dashboard",
-      /* pm 릴레이 PR #2: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
-       * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템, sryan_backup_key/sryan→피클(Sryan) —
+      /* pm 릴레이 신규 키 계약: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
+       * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템,
+       *  sryan_key/sryan→피클(Sryan), sryan_backup_key→피클(Sryan·백업) —
        *  source 로 발신자를 추정하지 않습니다. 말풍선·대상 배지 규칙은 chat.js) */
       sender: raw.sender || null,
       authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,

@@ -7,15 +7,16 @@
  * 수신 통로(source)를 발신자로 표시하지 않습니다.
  *   - sender / replied_by          : dashboard(Google 세션) · bridge(공용 키) · chatgpt(CODEX_API_KEY)
  *                                    · dot(DOT_API_KEY) · relay(자동 회의 다음 턴)
- *                                    · sryan(SRYAN_BACKUP_API_KEY 예비 백업 키: 피클 창구 대행)
- *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_backup_key
- *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · agent-chat · agent-room)
+ *                                    · sryan(SRYAN_API_KEY: 피클(Sryan) / SRYAN_BACKUP_API_KEY: 피클(Sryan·백업))
+ *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key
+ *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · dashboard-sryan · agent-chat · agent-room)
  *
  * 발신자 표시
  *   - 대시보드 발신(세션) : 오른쪽 노란 말풍선 + "대시보드 발신" 이름표
  *   - Codex              : 왼쪽 에메랄드
  *   - 닷                  : 왼쪽 파랑
- *   - 피클(Sryan)        : 왼쪽 청록(틸) + 테두리 — sryan_backup_key / sender=sryan
+ *   - 피클(Sryan)        : 왼쪽 청록(틸) + 실선 테두리 — sryan_key / (백업 키가 아닌) sender=sryan
+ *   - 피클(Sryan·백업)   : 왼쪽 청록(틸) + 점선 테두리 — sryan_backup_key (피클 창구 대행)
  *   - 공용 릴레이        : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
  *                          (피클AI·메타 뮤즈로 단정하지 않습니다)
  *   - 시스템             : 왼쪽 중립 웜그레이 + 테두리 — relay / sender=relay
@@ -81,8 +82,10 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
     chatgpt: { key: "chatgpt", name: "Codex", avatar: "🤖" },
     dot: { key: "dot", name: "닷", avatar: "🔵" },
-    /* SRYAN_BACKUP_API_KEY 예비 백업 키로 피클 창구를 대행하는 Sryan — 피클AI(🥒 민트)와 다른 아이콘·색 */
+    /* SRYAN_API_KEY: 피클(Sryan) 평소 독립 키 — 피클AI(🥒 민트)와 다른 아이콘·색(청록 + 실선 테두리) */
     sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
+    /* SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 평소 피클(Sryan)과 점선 테두리·🛡️ 로 즉시 구분 */
+    sryan_backup: { key: "sryan_backup", name: "피클(Sryan·백업)", avatar: "🛡️" },
     /* 공용 키(api_key / sender=bridge): 피클·뮤즈가 같은 키를 쓰므로 source 로 발신자를 단정하지 않습니다. */
     bridge: { key: "bridge", name: "공용 릴레이", avatar: "🔗" },
     /* 자동 회의 다음 턴(relay / sender=relay): 서버가 만든 중계문 */
@@ -102,7 +105,10 @@
   /* 이 항목에 답하기를 기대하는 상대(수신 측)를 통로(source)로 추정합니다. 발신자 판정에는 쓰지 않습니다. */
   chat.responderForSource = function (source) {
     if (chat.isChatgptSource(source)) return chat.PARTNERS.chatgpt;
-    return norm(source) === "pickle" ? chat.PARTNERS.pickle : chat.PARTNERS.muse;
+    var key = norm(source);
+    if (key === "pickle") return chat.PARTNERS.pickle;
+    if (key === "sryan" || key === "dashboard-sryan") return chat.PARTNERS.sryan;
+    return chat.PARTNERS.muse;
   };
 
   /* 예전 이름 — 같은 뜻으로 남겨 둡니다. */
@@ -115,10 +121,14 @@
   /*
    * 발신자 필드(sender 또는 replied_by)와 자격 종류(auth_kind 또는 reply_auth_kind)를
    * 실제 말한 주체로 해석합니다.
-   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "bridge" | "relay" | "unknown" | null
+   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
    *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 를 봐도 누가 썼는지
    *     확정할 수 없어 그대로 "공용 릴레이" / "시스템" 으로 표시합니다.
+   *
+   * 피클(Sryan) 구분(pm 신규 키 계약)
+   *   - 피클(Sryan)      : sryan_key, 또는 백업 키가 아닌 sender(replied_by)=sryan
+   *   - 피클(Sryan·백업) : sryan_backup_key (예비 백업 키 — sender 는 sryan 이어도 auth_kind 로 구분)
    */
   chat.actorFor = function (role, kind) {
     var r = norm(role);
@@ -126,9 +136,10 @@
     if (!r && !k) return null;
     if (k === "codex_key" || r === "chatgpt" || r === "codex") return "chatgpt";
     if (k === "dot_key" || r === "dot") return "dot";
-    /* Sryan 예비 백업 키(피클 창구 대행): auth_kind=sryan_backup_key 또는 sender/replied_by=sryan.
-     * source 는 pickle 일 수 있어도 피클AI 와 별개의 말풍선으로 그립니다. */
-    if (k === "sryan_backup_key" || r === "sryan") return "sryan";
+    /* 피클(Sryan·백업): SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행). sender=sryan 과 auth_kind 로 갈립니다. */
+    if (k === "sryan_backup_key") return "sryan_backup";
+    /* 피클(Sryan): 평소 독립 키 sryan_key 또는 (백업 키가 아닌) sender/replied_by=sryan. */
+    if (k === "sryan_key" || r === "sryan") return "sryan";
     if (k === "session" || r === "dashboard") return "dashboard";
     if (k === "api_key" || r === "bridge") return "bridge";
     if (k === "relay" || r === "relay") return "relay";
@@ -140,7 +151,7 @@
     return chat.actorFor(role, kind);
   };
 
-  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | bridge | relay | unknown */
+  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | bridge | relay | unknown */
   chat.senderIdFor = function (pair) {
     if (!pair) return "unknown";
     return chat.resolveActor(pair.sender, pair.authKind) || "unknown";
@@ -171,8 +182,9 @@
     "dashboard-chatgpt": "chatgpt",
     dot: "dot",
     "dashboard-dot": "dot",
-    /* Sryan 예비 백업 키(피클 창구 대행)가 받는 대상 */
-    sryan: "sryan"
+    /* Sryan 평소 독립 통로 sryan 과 대시보드 발신 통로 dashboard-sryan */
+    sryan: "sryan",
+    "dashboard-sryan": "sryan"
   };
 
   chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷", sryan: "피클(Sryan)" };
@@ -217,7 +229,7 @@
   /* 에이전트가 자기 통로로 남기는 source (dashboard-* 는 내가 보낸 질문 통로입니다) */
   chat.isAgentChannel = function (source) {
     var key = norm(source);
-    return key === "pickle" || key === "chatgpt" || key === "chat-gpt" || key === "dot";
+    return key === "pickle" || key === "sryan" || key === "chatgpt" || key === "chat-gpt" || key === "dot";
   };
 
   /*
@@ -321,7 +333,7 @@
 
   /*
    * 왼쪽 말풍선 한 줄.
-   *   spec.author  : "chatgpt" | "dot" | "sryan" | "bridge" | "relay" | "unknown"
+   *   spec.author  : "chatgpt" | "dot" | "sryan" | "sryan_backup" | "bridge" | "relay" | "unknown"
    *   spec.text    : 말풍선 본문
    *   spec.time    : 시각 (없으면 repliedAt || createdAt)
    *   spec.note    : 본문 위 제목 줄 (에이전트 글)

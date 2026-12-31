@@ -81,8 +81,9 @@
       id: String(raw.id || ""),
       message: String(raw.message || ""),
       source: raw.source || "dashboard",
-      /* pm 릴레이 PR #2: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
-       * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템, sryan_backup_key/sryan→피클(Sryan) —
+      /* pm 릴레이 신규 키 계약: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
+       * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템,
+       *  sryan_key/sryan→피클(Sryan), sryan_backup_key→피클(Sryan·백업) —
        *  source 로 발신자를 추정하지 않습니다. 표시 규칙은 chat.js actorFor) */
       sender: raw.sender || null,
       authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,
@@ -145,6 +146,7 @@
     if (targetKey === "muse") return { text: "✨ 메타 뮤즈에게", tone: "muse" };
     if (pair.source === TARGETS.pickle.source) return { text: "🥒 피클AI에게", tone: "pickle" };
     if (pair.source === "pickle") return { text: "🥒 피클AI에게", tone: "pickle" };
+    if (pair.source === "sryan" || pair.source === "dashboard-sryan") return { text: "🌿 피클(Sryan)에게", tone: "sryan" };
     if (PM.chat.isChatgptSource(pair.source)) return { text: "🤖 Codex에게", tone: "chatgpt" };
     if (pair.source === "dot" || pair.source === "dashboard-dot") return { text: "🔵 닷에게", tone: "dot" };
     if (pair.source === "agent-room") return { text: "🤝 회의", tone: "room" };
