@@ -202,8 +202,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-5") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-5 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-6") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-6 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -265,15 +265,37 @@ if (
 } else {
   fail("styles.css 에 읽음 상태 배지 스타일이 없습니다");
 }
-/* 읽음 배지는 pending 전용이 아닙니다 — pending · done · sending · failed 모든 상태의 메시지에 표시합니다. */
+/* 읽음 배지는 pending 전용이 아닙니다 — pending · done · sending · failed 모든 상태의 메시지에 표시합니다.
+ * 서버 read_at/read_by 는 원 지시 수신자의 첫 읽음이므로 원 지시 · 답변 · 회의 중계를 구분합니다. */
 if (
   chatSource.indexOf('pair.status !== "pending"') === -1 &&
   chatSource.indexOf("readReceiptBadge(pair)") !== -1 &&
-  /function relayRow\(pair\)[\s\S]*?readReceiptBadge\(pair\)/.test(chatSource)
+  chatSource.indexOf("\uB2F5\uBCC0 \uC77D\uC74C \uAE30\uB85D \uC5C6\uC74C") !== -1 &&
+  chatSource.indexOf('role === "reply"') !== -1 &&
+  chatSource.indexOf("\uC911\uACC4 \uC77D\uC74C") !== -1 &&
+  /function relayRow\(pair\)[\s\S]*?readReceiptBadge\(pair, "relay"\)/.test(chatSource)
 ) {
-  pass("chat.js: 읽음 배지를 pending 전용 조건 없이 모든 상태의 메시지(중계 줄 포함)에 표시");
+  pass("chat.js: 읽음 배지를 pending 전용 조건 없이 모든 상태의 메시지(중계 줄 포함)에 표시하고 원 지시 · 답변 · 중계를 구분");
 } else {
-  fail("chat.js 읽음 배지가 아직 pending 전용이거나 중계 줄에 없습니다");
+  fail("chat.js 읽음 배지가 아직 pending 전용이거나 원 지시/답변/중계 구분이 없습니다");
+}
+/* 답변 완료 표시(stateLabel)는 읽음(read_at)과 분리: pair.reply && acked → "답변 완료", 미확인 → "답변 도착" */
+if (
+  chatSource.indexOf('pair.acked ? "\uB2F5\uBCC0 \uC644\uB8CC" : "\uB2F5\uBCC0 \uB3C4\uCC29"') !== -1 &&
+  chatSource.indexOf('pair.acked ? "\uC77D\uC74C"') === -1
+) {
+  pass("chat.js: stateLabel 의 답변 완료를 읽음(read_at)과 분리(답변 완료 / 답변 도착)");
+} else {
+  fail("chat.js stateLabel 이 아직 답변 완료를 '읽음'으로 표시합니다");
+}
+/* invalid read_at 은 읽음 기록 없음, 주체 없음은 확인 불가 */
+if (
+  /if \(pair\.readAt && kstParts\(pair\.readAt\)\)/.test(chatSource) &&
+  chatSource.indexOf("\uD655\uC778 \uBD88\uAC00") !== -1
+) {
+  pass("chat.js: invalid read_at 은 읽음 기록 없음, 읽은 주체 없음은 확인 불가로 처리");
+} else {
+  fail("chat.js 에 read_at 파싱/주체 검증이 없습니다");
 }
 /* 대시보드 갱신 때 이미 화면에 있는 항목에도 서버의 read_at/read_by 를 반영합니다. */
 const dashboardSource = fs.readFileSync(path.join(ROOT, "assets/dashboard.js"), "utf8");

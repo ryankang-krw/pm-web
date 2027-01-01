@@ -4229,6 +4229,50 @@ async function test(name, fn) {
       });
       assert.strictEqual(chat.readReceiptState(null), null);
 
+      /* ② 답변 완료 표시(stateLabel)는 읽음(read_at)과 분리: pair.reply && acked → "답변 완료", 미확인 → "답변 도착" */
+      assert.strictEqual(chat.stateLabel({ status: "done", reply: "답", acked: true, readAt: null }), "답변 완료");
+      assert.strictEqual(chat.stateLabel({ status: "done", reply: "답", acked: true }), "답변 완료");
+      assert.strictEqual(chat.stateLabel({ status: "done", reply: "답", acked: false }), "답변 도착");
+      assert.strictEqual(chat.stateLabel({ status: "pending", reply: null, acked: false }), "답변 대기");
+      assert.strictEqual(chat.stateLabel({ status: "sending", reply: null }), "보내는 중");
+      assert.strictEqual(chat.stateLabel({ status: "failed", reply: null }), "전송 실패");
+      assert.notStrictEqual(chat.stateLabel({ status: "done", reply: "답", acked: true }), "읽음", "완료 표시를 읽음으로 쓰지 않습니다");
+
+      /* ③ invalid read_at(NaN 등 파싱 불가 문자열)은 읽음 기록 없음으로 처리 */
+      ["not-a-date", "2027-13-40T99:99:99Z", "abc", ""].forEach(function (bad) {
+        const st = chat.readReceiptState({ status: "done", readAt: bad, readBy: "sryan", readAuthKind: "sryan_key" }, now);
+        assert.strictEqual(st.key, "none", "invalid read_at: " + JSON.stringify(bad));
+        assert.strictEqual(st.text, "읽음 기록 없음", "invalid read_at: " + JSON.stringify(bad));
+      });
+      /* 유효한 read_at 인데 주체가 없거나 알 수 없는 값이면 확인 불가 */
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readBy: "", readAuthKind: "" }, now).text,
+        "읽음 · 확인 불가 · 12:50 (처리 대기)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "done", readAt: "2027-01-01T03:50:00.000Z", readBy: "who-knows", readAuthKind: "odd_kind" }, now).text,
+        "읽음 · 확인 불가 · 12:50"
+      );
+
+      /* ① 답변 말풍선은 원 지시 읽음을 복제하지 않는다 — 별도 답변 읽음 기록 없음 */
+      const replyState = chat.readReceiptState(
+        { status: "done", reply: "답", acked: true, readAt: "2027-01-01T03:50:00.000Z", readBy: "sryan", readAuthKind: "sryan_key" },
+        now,
+        "reply"
+      );
+      assert.strictEqual(replyState.key, "none");
+      assert.strictEqual(replyState.text, "답변 읽음 기록 없음");
+      assert.strictEqual(chat.readReceiptState(null, now, "reply").text, "답변 읽음 기록 없음");
+      /* 회의 중계 줄은 "중계 읽음" 으로 구분 */
+      assert.strictEqual(
+        chat.readReceiptState({ status: "done", readAt: "2027-01-01T03:50:00.000Z", readBy: "bridge", readAuthKind: "api_key" }, now, "relay").text,
+        "중계 읽음 · 공용 릴레이 · 12:50"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "done", readAt: null }, now, "relay").text,
+        "중계 읽음 기록 없음"
+      );
+
       /* 화면 렌더링(에이전트 채팅방 = 전체 피드): 모든 상태·방향의 말풍선에 같은 위치로 배지가 붙는다.
        *   - incoming(theirs): 이름 줄(.msg-name-row)의 이름·수신 배지 뒤
        *   - outgoing(mine) : 메타 줄(.msg-meta-line)의 수신 칩·상태 문구 뒤
@@ -4440,7 +4484,8 @@ async function test(name, fn) {
         chat.readElapsedLabel(readAtLong) + ")";
       const expectedDone = "읽음 · 피클(Sryan) · " + chat.kstShortLabel(readAtDone);
       const expectedOut = "읽음 · 닷 · " + chat.kstShortLabel(readAtOut);
-      const expectedMeeting = "읽음 · 공용 릴레이 · " + chat.kstShortLabel(readAtMeeting);
+      const expectedMeetingRelay = "중계 읽음 · 공용 릴레이 · " + chat.kstShortLabel(readAtMeeting);
+      const REPLY_NONE = "답변 읽음 기록 없음";
 
       env.doc.getElementById("tab-agent").click();
       await wait(120);
@@ -4475,37 +4520,40 @@ async function test(name, fn) {
       assert.strictEqual(mineReceipt.textContent, expectedRecent);
       assert.strictEqual(receiptForBubble("백업 키가 읽고 오래 대기 중인 지시").textContent, expectedLong);
 
-      /* 완료(done) + read_at 있음: 요청·답변 말풍선 모두 같은 형식(처리 대기 없음)으로 표시 */
-      ["이미 완료된 지시", "처리 완료했습니다."].forEach(function (text) {
-        const badge = receiptForBubble(text);
-        assert.ok(badge, "완료 말풍선에도 읽음 배지: " + text);
-        assert.strictEqual(badge.textContent, expectedDone, "완료 항목은 처리 대기 없이 읽음 · 표시명 · 시각: " + text);
-        assert.strictEqual(badge.textContent.indexOf("처리 대기"), -1, "완료 항목에 처리 대기를 붙이지 않습니다");
-        assert.ok(badge.classList.contains("msg-read-receipt--read"));
-      });
+      /* 완료(done) + read_at 있음: 원 지시 말풍선에만 실제 읽음(처리 대기 없음), 답변 말풍선은 답변 읽음 기록 없음 */
+      const doneRequest = receiptForBubble("이미 완료된 지시");
+      assert.ok(doneRequest, "완료 원 지시 말풍선에 읽음 배지가 있어야 합니다");
+      assert.strictEqual(doneRequest.textContent, expectedDone, "완료 원 지시는 처리 대기 없이 읽음 · 표시명 · 시각");
+      assert.strictEqual(doneRequest.textContent.indexOf("처리 대기"), -1, "완료 항목에 처리 대기를 붙이지 않습니다");
+      assert.ok(doneRequest.classList.contains("msg-read-receipt--read"));
+      const doneReply = receiptForBubble("처리 완료했습니다.");
+      assert.ok(doneReply, "완료 답변 말풍선에도 읽음 상태 배지가 있어야 합니다");
+      assert.strictEqual(doneReply.textContent, REPLY_NONE, "답변 말풍선에 원 지시 읽음을 복제하지 않습니다");
+      assert.strictEqual(doneReply.textContent.indexOf("읽음 · "), -1, "답변 말풍선에 읽음 시각·주체를 붙이지 않습니다");
+      assert.ok(doneReply.classList.contains("msg-read-receipt--none"));
 
-      /* 완료(done) + read_at 없음(null·레거시): 가짜 시각·주체 없이 읽음 기록 없음 */
+      /* 완료(done) + read_at 없음(null·레거시): 원 지시는 읽음 기록 없음, 답변은 답변 읽음 기록 없음 */
       [
-        ["읽음 기록 없이 완료된 지시", "읽음 기록이 없는 답변"],
-        ["레거시 완료 지시", "레거시 완료 답변"]
-      ].forEach(function (pair) {
-        pair.forEach(function (text) {
-          const badge = receiptForBubble(text);
-          assert.ok(badge, "완료 말풍선에 읽음 상태 배지가 있어야 합니다: " + text);
-          assert.strictEqual(badge.textContent, "읽음 기록 없음", "완료만으로 읽음을 지어내지 않습니다: " + text);
-          assert.strictEqual(badge.textContent.indexOf("읽음 · "), -1, "가짜 읽음 시각·주체 금지: " + text);
-          assert.ok(badge.classList.contains("msg-read-receipt--none"));
-        });
+        ["읽음 기록 없이 완료된 지시", "읽음 기록 없음"],
+        ["읽음 기록이 없는 답변", REPLY_NONE],
+        ["레거시 완료 지시", "읽음 기록 없음"],
+        ["레거시 완료 답변", REPLY_NONE]
+      ].forEach(function (entry) {
+        const badge = receiptForBubble(entry[0]);
+        assert.ok(badge, "완료 말풍선에 읽음 상태 배지가 있어야 합니다: " + entry[0]);
+        assert.strictEqual(badge.textContent, entry[1], "완료만으로 읽음을 지어내지 않습니다: " + entry[0]);
+        assert.strictEqual(badge.textContent.indexOf("읽음 · "), -1, "가짜 읽음 시각·주체 금지: " + entry[0]);
+        assert.ok(badge.classList.contains("msg-read-receipt--none"));
       });
 
-      /* outgoing 완료: 노란 말풍선은 메타 줄, 닷 답변 말풍선은 이름 줄에 같은 읽음 배지 */
+      /* outgoing 완료: 노란 말풍선은 메타 줄에 실제 읽음, 닷 답변 말풍선은 이름 줄에 답변 읽음 기록 없음 */
       const outMine = rowsForBubble("닷에게 보낸 완료 지시")[0];
       assert.ok(outMine && outMine.classList.contains("msg--mine"));
       assert.strictEqual(outMine.querySelector(".msg-meta-line .msg-read-receipt").textContent, expectedOut);
-      assert.strictEqual(outMine.querySelector(".msg-state").textContent, "읽음", "기존 답변 완료 상태 표시 유지");
+      assert.strictEqual(outMine.querySelector(".msg-state").textContent, "답변 완료", "완료 표시는 읽음이 아니라 답변 완료");
       const outReply = rowsForBubble("닷 답변입니다.")[0];
       assert.ok(outReply && outReply.classList.contains("msg--theirs") && outReply.classList.contains("msg--dot"));
-      assert.strictEqual(outReply.querySelector(".msg-name-row .msg-read-receipt").textContent, expectedOut);
+      assert.strictEqual(outReply.querySelector(".msg-name-row .msg-read-receipt").textContent, REPLY_NONE, "닷 답변 말풍선은 답변 읽음 기록 없음");
       assert.strictEqual(outReply.querySelector(".msg-target").textContent, "→ 대시보드 발신", "기존 답변 수신 배지 유지");
 
       /* 기타 상태(failed · sending)도 같은 위치에 읽음 기록 없음 */
@@ -4518,11 +4566,12 @@ async function test(name, fn) {
       assert.strictEqual(sendingMine.querySelector(".msg-state").textContent, "보내는 중");
       assert.strictEqual(sendingMine.querySelector(".msg-meta-line .msg-read-receipt").textContent, "읽음 기록 없음");
 
-      /* 회의 2턴 이후 중계 줄에도 같은 배지 */
+      /* 회의 2턴 이후 중계 줄은 "중계 읽음 · …", 2턴 답변 말풍선은 답변 읽음 기록 없음 */
       const relayReceipt = list.querySelector(".relay-row .msg-read-receipt");
       assert.ok(relayReceipt, "중계 줄에 읽음 배지가 있어야 합니다");
-      assert.strictEqual(relayReceipt.textContent, expectedMeeting);
-      assert.strictEqual(receiptForBubble("2턴 답변입니다.").textContent, expectedMeeting);
+      assert.strictEqual(relayReceipt.textContent, expectedMeetingRelay);
+      assert.strictEqual(relayReceipt.textContent.indexOf("중계 읽음 · "), 0, "중계 줄은 원 지시 읽음과 구분된 중계 읽음으로 표시");
+      assert.strictEqual(receiptForBubble("2턴 답변입니다.").textContent, REPLY_NONE);
 
       /* 전체 배지: 말풍선마다 1개(총 16개), 금지 문구·잘못된 클래스 없음 */
       const badges = list.querySelectorAll(".msg-read-receipt");
@@ -4530,9 +4579,14 @@ async function test(name, fn) {
       assert.ok(
         Array.prototype.every.call(badges, function (el) {
           const t = el.textContent;
-          return t === "읽음 기록 없음" || t.indexOf("읽음 · ") === 0;
+          return (
+            t === "읽음 기록 없음" ||
+            t === REPLY_NONE ||
+            t.indexOf("읽음 · ") === 0 ||
+            t.indexOf("중계 읽음 · ") === 0
+          );
         }),
-        "배지 문구는 읽음 기록 없음 또는 읽음 · 형식뿐입니다"
+        "배지 문구는 읽음 기록 없음 · 답변 읽음 기록 없음 · 읽음 · · 중계 읽음 · 형식뿐입니다"
       );
       assert.strictEqual(list.querySelector(".msg-read-receipt--unread"), null, "미열람 배지 없음");
       assert.strictEqual(list.querySelector(".msg-read-receipt--unknown"), null, "읽음 미확인 배지 없음");
@@ -4628,19 +4682,23 @@ async function test(name, fn) {
       const sentMine = dashRowsForBubble("서브 피클에게 보내는 지시")[0];
       assert.ok(sentMine && sentMine.classList.contains("msg--mine"));
       assert.strictEqual(sentMine.querySelector(".msg-meta-line .msg-read-receipt").textContent, expectedDone);
-      assert.strictEqual(sentMine.querySelector(".msg-state").textContent, "읽음", "기존 답변 완료 상태 표시 유지");
+      assert.strictEqual(sentMine.querySelector(".msg-state").textContent, "답변 완료", "완료 표시는 읽음이 아니라 답변 완료");
       const sentReply = dashRowsForBubble("처리했습니다.")[0];
       assert.ok(sentReply && sentReply.classList.contains("msg--theirs"));
-      assert.strictEqual(sentReply.querySelector(".msg-name-row .msg-read-receipt").textContent, expectedDone);
+      assert.strictEqual(sentReply.querySelector(".msg-name-row .msg-read-receipt").textContent, "답변 읽음 기록 없음", "답변 말풍선은 답변 읽음 기록 없음");
       assert.strictEqual(sentReply.querySelector(".msg-read-receipt").textContent.indexOf("처리 대기"), -1);
+      assert.strictEqual(sentReply.querySelector(".msg-read-receipt").textContent.indexOf("읽음 · "), -1);
 
-      /* 완료됐지만 read_at 이 없는 항목: 요청·답변 말풍선 모두 읽음 기록 없음(가짜 시각·주체 금지) */
-      ["읽음 기록 없이 완료된 지시", "읽음 기록이 없는 답변"].forEach(function (text) {
-        const rows = dashRowsForBubble(text);
-        assert.strictEqual(rows.length, 1, "대시보드 말풍선 1건: " + text);
+      /* 완료됐지만 read_at 이 없는 항목: 원 지시는 읽음 기록 없음, 답변은 답변 읽음 기록 없음(가짜 시각·주체 금지) */
+      [
+        ["읽음 기록 없이 완료된 지시", "읽음 기록 없음"],
+        ["읽음 기록이 없는 답변", "답변 읽음 기록 없음"]
+      ].forEach(function (entry) {
+        const rows = dashRowsForBubble(entry[0]);
+        assert.strictEqual(rows.length, 1, "대시보드 말풍선 1건: " + entry[0]);
         const receipt = rows[0].querySelector(".msg-read-receipt");
-        assert.ok(receipt, "완료 말풍선에도 읽음 상태 배지: " + text);
-        assert.strictEqual(receipt.textContent, "읽음 기록 없음", "완료만으로 읽음을 지어내지 않습니다");
+        assert.ok(receipt, "완료 말풍선에도 읽음 상태 배지: " + entry[0]);
+        assert.strictEqual(receipt.textContent, entry[1], "완료만으로 읽음을 지어내지 않습니다: " + entry[0]);
         assert.strictEqual(receipt.textContent.indexOf("읽음 · "), -1);
       });
       assert.strictEqual(feed.querySelectorAll(".msg-read-receipt").length, 4, "대시보드 말풍선 4개에 각각 1개");
@@ -4780,9 +4838,165 @@ async function test(name, fn) {
       assert.strictEqual(agentView["공통 대기 기록없음"].text, "읽음 기록 없음");
       assert.strictEqual(agentView["공통 대기 기록없음"].anchor, "name-row", "incoming 배지 위치");
       assert.strictEqual(agentView["공통 완료 읽음"].text, "읽음 · 닷 · " + chat.kstShortLabel(readAtB));
-      assert.strictEqual(agentView["공통 완료 읽음 답변"].text, "읽음 · 닷 · " + chat.kstShortLabel(readAtB));
+      assert.strictEqual(agentView["공통 완료 읽음 답변"].text, "답변 읽음 기록 없음", "답변 말풍선은 원 지시 읽음을 복제하지 않습니다");
       assert.strictEqual(agentView["공통 완료 기록없음"].text, "읽음 기록 없음");
-      assert.strictEqual(agentView["공통 완료 기록없음 답변"].text, "읽음 기록 없음");
+      assert.strictEqual(agentView["공통 완료 기록없음 답변"].text, "답변 읽음 기록 없음");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("읽음 표시: 원 지시·답변·post-only 구분, invalid read_at·주체 없음, 완료+미확인(답변 완료/답변 도착) 처리", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      const readAtToday = new Date(Date.now() - 20 * 60000).toISOString();
+      const readAtYesterday = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+
+      env.server.feed = [
+        {
+          id: "msg_x_post_dot",
+          message: "닷 자체 글 제목",
+          reply: "닷이 스스로 남긴 글",
+          source: "dot",
+          sender: "dot",
+          authenticated_source: "dot",
+          auth_kind: "dot_key",
+          target: "sryan",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          read_at: readAtToday,
+          read_by: "sryan",
+          read_auth_kind: "sryan_key",
+          created_at: isoAgo(25),
+          replied_at: isoAgo(24)
+        },
+        {
+          id: "msg_x_post_none",
+          message: "읽음 기록 없는 자체 글",
+          reply: "읽음 기록 없는 자체 글",
+          source: "dot",
+          sender: "dot",
+          authenticated_source: "dot",
+          auth_kind: "dot_key",
+          target: "sryan",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          read_at: null,
+          read_by: null,
+          read_auth_kind: null,
+          created_at: isoAgo(23),
+          replied_at: isoAgo(23)
+        },
+        {
+          id: "msg_x_invalid_read_at",
+          message: "잘못된 read_at 지시",
+          reply: "잘못된 read_at 답변",
+          source: "dashboard-sryan",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "sryan",
+          replied_by: "sryan",
+          reply_auth_kind: "sryan_key",
+          status: "done",
+          acked: true,
+          read_at: "not-a-date",
+          read_by: "sryan",
+          read_auth_kind: "sryan_key",
+          created_at: isoAgo(22),
+          replied_at: isoAgo(21)
+        },
+        {
+          id: "msg_x_no_actor",
+          message: "주체 없는 읽음 지시",
+          reply: "주체 없는 읽음 답변",
+          source: "sryan",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: "sryan",
+          replied_by: "sryan",
+          reply_auth_kind: "sryan_key",
+          status: "done",
+          acked: true,
+          read_at: readAtYesterday,
+          read_by: null,
+          read_auth_kind: null,
+          created_at: isoAgo(20),
+          replied_at: isoAgo(19)
+        },
+        {
+          id: "msg_x_unacked",
+          message: "아직 확인 전인 완료 지시",
+          reply: "아직 확인 전인 답변",
+          source: "dashboard-sryan",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "sryan",
+          replied_by: "sryan",
+          reply_auth_kind: "sryan_key",
+          status: "done",
+          acked: false,
+          read_at: null,
+          read_by: null,
+          read_auth_kind: null,
+          created_at: isoAgo(18),
+          replied_at: isoAgo(17)
+        }
+      ];
+
+      env.doc.getElementById("tab-agent").click();
+      await wait(120);
+
+      const list = env.doc.getElementById("agent-list");
+      function rowsForBubble(text) {
+        return Array.prototype.filter.call(list.querySelectorAll(".msg"), function (row) {
+          const bubble = row.querySelector(".bubble");
+          return bubble && bubble.textContent === text;
+        });
+      }
+      function receiptForBubble(text) {
+        const rows = rowsForBubble(text);
+        assert.strictEqual(rows.length, 1, "말풍선 1건: " + text + " (실제 " + rows.length + ")");
+        return rows[0].querySelector(".msg-read-receipt");
+      }
+
+      /* post-only(답변 주체 없는 자체 글)는 원 지시와 같은 서버 기록 기준 */
+      assert.strictEqual(
+        receiptForBubble("닷이 스스로 남긴 글").textContent,
+        "읽음 · 피클(Sryan) · " + chat.kstShortLabel(readAtToday)
+      );
+      assert.ok(receiptForBubble("닷이 스스로 남긴 글").classList.contains("msg-read-receipt--read"));
+      assert.strictEqual(receiptForBubble("읽음 기록 없는 자체 글").textContent, "읽음 기록 없음");
+
+      /* invalid read_at: 원 지시는 읽음 기록 없음, 답변은 답변 읽음 기록 없음 */
+      assert.strictEqual(receiptForBubble("잘못된 read_at 지시").textContent, "읽음 기록 없음");
+      assert.strictEqual(receiptForBubble("잘못된 read_at 답변").textContent, "답변 읽음 기록 없음");
+
+      /* 유효한 다른 날짜(MM/DD HH:mm) + 주체 없음 → 확인 불가 */
+      const expectedYesterday = "읽음 · 확인 불가 · " + chat.kstShortLabel(readAtYesterday);
+      assert.ok(/\d{2}\/\d{2} \d{2}:\d{2}$/.test(expectedYesterday), "다른 날짜는 MM/DD HH:mm 포함: " + expectedYesterday);
+      assert.strictEqual(receiptForBubble("주체 없는 읽음 지시").textContent, expectedYesterday);
+      assert.strictEqual(receiptForBubble("주체 없는 읽음 답변").textContent, "답변 읽음 기록 없음");
+
+      /* 완료+미확인(acked false): 상태 문구는 답변 도착, 읽음 배지와 모순 없음 */
+      const unackedMine = rowsForBubble("아직 확인 전인 완료 지시")[0];
+      assert.ok(unackedMine && unackedMine.classList.contains("msg--mine"));
+      assert.strictEqual(unackedMine.querySelector(".msg-state").textContent, "답변 도착", "미확인 답변은 답변 도착 유지");
+      assert.strictEqual(unackedMine.querySelector(".msg-read-receipt").textContent, "읽음 기록 없음");
+      assert.strictEqual(receiptForBubble("아직 확인 전인 답변").textContent, "답변 읽음 기록 없음");
+
+      /* 완료+확인(acked true): 상태 문구는 답변 완료, 읽음 기록이 없어도 모순 없음 */
+      const invalidMine = rowsForBubble("잘못된 read_at 지시")[0];
+      assert.ok(invalidMine && invalidMine.classList.contains("msg--mine"));
+      assert.strictEqual(invalidMine.querySelector(".msg-state").textContent, "답변 완료");
+      assert.strictEqual(invalidMine.querySelector(".msg-read-receipt").textContent, "읽음 기록 없음");
     } finally {
       env.win.close();
     }

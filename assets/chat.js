@@ -285,10 +285,15 @@
     return chat.isAgentPost(pair);
   };
 
+  /*
+   * 답변 도착/완료 표시는 읽음(read_at)과 분리합니다.
+   *   - pair.reply && acked → "답변 완료" (서버 read_at 과 무관 — 읽음 기록 없음 배지와 모순 없음)
+   *   - pair.reply && !acked → "답변 도착"
+   */
   chat.stateLabel = function (pair) {
     if (pair.status === "sending") return "보내는 중";
     if (pair.status === "failed") return "전송 실패";
-    if (pair.reply) return pair.acked ? "읽음" : "답변 도착";
+    if (pair.reply) return pair.acked ? "답변 완료" : "답변 도착";
     return "답변 대기";
   };
 
@@ -313,13 +318,14 @@
     relay: "시스템"
   };
 
+  /* 서버가 인증한 읽은 주체 표시명. 알 수 없는 값·주체 없음은 "확인 불가"로 표시합니다. */
   chat.readByLabel = function (pair) {
     if (!pair) return "";
     var kind = norm(pair.readAuthKind);
     var sender = norm(pair.readBy);
     if (kind && chat.READ_BY_LABELS[kind]) return chat.READ_BY_LABELS[kind];
     if (sender && chat.READ_BY_LABELS[sender]) return chat.READ_BY_LABELS[sender];
-    return pair.readBy || pair.readAuthKind || "확인 불가";
+    return "확인 불가";
   };
 
   /* KST(Asia/Seoul, UTC+9) 기준 연·월·일·시·분. 브라우저 로컬 시간대와 무관하게 계산합니다. */
@@ -372,29 +378,38 @@
 
   /*
    * 모든 상태(pending · done · sending · failed)의 메시지에 붙는 읽음 상태 배지.
-   *   - read_at 있음 → "읽음 · {인증 표시명} · {KST 시각}"
-   *       · 날짜가 오늘(KST)과 다르면 MM/DD HH:mm
-   *       · status === "pending" 이면 뒤에 "(처리 대기)", 읽음 후 오래 대기 중이면 "(처리 대기 · N분 경과)"
-   *   - read_at 없음(null이든 레거시 필드 누락이든 모두) → "읽음 기록 없음"
+   * 서버의 read_at/read_by/read_auth_kind 는 **원 지시 수신자의 첫 읽음**이며 답변 자체 열람을 증명하지 않습니다.
+   * role 로 말풍선 의미를 구분합니다.
+   *   - "request"(기본): 원 지시 말풍선 · post-only 항목 — 서버 기록 그대로
+   *       · read_at 있음 → "읽음 · {인증 표시명} · {KST 시각}" (주체가 없으면 "확인 불가")
+   *         · 날짜가 오늘(KST)과 다르면 MM/DD HH:mm
+   *         · status === "pending" 이면 뒤에 "(처리 대기)", 읽음 후 오래 대기 중이면 "(처리 대기 · N분 경과)"
+   *       · read_at 없음(null·레거시 필드 누락·invalid date 모두) → "읽음 기록 없음"
+   *   - "reply": 답변 말풍선 — 별도 답변 읽음 기록이 없으므로 원 지시 읽음을 복제하지 않고 "답변 읽음 기록 없음"
+   *   - "relay": 자동 회의 2턴 이후 중계 줄 — 중계문 수신자의 읽음 기록 "중계 읽음 · …" / "중계 읽음 기록 없음"
    * 답변 완료(done)는 읽음 기록이 아닙니다. 완료 표시만으로 읽음 시각·주체를 지어내지 않습니다.
    * 읽지 않았다고 단정하는 문구는 절대 쓰지 않습니다(자동 읽음 미지원/미설치 워커도 같은 모양).
    * UI는 읽음 API를 절대 호출하지 않고 서버가 기록한 값만 그립니다.
    */
-  chat.readReceiptState = function (pair, now) {
+  chat.readReceiptState = function (pair, now, role) {
+    if (role === "reply") return { key: "none", text: "답변 읽음 기록 없음" };
     if (!pair) return null;
-    if (pair.readAt) {
-      var text = "읽음 · " + chat.readByLabel(pair) + " · " + chat.kstShortLabel(pair.readAt, now);
+    var relay = role === "relay";
+    var prefix = relay ? "중계 읽음" : "읽음";
+    /* invalid read_at(NaN 등 파싱 불가 문자열)은 읽음 기록 없음으로 처리합니다. */
+    if (pair.readAt && kstParts(pair.readAt)) {
+      var text = prefix + " · " + chat.readByLabel(pair) + " · " + chat.kstShortLabel(pair.readAt, now);
       if (pair.status === "pending") {
         var elapsed = chat.readElapsedLabel(pair.readAt, now);
         text += elapsed ? " (처리 대기 · " + elapsed + ")" : " (처리 대기)";
       }
       return { key: "read", text: text };
     }
-    return { key: "none", text: "읽음 기록 없음" };
+    return { key: "none", text: prefix + " 기록 없음" };
   };
 
-  function readReceiptBadge(pair) {
-    var info = chat.readReceiptState(pair);
+  function readReceiptBadge(pair, role) {
+    var info = chat.readReceiptState(pair, undefined, role);
     if (!info) return null;
     return make("span", "msg-read-receipt msg-read-receipt--" + info.key, info.text);
   }
@@ -452,7 +467,8 @@
     if (pair.status === "sending") state.classList.add("is-sending");
     if (pair.status === "failed") state.classList.add("is-error");
     metaLine.appendChild(state);
-    var receipt = readReceiptBadge(pair);
+    /* 답변 말풍선(isReply)에는 원 지시 읽음을 복제하지 않고 "답변 읽음 기록 없음" 을 붙입니다. */
+    var receipt = isReply ? readReceiptBadge(pair, "reply") : readReceiptBadge(pair);
     if (receipt) metaLine.appendChild(receipt);
     meta.appendChild(metaLine);
     meta.appendChild(make("span", "msg-time", chat.timeLabel(time || pair.createdAt)));
@@ -497,6 +513,7 @@
    *   spec.status  : 회의 상태줄 표시 여부
    *   spec.withTarget : 수신 대상 배지 표시 여부 (기본 true)
    *   spec.replyTarget : true 면 원본 발신자 기준 답변 수신 배지(미확인이면 없음), 아니면 target 기준
+   *   spec.isReply : true 면 답변 말풍선 — 읽음 배지를 "답변 읽음 기록 없음" 으로 표시
    */
   function theirsRow(pair, opts, spec) {
     var author = chat.partnerForId(spec.author);
@@ -514,7 +531,7 @@
       var badge = spec.replyTarget ? replyTargetBadge(pair) : targetBadge(pair);
       if (badge) nameRow.appendChild(badge);
     }
-    var receipt = readReceiptBadge(pair);
+    var receipt = spec.isReply ? readReceiptBadge(pair, "reply") : readReceiptBadge(pair);
     if (receipt) nameRow.appendChild(receipt);
     body.appendChild(nameRow);
 
@@ -556,7 +573,8 @@
       )
     );
     row.appendChild(make("span", "relay-time", chat.timeLabel(pair.createdAt)));
-    var receipt = readReceiptBadge(pair);
+    /* 중계 줄은 원 지시 말풍선과 의미가 다르므로 "중계 읽음 · …" 으로 구분해 표시합니다. */
+    var receipt = readReceiptBadge(pair, "relay");
     if (receipt) row.appendChild(receipt);
     return row;
   }
@@ -646,7 +664,8 @@
               time: pair.repliedAt || pair.createdAt,
               status: meeting,
               withTarget: !hasMessageBubble ? false : true,
-              replyTarget: true
+              replyTarget: true,
+              isReply: true
             })
           );
         }
