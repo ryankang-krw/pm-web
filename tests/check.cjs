@@ -202,8 +202,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-8") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-8 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-9") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-9 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -480,7 +480,7 @@ if (
   dashboardSource.indexOf("idemKey: batchId + \"-\" + key") !== -1 &&
   dashboardSource.indexOf("ctx.api.send(batch.text, item.source, undefined, undefined, item.idemKey)") !== -1 &&
   !/source:\s*["']all["']/.test(dashboardSource) &&
-  /function retryFailed\(\)[\s\S]*?return it\.state === "failed" \|\| it\.state === "unverified";[\s\S]*?runBatchItems\(multiBatch, failedItems\)/.test(dashboardSource) &&
+  /function retryFailed\(\)[\s\S]*?var batch = multiBatch;[\s\S]*?return it\.state === "failed" \|\| it\.state === "unverified";[\s\S]*?runBatchItems\(batch, failedItems/.test(dashboardSource) &&
   appSource.indexOf("payload.idempotency_key = dedupe") !== -1
 ) {
   pass("dashboard.js/app.js: 다중 수신 대상별 독립 fan-out + 대상별 idempotency_key + 실패·미확인 대상만 재시도(가짜 source=all 없음)");
@@ -517,12 +517,14 @@ if (
 if (
   dashboardSource.indexOf("function validateSendResponse(res, item)") !== -1 &&
   dashboardSource.indexOf('typeof res.id !== "string"') !== -1 &&
-  dashboardSource.indexOf('String(res.target) !== String(item.target)') !== -1 &&
+  dashboardSource.indexOf('typeof res.target !== "string" || !res.target.trim()') !== -1 &&
+  dashboardSource.indexOf('res.target !== String(item.target)') !== -1 &&
   dashboardSource.indexOf("응답에 메시지 ID가 없어") !== -1 &&
+  dashboardSource.indexOf("응답에 수신 대상(target)이 없어") !== -1 &&
   dashboardSource.indexOf("응답 대상이 요청 대상과 일치하지 않습니다") !== -1 &&
   dashboardSource.indexOf("item.msgId = res.id") !== -1
 ) {
-  pass("dashboard.js: res.id 없는 2xx · target 불일치 응답은 성공으로 세지 않고 결과 미확인(사유 표시) · 같은 idemKey 재시도 유지");
+  pass("dashboard.js: res.id 없는 2xx · target 누락/불일치는 성공으로 세지 않고 결과 미확인(사유 표시) · 같은 idemKey 재시도 유지");
 } else {
   fail("res.id/target 검증 및 결과 미확인 분류가 없습니다");
 }
@@ -549,6 +551,46 @@ if (pageText.indexOf("비서실 대시보드 전용") !== -1 && pageText.indexOf
   pass("index.html: 다중 발송은 '비서실 대시보드 전용' — 에이전트 채팅방 1회 질문·자동 회의는 기존 유지 명시");
 } else {
   fail("다중 발송 UI 범위(비서실 대시보드 전용 · 에이전트 채팅방 기존 유지) 명시가 없습니다");
+}
+
+/* PR #9 최종 보안 보완 3건: mid-batch 세션 종료 안전 처리 · target 존재+exact 일치 필수 · sessionStorage 실패 경고 */
+if (
+  dashboardSource.indexOf("function isBatchActive(batch, startAccount)") !== -1 &&
+  dashboardSource.indexOf("var batchEpoch = 0;") !== -1 &&
+  dashboardSource.indexOf("batch.epoch !== batchEpoch") !== -1 &&
+  dashboardSource.indexOf("multiBatch !== batch") !== -1 &&
+  /function runBatchItems\(batch, pendingItems, startAccount\)[\s\S]*?isBatchActive\(batch, account\)[\s\S]*?await ctx\.api\.send\(batch\.text, item\.source, undefined, undefined, item\.idemKey\)[\s\S]*?isBatchActive\(batch, account\)/.test(dashboardSource) &&
+  dashboardSource.indexOf("settleAbortedBatch(batch, account)") !== -1 &&
+  dashboardSource.indexOf("if (run && run.aborted)") !== -1
+) {
+  pass("dashboard.js: 매 호출 전·후 isBatchActive(계정+multiBatch identity+epoch) 검증 — 401·로그아웃·계정 변경·기록 지우기 시 남은 발송 중단·in-flight 결과 무시");
+} else {
+  fail("mid-batch 세션 종료 안전 처리(isBatchActive/epoch/abort)가 없습니다");
+}
+if (
+  dashboardSource.indexOf("if (res.target !== String(item.target))") !== -1 &&
+  dashboardSource.indexOf("typeof res.target !== \"string\" || !res.target.trim()") !== -1 &&
+  dashboardSource.indexOf("item.duplicate = !!res.duplicate;") !== -1 &&
+  /function validateSendResponse\(res, item\)[\s\S]*?item\.msgId = res\.id/.test(dashboardSource)
+) {
+  pass("dashboard.js: 다중 응답은 target 존재(비어 있지 않은 문자열)+exact 일치 필수 — duplicate:true 응답도 같은 검증 통과 시에만 성공");
+} else {
+  fail("target 존재/exact 일치 검증이 없습니다");
+}
+const multiWarningEl = doc.getElementById("multi-storage-warning");
+if (
+  multiWarningEl &&
+  multiWarningEl.hidden === true &&
+  multiWarningEl.textContent.indexOf("새로고침") !== -1 &&
+  multiWarningEl.textContent.indexOf("복구") !== -1 &&
+  multiWarningEl.textContent.indexOf("중복 방지") !== -1 &&
+  dashboardSource.indexOf('getElementById("multi-storage-warning")') !== -1 &&
+  dashboardSource.indexOf("function markStorageFailure()") !== -1 &&
+  dashboardSource.indexOf("function probeStorage()") !== -1
+) {
+  pass("index.html/dashboard.js: sessionStorage 쓰기 실패 감지 · 새로고침 복구 불가 경고 문구 표시(전송 전 확인)");
+} else {
+  fail("sessionStorage 쓰기 실패 경고 UI/감지가 없습니다");
 }
 
 console.log("");
