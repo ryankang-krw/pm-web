@@ -292,6 +292,7 @@
    */
   chat.stateLabel = function (pair) {
     if (pair.status === "sending") return "보내는 중";
+    if (pair.status === "unverified") return "결과 미확인";
     if (pair.status === "failed") return "전송 실패";
     if (pair.reply) return pair.acked ? "답변 완료" : "답변 도착";
     return "답변 대기";
@@ -443,6 +444,7 @@
   function mineRow(pair, opts, text, time, isReply) {
     var row = make("div", "msg msg--mine msg--dashboard");
     if (pair.status === "failed") row.classList.add("is-failed");
+    if (pair.status === "unverified") row.classList.add("is-unverified");
 
     var meta = make("div", "msg-meta");
     var metaLine = make("div", "msg-meta-line");
@@ -466,6 +468,7 @@
     var state = make("span", "msg-state", chat.stateLabel(pair));
     if (pair.status === "sending") state.classList.add("is-sending");
     if (pair.status === "failed") state.classList.add("is-error");
+    if (pair.status === "unverified") state.classList.add("is-unverified");
     metaLine.appendChild(state);
     /* 답변 말풍선(isReply)에는 원 지시 읽음을 복제하지 않고 "답변 읽음 기록 없음" 을 붙입니다. */
     var receipt = isReply ? readReceiptBadge(pair, "reply") : readReceiptBadge(pair);

@@ -545,6 +545,7 @@
   function clearTempRecords() {
     try {
       sessionStorage.removeItem("pm.dash.feed.v1");
+      sessionStorage.removeItem("pm.dash.multi.v1");
       sessionStorage.removeItem("pm.agent.feed.v1");
       sessionStorage.removeItem("pm.agent.hiddenBefore.v1");
     } catch (err) {
@@ -825,6 +826,10 @@
     handleApiError: handleApiError,
     isSignedIn: function () {
       return !!state.session;
+    },
+    /* 현재 로그인 계정 식별자(이메일). 다중 발송 batch 저장이 다른 계정으로 재사용되지 않도록 합니다. */
+    accountId: function () {
+      return state.session && state.session.email ? String(state.session.email) : "";
     },
     showGate: function (message) {
       if (els.app) els.app.hidden = true;

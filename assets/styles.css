@@ -935,6 +935,15 @@ p {
   color: #6b5a00;
 }
 
+.msg-state.is-unverified {
+  color: #9a6b00;
+  font-weight: 700;
+}
+
+.msg--mine.is-unverified .bubble {
+  border-color: #d9b65a;
+}
+
 .msg-state.is-error {
   color: var(--danger);
 }
@@ -1669,6 +1678,14 @@ p {
 
 .multi-result-item.is-failed {
   color: var(--danger);
+}
+
+.multi-result-item.is-unverified {
+  color: #9a6b00;
+}
+
+.multi-result-item.is-unverified .multi-result-reason {
+  color: #9a6b00;
 }
 
 .multi-result-item.is-sending {

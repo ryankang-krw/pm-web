@@ -202,8 +202,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-7") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-7 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-8") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-8 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -480,12 +480,75 @@ if (
   dashboardSource.indexOf("idemKey: batchId + \"-\" + key") !== -1 &&
   dashboardSource.indexOf("ctx.api.send(batch.text, item.source, undefined, undefined, item.idemKey)") !== -1 &&
   !/source:\s*["']all["']/.test(dashboardSource) &&
-  /function retryFailed\(\)[\s\S]*?return it\.status === "failed";[\s\S]*?runBatchItems\(multiBatch, failedItems\)/.test(dashboardSource) &&
+  /function retryFailed\(\)[\s\S]*?return it\.state === "failed" \|\| it\.state === "unverified";[\s\S]*?runBatchItems\(multiBatch, failedItems\)/.test(dashboardSource) &&
   appSource.indexOf("payload.idempotency_key = dedupe") !== -1
 ) {
-  pass("dashboard.js/app.js: 다중 수신 대상별 독립 fan-out + 대상별 idempotency_key + 실패 대상만 재시도(가짜 source=all 없음)");
+  pass("dashboard.js/app.js: 다중 수신 대상별 독립 fan-out + 대상별 idempotency_key + 실패·미확인 대상만 재시도(가짜 source=all 없음)");
 } else {
   fail("다중 수신 fan-out/재시도/idempotency 규칙이 없습니다");
+}
+
+/* PR #9 검수 보완 3건: sessionStorage 최소 batch 보존·계정 분리, res.id 검증, refresh race 병합, 전송 중/0명 disabled, 범위 명시 */
+if (
+  dashboardSource.indexOf('var MULTI_KEY = "pm.dash.multi.v1"') !== -1 &&
+  dashboardSource.indexOf("sessionStorage.setItem(") !== -1 &&
+  dashboardSource.indexOf("MULTI_KEY") !== -1 &&
+  dashboardSource.indexOf("function restoreBatch") !== -1 &&
+  dashboardSource.indexOf("raw.account.trim().toLowerCase() !== account") !== -1 &&
+  dashboardSource.indexOf("state = \"unverified\"") !== -1 &&
+  dashboardSource.indexOf("it.state === \"failed\" || it.state === \"unverified\"") !== -1 &&
+  dashboardSource.indexOf("window.confirm(") !== -1 &&
+  dashboardSource.indexOf("function hasUnfinishedItems") !== -1
+) {
+  pass("dashboard.js: 다중 batch sessionStorage 최소 보존 · 계정 식별자 불일치 폐기 · queued/sending→결과 미확인(unverified) · 잔존 실패/미확인 batch 확인(confirm)");
+} else {
+  fail("sessionStorage batch 보존/계정 분리/결과 미확인/잔존 batch 확인 로직이 없습니다");
+}
+if (
+  appSource.indexOf('sessionStorage.removeItem("pm.dash.multi.v1")') !== -1 &&
+  appSource.indexOf("accountId: function ()") !== -1 &&
+  dashboardSource.indexOf("function reset()") !== -1 &&
+  /function reset\(\)[\s\S]*?removeMultiStorage\(\)/.test(dashboardSource)
+) {
+  pass("app.js/dashboard.js: 로그아웃·임시 기록 지우기 시 pm.dash.multi.v1 즉시 삭제 · 계정 식별자(accountId) 노출");
+} else {
+  fail("로그아웃/임시 기록 지우기 시 다중 batch 삭제 또는 계정 식별자 연결이 없습니다");
+}
+if (
+  dashboardSource.indexOf("function validateSendResponse(res, item)") !== -1 &&
+  dashboardSource.indexOf('typeof res.id !== "string"') !== -1 &&
+  dashboardSource.indexOf('String(res.target) !== String(item.target)') !== -1 &&
+  dashboardSource.indexOf("응답에 메시지 ID가 없어") !== -1 &&
+  dashboardSource.indexOf("응답 대상이 요청 대상과 일치하지 않습니다") !== -1 &&
+  dashboardSource.indexOf("item.msgId = res.id") !== -1
+) {
+  pass("dashboard.js: res.id 없는 2xx · target 불일치 응답은 성공으로 세지 않고 결과 미확인(사유 표시) · 같은 idemKey 재시도 유지");
+} else {
+  fail("res.id/target 검증 및 결과 미확인 분류가 없습니다");
+}
+if (
+  dashboardSource.indexOf("function adoptServerEntry(entry, serverId)") !== -1 &&
+  /function adoptServerEntry\(entry, serverId\)[\s\S]*?findOtherById\(serverId, entry\)[\s\S]*?feed = feed\.filter\(function \(item\) \{[\s\S]*?return item !== entry;/.test(dashboardSource) &&
+  dashboardSource.indexOf("if (raw.read_at) pair.readAt = raw.read_at;") !== -1
+) {
+  pass("dashboard.js: refresh() 가 먼저 삽입한 동일 server ID 행으로 optimistic 항목을 병합(중복 행 0) · 서버 read/reply/status 필드 보존");
+} else {
+  fail("refresh() vs optimistic 동일 server ID 병합 로직이 없습니다");
+}
+if (
+  /function setSending\(value\)[\s\S]*?els\.multiAll\.disabled = sending;[\s\S]*?if \(box\) box\.disabled = sending;/.test(dashboardSource) &&
+  dashboardSource.indexOf("function updateSendButton()") !== -1 &&
+  dashboardSource.indexOf("els.send.disabled = sending || noTargets;") !== -1 &&
+  dashboardSource.indexOf("var noTargets = multiMode && selectedMultiKeys().length === 0;") !== -1
+) {
+  pass("dashboard.js: 전송 중 다중 체크박스·ALL·토글·전송 버튼 실제 disabled · 다중 모드 선택 0명이면 전송 버튼 disabled");
+} else {
+  fail("전송 중 checkbox/ALL disabled 또는 0명 전송 버튼 제어가 없습니다");
+}
+if (pageText.indexOf("비서실 대시보드 전용") !== -1 && pageText.indexOf("에이전트 채팅방의 1회 질문") !== -1) {
+  pass("index.html: 다중 발송은 '비서실 대시보드 전용' — 에이전트 채팅방 1회 질문·자동 회의는 기존 유지 명시");
+} else {
+  fail("다중 발송 UI 범위(비서실 대시보드 전용 · 에이전트 채팅방 기존 유지) 명시가 없습니다");
 }
 
 console.log("");
