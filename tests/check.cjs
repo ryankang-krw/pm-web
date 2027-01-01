@@ -202,8 +202,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-4") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-4 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-5") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-5 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -264,6 +264,27 @@ if (
   pass("styles.css: 읽음 상태 배지 스타일(읽음 · 읽음 기록 없음) 정의");
 } else {
   fail("styles.css 에 읽음 상태 배지 스타일이 없습니다");
+}
+/* 읽음 배지는 pending 전용이 아닙니다 — pending · done · sending · failed 모든 상태의 메시지에 표시합니다. */
+if (
+  chatSource.indexOf('pair.status !== "pending"') === -1 &&
+  chatSource.indexOf("readReceiptBadge(pair)") !== -1 &&
+  /function relayRow\(pair\)[\s\S]*?readReceiptBadge\(pair\)/.test(chatSource)
+) {
+  pass("chat.js: 읽음 배지를 pending 전용 조건 없이 모든 상태의 메시지(중계 줄 포함)에 표시");
+} else {
+  fail("chat.js 읽음 배지가 아직 pending 전용이거나 중계 줄에 없습니다");
+}
+/* 대시보드 갱신 때 이미 화면에 있는 항목에도 서버의 read_at/read_by 를 반영합니다. */
+const dashboardSource = fs.readFileSync(path.join(ROOT, "assets/dashboard.js"), "utf8");
+if (
+  dashboardSource.indexOf("if (raw.read_at) pair.readAt = raw.read_at;") !== -1 &&
+  dashboardSource.indexOf("if (raw.read_by) pair.readBy = raw.read_by;") !== -1 &&
+  dashboardSource.indexOf("if (raw.read_auth_kind) pair.readAuthKind = raw.read_auth_kind;") !== -1
+) {
+  pass("dashboard.js: 기존 항목 갱신 때도 서버 read_at/read_by/read_auth_kind 반영(완료 포함)");
+} else {
+  fail("dashboard.js 가 기존 항목의 읽음 기록을 서버 값으로 갱신하지 않습니다");
 }
 /* 부정확한 단정 문구 금지: 자산 어디에도 "미열람"·"읽음 미확인" 문구가 없어야 합니다. */
 const FORBIDDEN_WORDING = ["\uBBF8\uC5F4\uB78C", "\uC77D\uC74C \uBBF8\uD655\uC778"];

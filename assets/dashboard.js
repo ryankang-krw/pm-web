@@ -281,6 +281,11 @@
           if (!pair.sender && raw.sender) pair.sender = raw.sender;
           if (!pair.authKind && raw.auth_kind) pair.authKind = raw.auth_kind;
           if (!pair.target && raw.target) pair.target = raw.target;
+          /* 읽음 기록(read_at/read_by/read_auth_kind)은 서버가 첫 읽음을 고정하므로
+           * 이미 화면에 있는 항목(방금 보낸 pending·완료된 항목)에도 서버 값을 반영합니다. */
+          if (raw.read_at) pair.readAt = raw.read_at;
+          if (raw.read_by) pair.readBy = raw.read_by;
+          if (raw.read_auth_kind) pair.readAuthKind = raw.read_auth_kind;
           if (!pair.reply && raw.reply) {
             pair.reply = raw.reply;
             pair.repliedAt = raw.replied_at || new Date().toISOString();

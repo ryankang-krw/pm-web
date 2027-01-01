@@ -371,22 +371,23 @@
   };
 
   /*
-   * pending 항목의 읽음 상태 배지 — 상태 3종으로만 통일합니다.
-   *   - status !== "pending"(done · sending · failed) → null (기존 완료 표시 유지)
-   *   - read_at && read_by → "읽음 · {인증 표시명} · {KST 시각} (처리 대기)"
+   * 모든 상태(pending · done · sending · failed)의 메시지에 붙는 읽음 상태 배지.
+   *   - read_at 있음 → "읽음 · {인증 표시명} · {KST 시각}"
    *       · 날짜가 오늘(KST)과 다르면 MM/DD HH:mm
-   *       · 읽음 후 오래 대기 중이면 같은 배지 안에 "· N분 경과" 를 덧붙임
+   *       · status === "pending" 이면 뒤에 "(처리 대기)", 읽음 후 오래 대기 중이면 "(처리 대기 · N분 경과)"
    *   - read_at 없음(null이든 레거시 필드 누락이든 모두) → "읽음 기록 없음"
+   * 답변 완료(done)는 읽음 기록이 아닙니다. 완료 표시만으로 읽음 시각·주체를 지어내지 않습니다.
    * 읽지 않았다고 단정하는 문구는 절대 쓰지 않습니다(자동 읽음 미지원/미설치 워커도 같은 모양).
    * UI는 읽음 API를 절대 호출하지 않고 서버가 기록한 값만 그립니다.
    */
   chat.readReceiptState = function (pair, now) {
-    if (!pair || pair.status !== "pending") return null;
-    if (pair.readAt && pair.readBy) {
-      var elapsed = chat.readElapsedLabel(pair.readAt, now);
-      var text =
-        "읽음 · " + chat.readByLabel(pair) + " · " + chat.kstShortLabel(pair.readAt, now) +
-        (elapsed ? " (처리 대기 · " + elapsed + ")" : " (처리 대기)");
+    if (!pair) return null;
+    if (pair.readAt) {
+      var text = "읽음 · " + chat.readByLabel(pair) + " · " + chat.kstShortLabel(pair.readAt, now);
+      if (pair.status === "pending") {
+        var elapsed = chat.readElapsedLabel(pair.readAt, now);
+        text += elapsed ? " (처리 대기 · " + elapsed + ")" : " (처리 대기)";
+      }
       return { key: "read", text: text };
     }
     return { key: "none", text: "읽음 기록 없음" };
@@ -555,6 +556,8 @@
       )
     );
     row.appendChild(make("span", "relay-time", chat.timeLabel(pair.createdAt)));
+    var receipt = readReceiptBadge(pair);
+    if (receipt) row.appendChild(receipt);
     return row;
   }
 
