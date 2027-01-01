@@ -173,9 +173,101 @@
    * PM.taskflow.registerPlan → PM.taskflow.recordStageEvent 경로로 재구성합니다.
    *  - 서버 호출 없음 · synthetic/가짜 stage 합성 없음 · 지시/답변 본문 추정 없음.
    *  - 항목 자신의 id 와 source_message_id 가 일치하는 투영만 소비합니다(다른 작업 상태 오염 방지).
-   *  - 계약 불일치 · 깨진 plan/event · 누락 필드는 건별로 건너뛰고(그 항목은 '미보고'로 남음)
-   *    전체 현황판 렌더를 막지 않습니다.
+   *  - 항목 단위 atomic 검증: 한 항목의 투영은 격리된 후보 상태에서 계획과 모든 이벤트를 먼저 검증·적용해
+   *    보고, 하나라도 잘못된 plan/event · 비배열 steps/events · 다른 항목과의 source/task
+   *    collision(중복/충돌)이면 그 항목 전체를 폐기(미적용)해 '계획/작업 단계 미보고'로 남깁니다.
+   *    부분 적용은 없습니다(정상 항목의 상태만 커밋).
+   *  - 정상 planless(계획 없는 task-level 이벤트) · noop(리듀서가 무시하는 중복/같은 단계/역전 이벤트) ·
+   *    late plan(계획이 뒤늦게 포함된 투영 — 계획을 먼저 등록하고 이벤트를 기록 순서대로 재생)은 그대로 유지합니다.
    */
+  function hasOwnKey(map, key) {
+    return !!map && Object.prototype.hasOwnProperty.call(map, key);
+  }
+
+  /* 이미 커밋된 다른 항목의 task_id / source_message_id 와 충돌(중복)하는지 검사 */
+  function projectionCollides(state, taskId, messageId) {
+    if (!state) return false;
+    if (hasOwnKey(state.plans, taskId)) return true;
+    var tasks = state.events && state.events.tasks ? state.events.tasks : null;
+    if (tasks && hasOwnKey(tasks, taskId)) return true;
+    var planKeys = state.plans ? Object.keys(state.plans) : [];
+    for (var p = 0; p < planKeys.length; p += 1) {
+      var plan = state.plans[planKeys[p]];
+      if (plan && plan.source_message_id === messageId) return true;
+    }
+    var taskKeys = tasks ? Object.keys(tasks) : [];
+    for (var t = 0; t < taskKeys.length; t += 1) {
+      var task = tasks[taskKeys[t]];
+      if (task && task.source_message_id === messageId) return true;
+    }
+    return false;
+  }
+
+  /*
+   * 한 항목의 투영을 후보 상태(state)에 전부 적용해 보고, 전부 유효할 때만 결과를 반환합니다.
+   * 하나라도 거부/충돌/비배열이면 { ok: false } — 호출자가 이 항목을 통째로 폐기(미적용)합니다.
+   */
+  function applyProjectionItem(baseState, projection, taskId, messageId, stats) {
+    var state = baseState;
+    var itemPlans = 0;
+    var itemEvents = 0;
+    /* 다중 source/task collision(다른 항목이 이미 쓴 task_id · source_message_id) → 항목 전체 폐기 */
+    if (projectionCollides(state, taskId, messageId)) return { ok: false };
+    /* 투영의 steps 요약 맵은 plain object(또는 생략)여야 합니다 — 비객체/배열이면 깨진 투영으로 폐기 */
+    if (
+      projection.steps !== undefined &&
+      projection.steps !== null &&
+      !isPlainObject(projection.steps)
+    ) {
+      return { ok: false };
+    }
+    if (projection.plan !== undefined && projection.plan !== null) {
+      var plan = projection.plan;
+      if (
+        !isPlainObject(plan) ||
+        !Array.isArray(plan.steps) ||
+        plan.task_id !== taskId ||
+        plan.source_message_id !== messageId
+      ) {
+        stats.rejectedPlans += 1;
+        return { ok: false };
+      }
+      var planResult = PM.taskflow.registerPlan(state, plan);
+      if (!planResult || !planResult.applied || !planResult.state) {
+        stats.rejectedPlans += 1;
+        return { ok: false };
+      }
+      state = planResult.state;
+      itemPlans = 1;
+    }
+    /* events 는 배열이어야 합니다 — 누락·비배열이면 그 항목 전체를 폐기합니다. */
+    var events = projection.events;
+    if (!Array.isArray(events)) {
+      stats.rejectedEvents += 1;
+      return { ok: false };
+    }
+    for (var i = 0; i < events.length; i += 1) {
+      var ev = events[i];
+      /* 다른 task/source 의 이벤트·비객체는 그 항목 전체를 폐기합니다(부분 적용 금지). */
+      if (
+        !isPlainObject(ev) ||
+        ev.task_id !== taskId ||
+        ev.source_message_id !== messageId
+      ) {
+        stats.rejectedEvents += 1;
+        return { ok: false };
+      }
+      var evResult = PM.taskflow.recordStageEvent(state, ev);
+      if (!evResult || evResult.ok === false || evResult.action === "rejected") {
+        stats.rejectedEvents += 1;
+        return { ok: false };
+      }
+      if (evResult.state) state = evResult.state;
+      if (evResult.applied) itemEvents += 1;
+    }
+    return { ok: true, state: state, plans: itemPlans, events: itemEvents };
+  }
+
   function buildFlowStateFromFeed(rawItems) {
     var stats = {
       items: 0,
@@ -199,6 +291,7 @@
         !isPlainObject(projection) ||
         projection.contract !== TASKFLOW_CONTRACT ||
         typeof projection.task_id !== "string" ||
+        !projection.task_id ||
         typeof item.id !== "string" ||
         !item.id ||
         projection.source_message_id !== item.id
@@ -209,42 +302,14 @@
       var taskId = projection.task_id;
       var messageId = item.id;
       try {
-        if (projection.plan !== undefined && projection.plan !== null) {
-          var plan = projection.plan;
-          if (
-            !isPlainObject(plan) ||
-            plan.task_id !== taskId ||
-            plan.source_message_id !== messageId
-          ) {
-            stats.rejectedPlans += 1;
-          } else {
-            var planResult = PM.taskflow.registerPlan(state, plan);
-            if (planResult && planResult.applied && planResult.state) {
-              state = planResult.state;
-              stats.plans += 1;
-            } else {
-              stats.rejectedPlans += 1;
-            }
-          }
+        var applied = applyProjectionItem(state, projection, taskId, messageId, stats);
+        if (!applied || !applied.ok) {
+          stats.skippedItems += 1;
+          return;
         }
-        if (Array.isArray(projection.events)) {
-          for (var i = 0; i < projection.events.length; i += 1) {
-            var ev = projection.events[i];
-            /* 다른 task/source 의 이벤트로 이 항목의 상태를 오염시키지 않습니다. */
-            if (
-              !isPlainObject(ev) ||
-              ev.task_id !== taskId ||
-              ev.source_message_id !== messageId
-            ) {
-              stats.rejectedEvents += 1;
-              continue;
-            }
-            var evResult = PM.taskflow.recordStageEvent(state, ev);
-            if (evResult && evResult.state) state = evResult.state;
-            if (evResult && evResult.applied) stats.events += 1;
-            else stats.rejectedEvents += 1;
-          }
-        }
+        state = applied.state;
+        stats.plans += applied.plans;
+        stats.events += applied.events;
       } catch (ignored) {
         stats.skippedItems += 1;
       }

@@ -1,0 +1,307 @@
+{
+  "source": {
+    "repo": "pm",
+    "commit": "4fa7f1582de518ad72ada89ada9c393ed4b45381",
+    "app": "server/app.py _taskflow_projection",
+    "contract": "pm-web/taskflow/1",
+    "generator": "local fastapi TestClient (synthetic data only, no network)"
+  },
+  "scenarios": {
+    "terminal_plan": {
+      "item_id": "msg_bee867a24b3c4bdaa420",
+      "task_id": "task-fixture-terminal",
+      "actions": {
+        "plan_step1": "recorded",
+        "step1_done": "recorded",
+        "step2_start": "recorded",
+        "step2_done": "recorded",
+        "task_review": "recorded",
+        "task_done": "recorded",
+        "after_terminal_noop": "noop-terminal"
+      },
+      "taskflow": {
+        "contract": "pm-web/taskflow/1",
+        "task_id": "task-fixture-terminal",
+        "source_message_id": "msg_bee867a24b3c4bdaa420",
+        "revision": 6,
+        "plan": {
+          "task_id": "task-fixture-terminal",
+          "source_message_id": "msg_bee867a24b3c4bdaa420",
+          "steps": [
+            {
+              "order": 1,
+              "label": "원인 확인",
+              "assignee": "닷"
+            },
+            {
+              "order": 2,
+              "label": "수정 반영",
+              "assignee": "닷"
+            }
+          ]
+        },
+        "events": [
+          {
+            "task_id": "task-fixture-terminal",
+            "stage": "진행",
+            "source_message_id": "msg_bee867a24b3c4bdaa420",
+            "updated_at": "2027-01-01T05:00:00.000Z",
+            "reason": "1단계 착수",
+            "step_order": 1,
+            "idempotency_key": "fx-term-1"
+          },
+          {
+            "task_id": "task-fixture-terminal",
+            "stage": "완료",
+            "source_message_id": "msg_bee867a24b3c4bdaa420",
+            "updated_at": "2027-01-01T05:20:00.000Z",
+            "reason": "1단계 완료",
+            "step_order": 1,
+            "idempotency_key": "fx-term-2"
+          },
+          {
+            "task_id": "task-fixture-terminal",
+            "stage": "진행",
+            "source_message_id": "msg_bee867a24b3c4bdaa420",
+            "updated_at": "2027-01-01T05:30:00.000Z",
+            "reason": "2단계 착수",
+            "step_order": 2,
+            "idempotency_key": "fx-term-3"
+          },
+          {
+            "task_id": "task-fixture-terminal",
+            "stage": "완료",
+            "source_message_id": "msg_bee867a24b3c4bdaa420",
+            "updated_at": "2027-01-01T05:35:00.000Z",
+            "reason": "2단계 완료",
+            "step_order": 2,
+            "idempotency_key": "fx-term-4"
+          },
+          {
+            "task_id": "task-fixture-terminal",
+            "stage": "검수",
+            "source_message_id": "msg_bee867a24b3c4bdaa420",
+            "updated_at": "2027-01-01T05:40:00.000Z",
+            "reason": "전체 검수",
+            "step_order": null,
+            "idempotency_key": "fx-term-5"
+          },
+          {
+            "task_id": "task-fixture-terminal",
+            "stage": "완료",
+            "source_message_id": "msg_bee867a24b3c4bdaa420",
+            "updated_at": "2027-01-01T05:50:00.000Z",
+            "reason": "전체 마무리",
+            "step_order": null,
+            "idempotency_key": "fx-term-6"
+          }
+        ],
+        "stage": "완료",
+        "steps": {
+          "1": {
+            "step_order": 1,
+            "stage": "완료",
+            "reason": "1단계 완료",
+            "updated_at": "2027-01-01T05:20:00.000Z",
+            "updated_kst": "2027-01-01 14:20 KST",
+            "event_source_message_id": "msg_bee867a24b3c4bdaa420",
+            "first_recorded_at": "2027-01-01T05:00:00.000Z",
+            "terminal": true,
+            "recorded_by": "dot",
+            "recorded_auth_kind": "dot_key"
+          },
+          "2": {
+            "step_order": 2,
+            "stage": "완료",
+            "reason": "2단계 완료",
+            "updated_at": "2027-01-01T05:35:00.000Z",
+            "updated_kst": "2027-01-01 14:35 KST",
+            "event_source_message_id": "msg_bee867a24b3c4bdaa420",
+            "first_recorded_at": "2027-01-01T05:30:00.000Z",
+            "terminal": true,
+            "recorded_by": "dot",
+            "recorded_auth_kind": "dot_key"
+          }
+        },
+        "updated_at": "2027-01-01T05:50:00.000Z",
+        "updated_kst": "2027-01-01 14:50 KST",
+        "task_completed": true
+      }
+    },
+    "planless": {
+      "item_id": "msg_1c0282db535c4599b78d",
+      "task_id": "task-fixture-planless",
+      "actions": {
+        "received": "recorded",
+        "progress": "recorded"
+      },
+      "taskflow": {
+        "contract": "pm-web/taskflow/1",
+        "task_id": "task-fixture-planless",
+        "source_message_id": "msg_1c0282db535c4599b78d",
+        "revision": 2,
+        "plan": null,
+        "events": [
+          {
+            "task_id": "task-fixture-planless",
+            "stage": "접수",
+            "source_message_id": "msg_1c0282db535c4599b78d",
+            "updated_at": "2027-01-01T05:10:00.000Z",
+            "reason": "지시 접수",
+            "step_order": null,
+            "idempotency_key": "fx-pl-1"
+          },
+          {
+            "task_id": "task-fixture-planless",
+            "stage": "진행",
+            "source_message_id": "msg_1c0282db535c4599b78d",
+            "updated_at": "2027-01-01T05:30:00.000Z",
+            "reason": "작업 착수",
+            "step_order": null,
+            "idempotency_key": "fx-pl-2"
+          }
+        ],
+        "stage": "진행",
+        "steps": {},
+        "updated_at": "2027-01-01T05:30:00.000Z",
+        "updated_kst": "2027-01-01 14:30 KST",
+        "task_completed": false
+      }
+    },
+    "late_plan": {
+      "item_id": "msg_ce338f1ee45142c99237",
+      "task_id": "task-fixture-lateplan",
+      "actions": {
+        "start_no_plan": "recorded",
+        "late_plan": "plan-updated",
+        "step1_start": "recorded",
+        "step1_done": "recorded"
+      },
+      "taskflow": {
+        "contract": "pm-web/taskflow/1",
+        "task_id": "task-fixture-lateplan",
+        "source_message_id": "msg_ce338f1ee45142c99237",
+        "revision": 4,
+        "plan": {
+          "task_id": "task-fixture-lateplan",
+          "source_message_id": "msg_ce338f1ee45142c99237",
+          "steps": [
+            {
+              "order": 1,
+              "label": "범위 확인",
+              "assignee": "뮤즈"
+            },
+            {
+              "order": 2,
+              "label": "수정 반영",
+              "assignee": "닷"
+            }
+          ]
+        },
+        "events": [
+          {
+            "task_id": "task-fixture-lateplan",
+            "stage": "진행",
+            "source_message_id": "msg_ce338f1ee45142c99237",
+            "updated_at": "2027-01-01T05:15:00.000Z",
+            "reason": "계획 없이 착수",
+            "step_order": null,
+            "idempotency_key": "fx-lp-1"
+          },
+          {
+            "task_id": "task-fixture-lateplan",
+            "stage": "진행",
+            "source_message_id": "msg_ce338f1ee45142c99237",
+            "updated_at": "2027-01-01T05:25:00.000Z",
+            "reason": "범위 확인 착수",
+            "step_order": 1,
+            "idempotency_key": "fx-lp-3"
+          },
+          {
+            "task_id": "task-fixture-lateplan",
+            "stage": "완료",
+            "source_message_id": "msg_ce338f1ee45142c99237",
+            "updated_at": "2027-01-01T05:35:00.000Z",
+            "reason": "범위 확인 완료",
+            "step_order": 1,
+            "idempotency_key": "fx-lp-4"
+          }
+        ],
+        "stage": "진행",
+        "steps": {
+          "1": {
+            "step_order": 1,
+            "stage": "완료",
+            "reason": "범위 확인 완료",
+            "updated_at": "2027-01-01T05:35:00.000Z",
+            "updated_kst": "2027-01-01 14:35 KST",
+            "event_source_message_id": "msg_ce338f1ee45142c99237",
+            "first_recorded_at": "2027-01-01T05:25:00.000Z",
+            "terminal": true,
+            "recorded_by": "dot",
+            "recorded_auth_kind": "dot_key"
+          }
+        },
+        "updated_at": "2027-01-01T05:35:00.000Z",
+        "updated_kst": "2027-01-01 14:35 KST",
+        "task_completed": false
+      }
+    },
+    "noop": {
+      "item_id": "msg_a1c060f143384895af65",
+      "task_id": "task-fixture-noop",
+      "actions": {
+        "start": "recorded",
+        "same_stage": "noop-same-stage",
+        "stale": "noop-stale",
+        "duplicate": "duplicate"
+      },
+      "taskflow": {
+        "contract": "pm-web/taskflow/1",
+        "task_id": "task-fixture-noop",
+        "source_message_id": "msg_a1c060f143384895af65",
+        "revision": 1,
+        "plan": {
+          "task_id": "task-fixture-noop",
+          "source_message_id": "msg_a1c060f143384895af65",
+          "steps": [
+            {
+              "order": 1,
+              "label": "검수",
+              "assignee": "뮤즈"
+            }
+          ]
+        },
+        "events": [
+          {
+            "task_id": "task-fixture-noop",
+            "stage": "진행",
+            "source_message_id": "msg_a1c060f143384895af65",
+            "updated_at": "2027-01-01T05:00:00.000Z",
+            "reason": "검수 착수",
+            "step_order": 1,
+            "idempotency_key": "fx-np-1"
+          }
+        ],
+        "stage": null,
+        "steps": {
+          "1": {
+            "step_order": 1,
+            "stage": "진행",
+            "reason": "검수 착수",
+            "updated_at": "2027-01-01T05:00:00.000Z",
+            "updated_kst": "2027-01-01 14:00 KST",
+            "event_source_message_id": "msg_a1c060f143384895af65",
+            "first_recorded_at": "2027-01-01T05:00:00.000Z",
+            "terminal": false,
+            "recorded_by": "dot",
+            "recorded_auth_kind": "dot_key"
+          }
+        },
+        "updated_at": "2027-01-01T05:00:00.000Z",
+        "updated_kst": "2027-01-01 14:00 KST",
+        "task_completed": false
+      }
+    }
+  }
+}

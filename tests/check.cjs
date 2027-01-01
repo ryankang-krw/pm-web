@@ -213,8 +213,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-16") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-16 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-17") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-17 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -372,6 +372,39 @@ if (
   pass("taskboard.js: feed 항목의 taskflow 투영(contract pm-web/taskflow/1)을 PM.taskflow.registerPlan → recordStageEvent 로 실제 재구성(누락/깨진 투영은 건별 skip · 기존 setFlowState 유지)");
 } else {
   fail("taskboard.js 에 feed taskflow 투영의 실제 registerPlan/recordStageEvent 연결이 없습니다");
+}
+/* 항목 단위 atomic 검증: 격리 후보 상태에서 전부 검증 후 성공 항목만 커밋(부분 적용 금지 · collision 폐기) */
+if (
+  taskboardSource.indexOf("function applyProjectionItem") !== -1 &&
+  taskboardSource.indexOf("function projectionCollides") !== -1 &&
+  taskboardSource.indexOf("isPlainObject(projection.steps)") !== -1 &&
+  taskboardSource.indexOf("!Array.isArray(events)") !== -1 &&
+  taskboardSource.indexOf("if (projectionCollides(state, taskId, messageId)) return { ok: false }") !== -1 &&
+  taskboardSource.indexOf("applyProjectionItem(state, projection, taskId, messageId, stats)") !== -1
+) {
+  pass("taskboard.js: buildFlowStateFromFeed 항목 단위 atomic 검증(잘못된 plan/event · 비배열 steps/events · source/task collision 이면 해당 항목 전체 폐기 · 부분 적용 없음)");
+} else {
+  fail("taskboard.js 에 buildFlowStateFromFeed 항목 단위 atomic 검증이 없습니다");
+}
+/* backend 4fa7f158 실제 _taskflow_projection fixture(로컬 TestClient 합성 데이터) 검증 자산 */
+const projectionFixturePath = path.join(ROOT, "tests/fixtures/taskflow-projection-4fa7f158.json");
+if (fs.existsSync(projectionFixturePath)) {
+  const projectionFixture = JSON.parse(fs.readFileSync(projectionFixturePath, "utf8"));
+  const scenarioKeys = Object.keys(projectionFixture.scenarios || {}).sort();
+  if (
+    projectionFixture.source &&
+    projectionFixture.source.commit === "4fa7f1582de518ad72ada89ada9c393ed4b45381" &&
+    projectionFixture.source.contract === "pm-web/taskflow/1" &&
+    JSON.stringify(scenarioKeys) === JSON.stringify(["late_plan", "noop", "planless", "terminal_plan"]) &&
+    projectionFixture.scenarios.terminal_plan.taskflow.task_completed === true &&
+    projectionFixture.scenarios.terminal_plan.taskflow.stage === "완료"
+  ) {
+    pass("tests/fixtures/taskflow-projection-4fa7f158.json: backend 4fa7f158 실제 projection fixture(terminal_plan/planless/late_plan/noop) 포함");
+  } else {
+    fail("backend projection fixture 내용이 기대와 다릅니다: " + JSON.stringify(projectionFixture.source));
+  }
+} else {
+  fail("backend 4fa7f158 projection fixture 파일이 없습니다: " + projectionFixturePath);
 }
 if (
   !/진행률\s*[:=]?\s*%|%\s*[)（]?\s*(진행|완료)/.test(taskboardSource) &&
