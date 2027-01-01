@@ -213,8 +213,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-15") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-15 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-16") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-16 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -356,6 +356,22 @@ if (
   pass("taskflow.js: 실제 업무 flow 모델(계획 단계 순서·label·담당 · 명시 단계 이벤트 연결 · 계획/작업 단계 미보고 · 상태 이벤트 도식 자리 · 본문 추정 없음)");
 } else {
   fail("taskflow.js 실제 업무 flow 모델/뷰 정의가 빠졌습니다");
+}
+/* feed taskflow 투영 실소비: item.taskflow(계약 pm-web/taskflow/1) → PM.taskflow.registerPlan/recordStageEvent */
+if (
+  taskboardSource.indexOf('TASKFLOW_CONTRACT = "pm-web/taskflow/1"') !== -1 &&
+  taskboardSource.indexOf("function buildFlowStateFromFeed") !== -1 &&
+  taskboardSource.indexOf("item.taskflow") !== -1 &&
+  taskboardSource.indexOf("PM.taskflow.registerPlan(state, plan)") !== -1 &&
+  taskboardSource.indexOf("PM.taskflow.recordStageEvent(state, ev)") !== -1 &&
+  taskboardSource.indexOf("buildFlowStateFromFeed(parsed.items)") !== -1 &&
+  taskboardSource.indexOf("taskflow: raw.taskflow === undefined ? null : raw.taskflow") !== -1 &&
+  taskboardSource.indexOf("getFlowIngestStats") !== -1 &&
+  taskboardSource.indexOf("board.setFlowState") !== -1
+) {
+  pass("taskboard.js: feed 항목의 taskflow 투영(contract pm-web/taskflow/1)을 PM.taskflow.registerPlan → recordStageEvent 로 실제 재구성(누락/깨진 투영은 건별 skip · 기존 setFlowState 유지)");
+} else {
+  fail("taskboard.js 에 feed taskflow 투영의 실제 registerPlan/recordStageEvent 연결이 없습니다");
 }
 if (
   !/진행률\s*[:=]?\s*%|%\s*[)（]?\s*(진행|완료)/.test(taskboardSource) &&

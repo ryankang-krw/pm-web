@@ -13,6 +13,9 @@
  *  - 데이터: GET /api/agent-chat/feed?limit=200 한 번의 읽기 응답만 사용. 탭을 열 때 1회,
  *    '새로고침' 버튼으로 1회. 자동 데이터 폴링 없음(경과·stale 표시용 UI 전용 시계만).
  *    새 API · 서버/Render/키/기록 변경 · 모델 호출 없음.
+ *  - feed 항목의 `taskflow` 투영(pm PR #7 계약 `pm-web/taskflow/1`)을 실제 reducer 로 소비:
+ *    `PM.taskflow.registerPlan` → 각 이벤트 `PM.taskflow.recordStageEvent` 순서로 재구성한 상태로
+ *    작업 flow 를 렌더합니다. 투영이 없거나 깨진 항목은 합성하지 않고 '미보고'로 남깁니다.
  *  - 표시 원칙(서버 feed에 실제로 기록된 필드만): '답변 완료'는 실제 reply(공백 아닌 문자열)가 있는 항목만,
  *    status=done 이지만 reply 가 없는 항목은 '종료 기록만 있음(답변 없음)'. 읽음은 read_at 유무로만 구분.
  *    ACK 는 별도 작은 배지. 응답 완료율은 답변 대상만 분모로 하고 조회 전체는 별도 표기.
@@ -158,6 +161,97 @@
     return flowState;
   }
 
+  var TASKFLOW_CONTRACT = "pm-web/taskflow/1";
+  var lastFlowIngest = null;
+
+  function isPlainObject(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  /*
+   * feed 항목의 `taskflow` 투영(pm PR #7 계약 contract="pm-web/taskflow/1")을 실제
+   * PM.taskflow.registerPlan → PM.taskflow.recordStageEvent 경로로 재구성합니다.
+   *  - 서버 호출 없음 · synthetic/가짜 stage 합성 없음 · 지시/답변 본문 추정 없음.
+   *  - 항목 자신의 id 와 source_message_id 가 일치하는 투영만 소비합니다(다른 작업 상태 오염 방지).
+   *  - 계약 불일치 · 깨진 plan/event · 누락 필드는 건별로 건너뛰고(그 항목은 '미보고'로 남음)
+   *    전체 현황판 렌더를 막지 않습니다.
+   */
+  function buildFlowStateFromFeed(rawItems) {
+    var stats = {
+      items: 0,
+      plans: 0,
+      events: 0,
+      skippedItems: 0,
+      rejectedPlans: 0,
+      rejectedEvents: 0
+    };
+    if (!PM.taskflow || typeof PM.taskflow.createFlowState !== "function") {
+      return { state: null, stats: stats };
+    }
+    var state = PM.taskflow.createFlowState();
+    if (!Array.isArray(rawItems)) return { state: state, stats: stats };
+    rawItems.forEach(function (item) {
+      if (!isPlainObject(item)) return;
+      var projection = item.taskflow;
+      if (projection === undefined || projection === null) return;
+      stats.items += 1;
+      if (
+        !isPlainObject(projection) ||
+        projection.contract !== TASKFLOW_CONTRACT ||
+        typeof projection.task_id !== "string" ||
+        typeof item.id !== "string" ||
+        !item.id ||
+        projection.source_message_id !== item.id
+      ) {
+        stats.skippedItems += 1;
+        return;
+      }
+      var taskId = projection.task_id;
+      var messageId = item.id;
+      try {
+        if (projection.plan !== undefined && projection.plan !== null) {
+          var plan = projection.plan;
+          if (
+            !isPlainObject(plan) ||
+            plan.task_id !== taskId ||
+            plan.source_message_id !== messageId
+          ) {
+            stats.rejectedPlans += 1;
+          } else {
+            var planResult = PM.taskflow.registerPlan(state, plan);
+            if (planResult && planResult.applied && planResult.state) {
+              state = planResult.state;
+              stats.plans += 1;
+            } else {
+              stats.rejectedPlans += 1;
+            }
+          }
+        }
+        if (Array.isArray(projection.events)) {
+          for (var i = 0; i < projection.events.length; i += 1) {
+            var ev = projection.events[i];
+            /* 다른 task/source 의 이벤트로 이 항목의 상태를 오염시키지 않습니다. */
+            if (
+              !isPlainObject(ev) ||
+              ev.task_id !== taskId ||
+              ev.source_message_id !== messageId
+            ) {
+              stats.rejectedEvents += 1;
+              continue;
+            }
+            var evResult = PM.taskflow.recordStageEvent(state, ev);
+            if (evResult && evResult.state) state = evResult.state;
+            if (evResult && evResult.applied) stats.events += 1;
+            else stats.rejectedEvents += 1;
+          }
+        }
+      } catch (ignored) {
+        stats.skippedItems += 1;
+      }
+    });
+    return { state: state, stats: stats };
+  }
+
   /* ------------------------------------------------------------ 데이터 정규화 */
 
   function parseTime(value) {
@@ -197,7 +291,8 @@
       meetingId: raw.meeting_id || raw.meetingId || null,
       topic: typeof raw.topic === "string" && raw.topic ? raw.topic : null,
       turnIndex: turnIndex,
-      maxTurns: maxTurns
+      maxTurns: maxTurns,
+      taskflow: raw.taskflow === undefined ? null : raw.taskflow
     };
   }
 
@@ -1228,6 +1323,11 @@
         return;
       }
       items = parsed.items;
+      if (PM.taskflow) {
+        var ingested = buildFlowStateFromFeed(parsed.items);
+        flowState = ingested.state;
+        lastFlowIngest = ingested.stats;
+      }
       lastFetchedAt = nowMs();
       serverGeneratedAt = parsed.generatedAt;
       loadError = null;
@@ -1282,6 +1382,7 @@
     filterOpen = false;
     recordOpen = false;
     lastTrigger = null;
+    lastFlowIngest = null;
     flowState = PM.taskflow ? PM.taskflow.createFlowState() : null;
     requestSeq += 1; /* 진행 중이던 응답 무시 */
     if (els.refresh) {
@@ -1398,6 +1499,9 @@
   board.getFlowState = function () {
     return ensureFlowState();
   };
+  board.getFlowIngestStats = function () {
+    return lastFlowIngest;
+  };
   /* 향후 backend 단계 보고가 붙으면 이 자리에 명시 flow 상태를 연결합니다(현재는 빈 상태 = 미보고). */
   board.setFlowState = function (state) {
     flowState = state;
@@ -1416,6 +1520,7 @@
     workStateInfo: workStateInfo,
     workStateFor: workStateFor,
     parseFeedData: parseFeedData,
+    buildFlowStateFromFeed: buildFlowStateFromFeed,
     hasRead: hasRead,
     needsAttention: needsAttention,
     waitMs: waitMs,

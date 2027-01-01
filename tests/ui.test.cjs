@@ -8721,6 +8721,414 @@ async function test(name, fn) {
     }
   });
 
+  await test("작업 현황판 feed taskflow 실연동: item.taskflow → registerPlan/recordStageEvent 재구성 · 단계별 상태/KST/근거 · 단계 완료≠전체 완료 · 새로고침 재구성", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const itemId = "msg_feed_flow_a000000001";
+      const taskflow = {
+        contract: "pm-web/taskflow/1",
+        task_id: "task-feed-1",
+        source_message_id: itemId,
+        revision: 2,
+        plan: {
+          task_id: "task-feed-1",
+          source_message_id: itemId,
+          steps: [
+            { order: 1, label: "원인 확인", assignee: "닷" },
+            { order: 2, label: "수정 반영", assignee: "닷" },
+            { order: 3, label: "재검증", assignee: "뮤즈" }
+          ]
+        },
+        events: [
+          {
+            task_id: "task-feed-1",
+            stage: "진행",
+            source_message_id: itemId,
+            updated_at: "2027-01-01T05:00:00.000Z",
+            reason: "1단계 착수",
+            step_order: 1,
+            idempotency_key: "feed-1"
+          },
+          {
+            task_id: "task-feed-1",
+            stage: "완료",
+            source_message_id: itemId,
+            updated_at: "2027-01-01T05:20:00.000Z",
+            reason: "1단계 완료",
+            step_order: 1,
+            idempotency_key: "feed-2"
+          }
+        ],
+        stage: null,
+        steps: {
+          "1": {
+            step_order: 1,
+            stage: "완료",
+            updated_at: "2027-01-01T05:20:00.000Z",
+            updated_kst: "2027-01-01 14:20 KST",
+            reason: "1단계 완료",
+            terminal: true,
+            event_source_message_id: itemId
+          }
+        },
+        updated_at: "2027-01-01T05:20:00.000Z",
+        updated_kst: "2027-01-01 14:20 KST",
+        task_completed: false
+      };
+      env.server.feed = [
+        boardFeedItem({
+          id: itemId,
+          message: "피드 taskflow 실연동 항목",
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(30),
+          taskflow: taskflow
+        })
+      ];
+      await openBoard(env);
+
+      const board = win.PM.taskboard;
+      const stats = board.getFlowIngestStats();
+      assert.strictEqual(JSON.stringify(stats), JSON.stringify({ items: 1, plans: 1, events: 2, skippedItems: 0, rejectedPlans: 0, rejectedEvents: 0 }), "투영 1건: plan 1 · event 2 적용");
+      const flowState = board.getFlowState();
+      assert.ok(flowState.plans["task-feed-1"], "실제 registerPlan 결과가 flow 상태에 들어가야 합니다");
+      assert.strictEqual(flowState.plans["task-feed-1"].steps.length, 3);
+      assert.strictEqual(flowState.events.tasks["task-feed-1"].history.length, 2, "실제 recordStageEvent 이력 2건");
+      assert.strictEqual(flowState.events.tasks["task-feed-1"].stage, null, "단계 이벤트만으로 task-level stage 를 만들지 않음");
+      assert.strictEqual(flowState.events.tasks["task-feed-1"].steps["1"].stage, "완료");
+
+      const card = taskCard(doc, itemId);
+      assert.strictEqual(card.getAttribute("data-work-state"), "explicit", "feed 투영 이벤트가 카드 업무 상태로 표시");
+      const cardBadge = card.querySelector(".board-badge--work-explicit");
+      assert.ok(cardBadge && cardBadge.textContent.indexOf("단계 1 완료 · 전체 작업 상태 미보고") !== -1, cardBadge && cardBadge.textContent);
+
+      card.click();
+      let body = doc.getElementById("board-detail-body");
+      let flowSection = body.querySelector('[data-detail-section="taskflow"]');
+      assert.strictEqual(flowSection.getAttribute("data-flow-reported"), "true", "feed 투영으로 flow 채움");
+      const headline = flowSection.querySelector(".flow-headline").textContent;
+      assert.ok(headline.indexOf("단계 1 완료 · 2027-01-01 14:20 KST (전체 작업 상태 미보고)") === 0, headline);
+      let steps = flowSection.querySelectorAll(".flow-step");
+      assert.strictEqual(steps.length, 3, "계획 3단계");
+      assert.strictEqual(steps[0].getAttribute("data-step-state"), "완료");
+      assert.ok(steps[0].textContent.indexOf("원인 확인") !== -1 && steps[0].textContent.indexOf("담당 닷") !== -1);
+      assert.ok(steps[0].textContent.indexOf("2027-01-01 14:20 KST") !== -1 && steps[0].textContent.indexOf("근거: 1단계 완료") !== -1, steps[0].textContent);
+      assert.strictEqual(steps[1].getAttribute("data-step-state"), "미보고");
+      assert.strictEqual(steps[1].getAttribute("data-reported"), "false");
+      assert.strictEqual(steps[2].getAttribute("data-step-state"), "미보고");
+      assert.strictEqual(flowSection.querySelectorAll(".flow-history-item").length, 2, "기록된 전이 2건");
+      const diagram = flowSection.querySelector('[data-flow-diagram="reported"]');
+      assert.ok(diagram, "실제 이벤트로 도식 채움");
+      assert.strictEqual(diagram.querySelector('[data-stage="진행"]').getAttribute("data-reached"), "true");
+      assert.strictEqual(diagram.querySelector('[data-stage="완료"]').getAttribute("data-reached"), "true");
+      assert.strictEqual(diagram.querySelector('[data-stage="검수"]').getAttribute("data-reached"), "false");
+
+      /* 새로고침: 서버 투영에 task-level 완료 이벤트가 추가되면 같은 reducer 로 다시 재구성(이력 중복 없음) */
+      taskflow.events.push({
+        task_id: "task-feed-1",
+        stage: "완료",
+        source_message_id: itemId,
+        updated_at: "2027-01-01T05:40:00.000Z",
+        reason: "전체 마무리",
+        step_order: null,
+        idempotency_key: "feed-3"
+      });
+      taskflow.revision = 3;
+      taskflow.stage = "완료";
+      taskflow.task_completed = true;
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        const s = board.getFlowIngestStats();
+        return s && s.events === 3;
+      }, 1500);
+      const card2 = taskCard(doc, itemId);
+      assert.ok(card2.querySelector(".board-badge--work-explicit").textContent.indexOf("전체 작업 완료") !== -1);
+      body = doc.getElementById("board-detail-body");
+      flowSection = body.querySelector('[data-detail-section="taskflow"]');
+      assert.ok(flowSection.querySelector(".flow-headline").textContent.indexOf("완료 · 2027-01-01 14:40 KST") === 0, flowSection.querySelector(".flow-headline").textContent);
+      assert.strictEqual(flowSection.querySelectorAll(".flow-history-item").length, 3, "재구성 후 이력 3건(중복 누적 없음)");
+      assert.strictEqual(board.getFlowState().events.tasks["task-feed-1"].stage, "완료");
+
+      const reads = env.calls.filter(function (call) { return call.pathname === "/api/agent-chat/feed"; });
+      assert.strictEqual(reads.length, 2, "feed 조회만 2회(열기 1 + 새로고침 1)");
+      const writes = env.calls.filter(function (call) { return call.method !== "GET"; });
+      assert.strictEqual(writes.length, 0, "실 운영 API 호출·쓰기 없음");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 feed taskflow 실연동: 계획 없는 task-level 이벤트만 있는 투영 — 계획 미보고로 두고 단계 이벤트만 렌더", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const itemId = "msg_feed_flow_planless01";
+      env.server.feed = [
+        boardFeedItem({
+          id: itemId,
+          message: "계획 없는 단계 보고 항목",
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(20),
+          taskflow: {
+            contract: "pm-web/taskflow/1",
+            task_id: "task-noplan",
+            source_message_id: itemId,
+            revision: 2,
+            plan: null,
+            events: [
+              {
+                task_id: "task-noplan",
+                stage: "접수",
+                source_message_id: itemId,
+                updated_at: "2027-01-01T05:10:00.000Z",
+                reason: "지시 접수",
+                step_order: null,
+                idempotency_key: "noplan-1"
+              },
+              {
+                task_id: "task-noplan",
+                stage: "진행",
+                source_message_id: itemId,
+                updated_at: "2027-01-01T05:30:00.000Z",
+                reason: "작업 착수",
+                step_order: null,
+                idempotency_key: "noplan-2"
+              }
+            ],
+            stage: "진행",
+            steps: {},
+            updated_at: "2027-01-01T05:30:00.000Z",
+            updated_kst: "2027-01-01 14:30 KST",
+            task_completed: false
+          }
+        })
+      ];
+      await openBoard(env);
+      assert.strictEqual(JSON.stringify(win.PM.taskboard.getFlowIngestStats()), JSON.stringify({ items: 1, plans: 0, events: 2, skippedItems: 0, rejectedPlans: 0, rejectedEvents: 0 }), "task-level 이벤트 2건만 적용");
+      const card = taskCard(doc, itemId);
+      assert.strictEqual(card.getAttribute("data-work-state"), "explicit");
+      assert.ok(card.querySelector(".board-badge--work-explicit").textContent.indexOf("진행") !== -1);
+      card.click();
+      const flowSection = doc.getElementById("board-detail-body").querySelector('[data-detail-section="taskflow"]');
+      assert.strictEqual(flowSection.getAttribute("data-flow-reported"), "true");
+      assert.ok(flowSection.querySelector(".flow-headline").textContent.indexOf("진행 · 2027-01-01 14:30 KST") === 0);
+      assert.strictEqual(flowSection.querySelectorAll(".flow-step").length, 0, "계획이 없으므로 단계 목록을 합성하지 않음");
+      assert.ok(flowSection.querySelector('[data-flow-plan="none"]'), "계획 미보고 안내");
+      assert.strictEqual(flowSection.querySelectorAll(".flow-history-item").length, 2);
+      const writes = env.calls.filter(function (call) { return call.method !== "GET"; });
+      assert.strictEqual(writes.length, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 feed taskflow 안전 처리: 깨진/누락/불일치/중복 투영은 건별 skip — 합성·오염 없음, 정상 항목은 그대로 렌더", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const noFlow = "msg_broken_nonflow01";
+      const nullFlow = "msg_broken_nullflow01";
+      const arrayFlow = "msg_broken_arrayflow1";
+      const wrongContract = "msg_broken_contract01";
+      const mismatched = "msg_broken_mismatch01";
+      const badPlan = "msg_broken_badplan01";
+      const eventsNotArray = "msg_broken_evnotarr1";
+      const dupTask = "msg_broken_duptask01";
+
+      env.server.feed = [
+        boardFeedItem({ id: noFlow, message: "투영 없음", target: "dot", created_at: isoAgo(50) }),
+        boardFeedItem({ id: nullFlow, message: "투영 null", target: "dot", created_at: isoAgo(49), taskflow: null }),
+        boardFeedItem({ id: arrayFlow, message: "투영 배열", target: "dot", created_at: isoAgo(48), taskflow: ["bad"] }),
+        boardFeedItem({
+          id: wrongContract,
+          message: "계약 버전 불일치",
+          target: "dot",
+          created_at: isoAgo(47),
+          taskflow: {
+            contract: "pm-web/taskflow/0",
+            task_id: "task-wrong-contract",
+            source_message_id: wrongContract,
+            plan: { task_id: "task-wrong-contract", source_message_id: wrongContract, steps: [{ order: 1, label: "무시될 단계", assignee: "닷" }] },
+            events: []
+          }
+        }),
+        boardFeedItem({
+          id: mismatched,
+          message: "source_message_id 불일치",
+          target: "dot",
+          created_at: isoAgo(46),
+          taskflow: {
+            contract: "pm-web/taskflow/1",
+            task_id: "task-mismatch",
+            source_message_id: "msg_other_item_0000001",
+            plan: { task_id: "task-mismatch", source_message_id: "msg_other_item_0000001", steps: [{ order: 1, label: "남의 단계", assignee: "닷" }] },
+            events: []
+          }
+        }),
+        boardFeedItem({
+          id: badPlan,
+          message: "깨진 plan + 정상/불량 이벤트 혼재",
+          target: "dot",
+          created_at: isoAgo(45),
+          taskflow: {
+            contract: "pm-web/taskflow/1",
+            task_id: "task-badplan",
+            source_message_id: badPlan,
+            plan: { task_id: "task-badplan", source_message_id: badPlan, steps: [] },
+            events: [
+              { task_id: "task-badplan", stage: "진행", source_message_id: badPlan, updated_at: "2027-01-01T06:00:00.000Z", reason: "계획 검증 실패 후 진행만 보고", step_order: null, idempotency_key: "bad-1" },
+              { task_id: "task-badplan", stage: "없는단계", source_message_id: badPlan, updated_at: "2027-01-01T06:05:00.000Z", step_order: null, idempotency_key: "bad-x1" },
+              { task_id: "task-other", stage: "진행", source_message_id: badPlan, updated_at: "2027-01-01T06:06:00.000Z", step_order: null, idempotency_key: "bad-x2" },
+              { task_id: "task-badplan", stage: "진행", source_message_id: "msg_other_item_0000002", updated_at: "2027-01-01T06:07:00.000Z", step_order: null, idempotency_key: "bad-x3" },
+              "not-an-object",
+              { task_id: "task-badplan", stage: "검수", source_message_id: badPlan, updated_at: "2027-01-01T06:30:00.000Z", reason: "진행 후 검수", step_order: null, idempotency_key: "bad-2" }
+            ]
+          }
+        }),
+        boardFeedItem({
+          id: eventsNotArray,
+          message: "events 가 배열이 아닌 투영",
+          target: "dot",
+          created_at: isoAgo(44),
+          taskflow: {
+            contract: "pm-web/taskflow/1",
+            task_id: "task-events-notarr",
+            source_message_id: eventsNotArray,
+            plan: { task_id: "task-events-notarr", source_message_id: eventsNotArray, steps: [{ order: 1, label: "대기 단계", assignee: "뮤즈" }] },
+            events: "not-an-array"
+          }
+        }),
+        boardFeedItem({
+          id: dupTask,
+          message: "다른 항목과 같은 task_id 중복 투영",
+          target: "dot",
+          created_at: isoAgo(43),
+          taskflow: {
+            contract: "pm-web/taskflow/1",
+            task_id: "task-events-notarr",
+            source_message_id: dupTask,
+            plan: { task_id: "task-events-notarr", source_message_id: dupTask, steps: [{ order: 1, label: "중복 계획", assignee: "닷" }] },
+            events: [
+              { task_id: "task-events-notarr", stage: "진행", source_message_id: dupTask, updated_at: "2027-01-01T06:40:00.000Z", step_order: 1, idempotency_key: "dup-1" }
+            ]
+          }
+        })
+      ];
+      await openBoard(env);
+      const board = win.PM.taskboard;
+      assert.strictEqual(taskCards(doc).length, 8, "깨진 투영이 있어도 8개 카드 모두 렌더");
+      assert.strictEqual(JSON.stringify(board.getFlowIngestStats()), JSON.stringify({
+        items: 6,
+        plans: 1,
+        events: 2,
+        skippedItems: 3,
+        rejectedPlans: 2,
+        rejectedEvents: 5
+      }), "건별 skip 통계");
+
+      [noFlow, nullFlow, arrayFlow, wrongContract, mismatched, dupTask].forEach(function (id) {
+        const card = taskCard(doc, id);
+        assert.strictEqual(card.getAttribute("data-work-state"), null, id + " 는 명시 상태 없음(미보고)");
+        card.click();
+        const section = doc.getElementById("board-detail-body").querySelector('[data-detail-section="taskflow"]');
+        assert.strictEqual(section.getAttribute("data-flow-reported"), "false", id + " 는 미보고");
+        assert.ok(doc.getElementById("board-detail-body").querySelector('[data-flow-unreported="true"]'));
+      });
+
+      /* 깨진 plan 은 거부됐지만 정상 task-level 이벤트 2건만으로 렌더 */
+      const badCard = taskCard(doc, badPlan);
+      assert.strictEqual(badCard.getAttribute("data-work-state"), "explicit");
+      assert.ok(badCard.querySelector(".board-badge--work-explicit").textContent.indexOf("검수") !== -1);
+      badCard.click();
+      let body = doc.getElementById("board-detail-body");
+      let section = body.querySelector('[data-detail-section="taskflow"]');
+      assert.strictEqual(section.getAttribute("data-flow-reported"), "true");
+      assert.ok(section.querySelector('[data-flow-plan="none"]'), "거부된 계획은 단계 목록을 만들지 않음");
+      assert.strictEqual(section.querySelectorAll(".flow-history-item").length, 2, "유효 이벤트 2건만 기록");
+      assert.ok(section.querySelector(".flow-headline").textContent.indexOf("검수 · 2027-01-01 15:30 KST") === 0);
+
+      /* events 가 배열이 아니면 계획만 등록되고 단계는 전부 미보고 */
+      taskCard(doc, eventsNotArray).click();
+      body = doc.getElementById("board-detail-body");
+      section = body.querySelector('[data-detail-section="taskflow"]');
+      assert.strictEqual(section.getAttribute("data-flow-reported"), "true");
+      assert.ok(section.querySelector(".flow-headline").textContent.indexOf("계획 보고됨 · 작업 단계 미보고") === 0);
+      const steps = section.querySelectorAll(".flow-step");
+      assert.strictEqual(steps.length, 1);
+      assert.strictEqual(steps[0].getAttribute("data-step-state"), "미보고");
+      assert.strictEqual(taskCard(doc, eventsNotArray).getAttribute("data-work-state"), null, "단계 미보고면 명시 업무 상태 없음");
+
+      /* 다른 항목의 task_id 오염 없음 */
+      const badTask = board.getFlowState().events.tasks["task-badplan"];
+      assert.ok(badTask && badTask.source_message_id === badPlan);
+      assert.strictEqual(board.getFlowState().events.tasks["task-other"], undefined, "다른 task_id 이벤트로 상태를 만들지 않음");
+      assert.strictEqual(Object.keys(board.getFlowState().plans).length, 1, "plan 은 정상 1건만");
+      const writes = env.calls.filter(function (call) { return call.method !== "GET"; });
+      assert.strictEqual(writes.length, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 feed taskflow 재조회: 투영이 사라지면 이전 상태를 버리고 미보고로 돌아감 · helpers 노출", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const itemId = "msg_feed_flow_removed01";
+      const withProjection = boardFeedItem({
+        id: itemId,
+        message: "투영이 사라지는 항목",
+        target: "dot",
+        created_at: isoAgo(15),
+        taskflow: {
+          contract: "pm-web/taskflow/1",
+          task_id: "task-removed",
+          source_message_id: itemId,
+          plan: { task_id: "task-removed", source_message_id: itemId, steps: [{ order: 1, label: "단계 하나", assignee: "닷" }] },
+          events: [
+            { task_id: "task-removed", stage: "진행", source_message_id: itemId, updated_at: "2027-01-01T05:00:00.000Z", reason: "착수", step_order: 1, idempotency_key: "removed-1" }
+          ]
+        }
+      });
+      env.server.feed = [withProjection];
+      await openBoard(env);
+      const board = win.PM.taskboard;
+      assert.strictEqual(taskCard(doc, itemId).getAttribute("data-work-state"), "explicit");
+      assert.strictEqual(typeof board.helpers.buildFlowStateFromFeed, "function", "투영 재구성 helper 노출");
+
+      env.server.feed = [boardFeedItem({ id: itemId, message: "투영이 사라지는 항목", target: "dot", created_at: isoAgo(15) })];
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        const s = board.getFlowIngestStats();
+        return s && s.items === 0;
+      }, 1500);
+      assert.strictEqual(taskCard(doc, itemId).getAttribute("data-work-state"), null, "투영이 사라지면 명시 상태 없음");
+      assert.strictEqual(Object.keys(board.getFlowState().plans).length, 0, "이전 plan 폐기");
+      assert.strictEqual(Object.keys(board.getFlowState().events.tasks).length, 0, "이전 이벤트 상태 폐기");
+      taskCard(doc, itemId).click();
+      const section = doc.getElementById("board-detail-body").querySelector('[data-detail-section="taskflow"]');
+      assert.strictEqual(section.getAttribute("data-flow-reported"), "false");
+      assert.ok(doc.getElementById("board-detail-body").querySelector('[data-flow-unreported="true"]').textContent.indexOf("계획/작업 단계 미보고") !== -1);
+
+      /* helper 직접 호출 — 비배열/비객체/null 안전 */
+      const direct = board.helpers.buildFlowStateFromFeed(null);
+      assert.strictEqual(direct.stats.items, 0);
+      assert.deepStrictEqual(Object.keys(direct.state.plans).length, 0);
+      const mixed = board.helpers.buildFlowStateFromFeed([null, "x", { id: "msg_bad_row_00000001", taskflow: 42 }]);
+      assert.strictEqual(mixed.stats.skippedItems, 1);
+      assert.strictEqual(mixed.stats.plans, 0);
+    } finally {
+      env.win.close();
+    }
+  });
+
+
   console.log("");
   console.log("통과 " + passes + "건" + (failures ? ", 실패 " + failures + "건" : ""));
   if (failures) process.exit(1);
