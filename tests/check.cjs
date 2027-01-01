@@ -17,6 +17,7 @@ const SCRIPTS = [
   "assets/config.js",
   "assets/chat.js",
   "assets/taskevents.js",
+  "assets/taskflow.js",
   "assets/dashboard.js",
   "assets/taskboard.js",
   "assets/agent-chat.js",
@@ -83,9 +84,11 @@ const REQUIRED_IDS = [
   "app", "relay-pill", "relay-pill-text", "account-button", "account-label", "settings-button",
   "tab-dashboard", "tab-agent", "tab-board", "badge-replies", "view-dashboard", "view-agent", "view-board",
   "board-updated", "board-refresh", "board-scope", "board-state", "board-state-text",
-  "board-summary-tiles", "board-count-total", "board-count-done", "board-count-done-no-reply", "board-count-pending-read",
-  "board-count-pending-unread", "board-count-acked", "board-rate-label", "board-rate-value", "board-rate-foot",
-  "board-target-select", "board-filter-reset", "board-cards", "board-cards-empty",
+  "board-summary-line", "board-count-total", "board-count-done", "board-count-done-no-reply", "board-count-pending-read",
+  "board-count-pending-unread", "board-count-pending", "board-count-attention", "board-count-held", "board-held-summary",
+  "board-count-acked", "board-rate-label", "board-rate-value", "board-rate-foot",
+  "board-filter-toggle", "board-filter-panel", "board-status-select",
+  "board-target-select", "board-filter-reset",
   "board-list", "board-empty", "board-filter-summary", "board-detail", "board-detail-title",
   "board-detail-body", "board-detail-close",
   "dash-date", "stat-relay", "stat-relay-foot", "stat-pending", "stat-replies", "stat-updated",
@@ -210,13 +213,13 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-13") {
-  pass("캐시 무효화 값이 9곳 모두 20270101-13 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-15") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-15 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
-if (versions.length === 9) pass("로컬 스타일/스크립트 9곳 모두 ?v= 캐시 무효화 적용");
-else fail("로컬 스타일/스크립트 개수가 9곳이 아닙니다: " + versions.length);
+if (versions.length === 10) pass("로컬 스타일/스크립트 10곳 모두 ?v= 캐시 무효화 적용(신규 taskflow.js 포함)");
+else fail("로컬 스타일/스크립트 개수가 10곳이 아닙니다: " + versions.length);
 
 /* 상태 이벤트 모듈(순수 함수 · front-only mock): DOM/네트워크/모델 호출 없음 · 화이트리스트 stage */
 const taskEventsSource = fs.readFileSync(path.join(ROOT, "assets/taskevents.js"), "utf8");
@@ -264,8 +267,9 @@ if (
   fail("taskevents.js 보완 규칙(watermark/ID/타임존/source 불일치/proto 안전)이 빠졌습니다");
 }
 
-/* 작업 현황판: 읽기 전용 · 기존 feed 1회 재사용 · 새 API/폴링/모델 호출/진행률 % 없음 */
+/* 작업 현황판(UX 2차): 읽기 전용 · 기존 feed 1회 재사용 · 새 API/폴링/모델 호출/진행률 % 없음 */
 const taskboardSource = fs.readFileSync(path.join(ROOT, "assets/taskboard.js"), "utf8");
+const taskflowSource = fs.readFileSync(path.join(ROOT, "assets/taskflow.js"), "utf8");
 if (
   doc.getElementById("tab-board") &&
   doc.getElementById("view-board") &&
@@ -280,11 +284,22 @@ if (
   taskboardSource.indexOf("innerHTML") === -1 &&
   taskboardSource.indexOf("outerHTML") === -1 &&
   taskboardSource.indexOf("insertAdjacentHTML") === -1 &&
-  taskboardSource.indexOf("document.write") === -1
+  taskboardSource.indexOf("document.write") === -1 &&
+  taskflowSource.indexOf("innerHTML") === -1 &&
+  taskflowSource.indexOf("outerHTML") === -1 &&
+  taskflowSource.indexOf("insertAdjacentHTML") === -1 &&
+  taskflowSource.indexOf("fetch(") === -1 &&
+  taskflowSource.indexOf("XMLHttpRequest") === -1 &&
+  taskflowSource.indexOf("localStorage") === -1 &&
+  taskflowSource.indexOf("sessionStorage") === -1 &&
+  taskflowSource.indexOf("setInterval") === -1 &&
+  taskflowSource.indexOf("setTimeout") === -1 &&
+  taskflowSource.indexOf("/api/") === -1 &&
+  taskflowSource.indexOf("createPoller") === -1
 ) {
-  pass("taskboard.js: 기존 feed 1회 읽기만 사용(새 send/reply/ack/폴링 없음 · setInterval 은 UI-only 표시 시계만) · innerHTML 미사용(textContent만)");
+  pass("taskboard.js/taskflow.js: 기존 feed 1회 읽기만 사용(새 send/reply/ack/폴링 없음 · setInterval 은 UI-only 표시 시계만) · innerHTML 미사용(textContent만) · taskflow 는 네트워크/저장/타이머 없음");
 } else {
-  fail("taskboard.js 가 읽기 전용/안전 렌더링 규칙을 벗어났습니다");
+  fail("taskboard.js/taskflow.js 가 읽기 전용/안전 렌더링 규칙을 벗어났습니다");
 }
 if (
   taskboardSource.indexOf('"답변 완료"') !== -1 &&
@@ -294,8 +309,12 @@ if (
   taskboardSource.indexOf('"응답 완료율(답변 대상 "') !== -1 &&
   taskboardSource.indexOf("\"건 중 \"") !== -1 &&
   taskboardSource.indexOf('"진척 미보고') !== -1 &&
-  taskboardSource.indexOf('"작업 계획"') !== -1 &&
-  taskboardSource.indexOf('"실제 진행"') !== -1 &&
+  taskboardSource.indexOf('"보류/미실행"') !== -1 &&
+  taskboardSource.indexOf("HELD_PREFIX = \"[보류/미실행]\"") !== -1 &&
+  taskboardSource.indexOf("function hasExactHeldPrefix") !== -1 &&
+  taskboardSource.indexOf("function isHeldNotRun") !== -1 &&
+  taskboardSource.indexOf("function workStateInfo") !== -1 &&
+  taskboardSource.indexOf("resolveWorkState") !== -1 &&
   taskboardSource.indexOf('"수신 확인"') === -1 &&
   /ACK 확인/.test(taskboardSource) &&
   taskboardSource.indexOf('"공용 릴레이"') !== -1 &&
@@ -307,20 +326,47 @@ if (
   taskboardSource.indexOf("function parseFeedData") !== -1 &&
   taskboardSource.indexOf("function startClock") !== -1 &&
   taskboardSource.indexOf("visibilitychange") !== -1 &&
-  taskboardSource.indexOf("function onVisibilityChange") !== -1
+  taskboardSource.indexOf("function onVisibilityChange") !== -1 &&
+  taskboardSource.indexOf("function taskCardNode") !== -1 &&
+  taskboardSource.indexOf("function renderSummary") !== -1 &&
+  taskboardSource.indexOf("function renderFilter") !== -1 &&
+  taskboardSource.indexOf("board-record-toggle") !== -1 &&
+  taskboardSource.indexOf("lastTrigger") !== -1
 ) {
-  pass("taskboard.js: 상태 분류(답변 완료=reply 존재/종료 기록만 있음(답변 없음)/읽음·답변 대기/읽음 기록 없음·대기) · 응답 완료율(답변 대상·조회 전체 별도) · ACK 별도 배지 · malformed feed 오류 · UI-only clock · 진척 미보고 · 공용 릴레이 · 명시 ID 상호참조 정의");
+  pass("taskboard.js: 상태 분류(답변 완료=reply 존재/종료 기록만 있음(답변 없음)/읽음·답변 대기/읽음 기록 없음·대기) · 응답 완료율 · ACK 별도 배지 · 정확한 [보류/미실행] 접두사 주의 배지 · malformed feed 오류 · UI-only clock · 진척 미보고 · 공용 릴레이 · 명시 ID 상호참조 · 간결 리스트/접힌 보조 기록/포커스 복귀 정의");
 } else {
   fail("taskboard.js 상태 분류/라벨 정의가 빠졌습니다");
 }
 if (
+  taskflowSource.indexOf('UNREPORTED_HEADLINE = "계획/작업 단계 미보고"') !== -1 &&
+  taskflowSource.indexOf("function validatePlan") !== -1 &&
+  taskflowSource.indexOf("function registerPlan") !== -1 &&
+  taskflowSource.indexOf("function recordStageEvent") !== -1 &&
+  taskflowSource.indexOf("function buildTaskFlowView") !== -1 &&
+  taskflowSource.indexOf("function resolveWorkState") !== -1 &&
+  taskflowSource.indexOf("function renderTaskFlow") !== -1 &&
+  taskflowSource.indexOf('"data-flow-diagram"') !== -1 &&
+  taskflowSource.indexOf("data-step-order") !== -1 &&
+  taskflowSource.indexOf("data-flow-unreported") !== -1 &&
+  taskflowSource.indexOf("PM.taskEvents") !== -1 &&
+  /* 추정 금지: 지시·회신 본문 텍스트에서 단계를 추정하는 접근 없음 */
+  taskflowSource.indexOf(".message") === -1 &&
+  taskflowSource.indexOf(".reply") === -1
+) {
+  pass("taskflow.js: 실제 업무 flow 모델(계획 단계 순서·label·담당 · 명시 단계 이벤트 연결 · 계획/작업 단계 미보고 · 상태 이벤트 도식 자리 · 본문 추정 없음)");
+} else {
+  fail("taskflow.js 실제 업무 flow 모델/뷰 정의가 빠졌습니다");
+}
+if (
   !/진행률\s*[:=]?\s*%|%\s*[)（]?\s*(진행|완료)/.test(taskboardSource) &&
+  !/진행률\s*[:=]?\s*%|%\s*[)（]?\s*(진행|완료)/.test(taskflowSource) &&
   taskboardSource.indexOf('title="') === -1 &&
+  taskflowSource.indexOf('title="') === -1 &&
   taskboardSource.indexOf("추정 %") === -1
 ) {
-  pass("taskboard.js: 작업 진행률 % · 완료 추정 표기 없음(응답 완료율만 사용)");
+  pass("taskboard.js/taskflow.js: 작업 진행률 % · 완료 추정 표기 없음(응답 완료율만 사용)");
 } else {
-  fail("taskboard.js 에 진행률 % 추정 표현이 있습니다");
+  fail("taskboard.js/taskflow.js 에 진행률 % 추정 표현이 있습니다");
 }
 
 /* 다중 수신 fan-out: 활성 5명 체크박스 + ALL 전체 선택 버튼 + 미연결 2명 disabled + 발송 전 대상/개수 요약 */
@@ -393,18 +439,25 @@ if (chatSource.indexOf('bridge: { key: "bridge", name: "공용 릴레이"') !== 
 }
 const cssSource = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
 if (
-  /\.board-card\s*\{/.test(cssSource) &&
+  /\.task-card\s*\{/.test(cssSource) &&
+  /\.task-card-title\s*\{[^}]*text-overflow:\s*ellipsis/.test(cssSource) &&
   /\.board-detail\s*\{/.test(cssSource) &&
   /\.board-badge--attention\s*\{/.test(cssSource) &&
+  /\.board-badge--held\s*\{/.test(cssSource) &&
+  /\.flow-steps,/.test(cssSource) &&
+  /\.flow-diagram\s*\{/.test(cssSource) &&
+  /\.board-record-toggle\s*\{/.test(cssSource) &&
   /\.board-state--stale\s*\{/.test(cssSource) &&
   /\.board-state--error\s*\{/.test(cssSource) &&
   /\.board-state--empty\s*\{/.test(cssSource) &&
-  /@media \(max-width: 720px\)[\s\S]*?\.board-cards\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(cssSource) &&
-  /@media \(max-width: 720px\)[\s\S]*?\.board-item,\s*[\s\S]*?min-height:\s*48px/.test(cssSource)
+  /@media \(max-width: 720px\)[\s\S]*?\.task-list\s*\{[^}]*flex-direction:\s*column/.test(cssSource) &&
+  /@media \(max-width: 720px\)[\s\S]*?\.task-card\s*\{[^}]*min-height:\s*64px/.test(cssSource) &&
+  /@media \(max-width: 720px\)[\s\S]*?\.board-detail\s*\{[^}]*border-radius:\s*18px 18px 0 0/.test(cssSource) &&
+  /@media \(max-width: 720px\)[\s\S]*?\.board-filter-toggle\s*\{[^}]*min-height:\s*48px/.test(cssSource)
 ) {
-  pass("styles.css: 작업 현황판 카드/배지/상태(오류·빈·stale) 스타일 · 모바일 1열·터치 영역 48px");
+  pass("styles.css: 작업 현황판 간결 리스트/flow/보조 기록/보류 배지/상태(오류·빈·stale) 스타일 · 모바일 1열·하단 시트·터치 영역 48px");
 } else {
-  fail("styles.css 에 작업 현황판 스타일/모바일 규칙이 없습니다");
+  fail("styles.css 에 작업 현황판 UX 2차 스타일/모바일 규칙이 없습니다");
 }
 if (
   /\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--muse-soft\)/.test(cssSource) &&
@@ -850,6 +903,26 @@ const sH2 = taskEvents.applyEvent(sH1.state, ev({ stage: "진행", updated_at: "
 check(sH1.applied && sH1.state.tasks["task-1"].stage === "완료", "(h) 완료 전이 기록");
 check(!sH2.applied && sH2.action === "noop-terminal" && sH2.state === sH1.state, "(h) 완료 이후 다른 stage 는 기록하지 않음(종료 상태)");
 
+/* (h-2) 단계 완료 ≠ 전체 작업 완료: task-level 완료만 전체 종료 · 단계 완료는 그 단계에만 terminal */
+const stepTaskState = taskEvents.createState();
+const st1 = taskEvents.applyEvent(stepTaskState, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", step_order: 1, updated_at: "2027-01-01T10:00:00+09:00", idempotency_key: "st-1" }));
+const st2 = taskEvents.applyEvent(st1.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "완료", step_order: 1, updated_at: "2027-01-01T10:10:00+09:00", idempotency_key: "st-2" }));
+const st3 = taskEvents.applyEvent(st2.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "검수", step_order: 1, updated_at: "2027-01-01T10:15:00+09:00", idempotency_key: "st-3" }));
+const st4 = taskEvents.applyEvent(st2.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", step_order: 2, updated_at: "2027-01-01T10:20:00+09:00", idempotency_key: "st-4" }));
+const st5 = taskEvents.applyEvent(st4.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "완료", step_order: 2, updated_at: "2027-01-01T10:30:00+09:00", idempotency_key: "st-5" }));
+const st6 = taskEvents.applyEvent(st5.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "완료", updated_at: "2027-01-01T10:40:00+09:00", idempotency_key: "st-6" }));
+const st7 = taskEvents.applyEvent(st6.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", updated_at: "2027-01-01T10:50:00+09:00", idempotency_key: "st-7" }));
+const st8 = taskEvents.applyEvent(st6.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", step_order: 1, updated_at: "2027-01-01T10:55:00+09:00", idempotency_key: "st-8" }));
+check(st1.action === "recorded" && st2.action === "recorded", "(h-2) 1단계 진행 → 1단계 완료 기록");
+check(st3.action === "noop-terminal" && st3.terminalScope === "step", "(h-2) 완료된 같은 단계(step_order 1)의 다른 stage 만 차단(terminalScope step)");
+check(st4.action === "recorded" && st5.action === "recorded", "(h-2) 1단계 완료가 2단계 진행/완료 전이를 막지 않음");
+check(st5.state.tasks["task-steps"].steps["1"].stage === "완료" && st5.state.tasks["task-steps"].steps["2"].stage === "완료", "(h-2) 단계별 상태 맵에 각각 유지");
+check(st5.state.tasks["task-steps"].stage === null, "(h-2) 1·2단계 완료만으로 task-level 완료가 되지 않음(step 완료 ≠ task 완료)");
+check(st6.action === "recorded" && st6.state.tasks["task-steps"].stage === "완료", "(h-2) task-level 완료(step_order 없음) 전이 기록");
+check(st7.action === "noop-terminal" && st7.terminalScope === "task", "(h-2) task-level 완료 이후 task-level 이벤트는 전체 terminal 차단");
+check(st8.action === "noop-terminal" && st8.terminalScope === "task", "(h-2) task-level 완료 이후 단계 이벤트도 전체 terminal 차단");
+check(st6.state.tasks["task-steps"].steps["1"].stage === "완료" && st6.state.tasks["task-steps"].steps["2"].stage === "완료", "(h-2) task 완료 후에도 단계 상태 보존");
+
 /* (f) 동시 별도 task_id 독립 처리 — task-2 이벤트가 task-1 상태를 바꾸지 않음 */
 const beforeTask1 = sE2.state.tasks["task-1"];
 const sF1 = taskEvents.applyEvent(sE2.state, ev({ task_id: "task-2", stage: "계획", source_message_id: "msg_source_2", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "evt-t2-plan" }));
@@ -910,6 +983,190 @@ check(taskEvents.explicitProgressFor(batch.state, "msg_unrelated") === null, "�
 const linkedNo = taskEvents.explicitProgressFor(batch.state, "msg_source_1");
 check(linkedNo && linkedNo.length === 1 && linkedNo[0].stage === "진행", "명시 상태 기록이 있는 지시만 해당 작업 상태 반환(본문 추정 없음)");
 check(taskEvents.explicitProgressFor(taskEvents.createState(), "msg_source_1") === null, "이벤트가 하나도 없으면 null");
+
+/* ------------------------------------------- 5. 실제 업무 flow 모델 계약 검증 */
+section("[5] 실제 업무 작업 단계(flow) 모델 계약 검증 (계획 단계 · 명시 이벤트 · 미보고 · 우선순위)");
+
+const taskflow = require(path.join(ROOT, "assets/taskflow.js"));
+
+const planRaw = {
+  task_id: "task-flow-1",
+  source_message_id: "msg_flow_source_1",
+  steps: [
+    { order: 2, label: "검수", assignee: "뮤즈" },
+    { order: 1, label: "요구사항 정리", assignee: "닷" }
+  ]
+};
+const planCheck = taskflow.validatePlan(planRaw);
+check(
+  planCheck.ok &&
+    planCheck.plan.steps[0].order === 1 &&
+    planCheck.plan.steps[0].label === "요구사항 정리" &&
+    planCheck.plan.steps[0].assignee === "닷" &&
+    planCheck.plan.steps[1].order === 2 &&
+    planCheck.plan.steps[1].assignee === "뮤즈",
+  "계획 단계 검증: 순서 정렬 · label · 담당(assignee) 필수"
+);
+check(!taskflow.validatePlan(Object.assign({}, planRaw, { steps: [] })).ok, "계획 단계 없음 거부");
+check(!taskflow.validatePlan(Object.assign({}, planRaw, { task_id: "task bad" })).ok, "잘못된 task_id 거부");
+check(!taskflow.validatePlan(Object.assign({}, planRaw, { source_message_id: "nope" })).ok, "잘못된 source_message_id 거부");
+check(
+  !taskflow.validatePlan(Object.assign({}, planRaw, { steps: [{ order: 1, label: "a", assignee: "x" }, { order: 1, label: "b", assignee: "y" }] })).ok,
+  "중복 순서 거부"
+);
+check(!taskflow.validatePlan(Object.assign({}, planRaw, { steps: [{ order: 1, label: "", assignee: "x" }] })).ok, "빈 label 거부");
+check(!taskflow.validatePlan(Object.assign({}, planRaw, { steps: [{ order: 1, label: "a", assignee: "" }] })).ok, "빈 담당 거부");
+
+let flowState1 = taskflow.createFlowState();
+const noReport = taskflow.buildTaskFlowView(flowState1, { id: "msg_flow_source_1" });
+check(
+  noReport.reported === false && noReport.headline === "계획/작업 단계 미보고" && noReport.steps.length === 0,
+  "계획·단계 이벤트가 없으면 '계획/작업 단계 미보고' · 가짜 단계 0개"
+);
+check(noReport.diagram.reported === false && noReport.diagram.placeholder === true, "상태 이벤트 도식은 placeholder 만 표시");
+const noInfer = taskflow.buildTaskFlowView(flowState1, {
+  id: "msg_other",
+  message: "[계획][진행][완료] 100% 검수 완료",
+  reply: "진행 완료 단계입니다"
+});
+check(noInfer.reported === false && noInfer.headline === "계획/작업 단계 미보고", "본문 키워드·% 문자열로 단계를 추정하지 않음");
+
+const reg = taskflow.registerPlan(flowState1, planRaw);
+check(reg.ok && reg.applied && reg.action === "plan-recorded", "계획 등록(명시 task_id/source_message_id)");
+flowState1 = reg.state;
+check(taskflow.registerPlan(flowState1, planRaw).ok === false, "같은 task_id/source_message_id 중복 계획 거부");
+const planOnly = taskflow.buildTaskFlowView(flowState1, { id: "msg_flow_source_1" });
+check(
+  planOnly.reported === true &&
+    planOnly.planReported === true &&
+    planOnly.stageReported === false &&
+    planOnly.headline === "계획 보고됨 · 작업 단계 미보고",
+  "계획만 있고 단계 이벤트가 없으면 단계는 미보고"
+);
+check(
+  planOnly.steps.length === 2 &&
+    planOnly.steps[0].state === "미보고" &&
+    planOnly.steps[0].reported === false &&
+    planOnly.steps[1].state === "미보고",
+  "이벤트 없는 계획 단계는 '미보고'"
+);
+
+function flowEv(overrides) {
+  return Object.assign(
+    {
+      task_id: "task-flow-1",
+      stage: "진행",
+      source_message_id: "msg_flow_source_1",
+      updated_at: "2027-01-01T05:00:00.000Z",
+      reason: "착수",
+      step_order: 1,
+      idempotency_key: "f1"
+    },
+    overrides || {}
+  );
+}
+const fe1 = taskflow.recordStageEvent(flowState1, flowEv());
+check(fe1.ok && fe1.applied && fe1.action === "recorded", "명시 단계 이벤트 기록");
+flowState1 = fe1.state;
+const v1 = taskflow.buildTaskFlowView(flowState1, { id: "msg_flow_source_1" });
+check(
+  v1.steps[0].state === "진행" &&
+    v1.steps[0].changedAtKst === "2027-01-01 14:00 KST" &&
+    v1.steps[0].evidence === "착수" &&
+    v1.steps[0].reported === true,
+  "단계별 실제 상태 · 변경 시간(KST) · 근거"
+);
+check(v1.steps[1].state === "미보고" && v1.steps[1].reported === false, "이벤트 없는 다른 단계는 미보고 유지");
+check(
+  v1.diagram.reported === true &&
+    v1.diagram.stages.filter(function (x) { return x.stage === "진행"; })[0].reached === true &&
+    v1.diagram.stages.filter(function (x) { return x.stage === "완료"; })[0].reached === false,
+  "상태 이벤트 도식은 명시 이벤트가 있는 stage 만 채움"
+);
+check(v1.currentStage === "진행" && v1.currentStageKst === "2027-01-01 14:00 KST", "현재 명시 업무 상태와 KST 시각");
+
+const dupStage = taskflow.recordStageEvent(flowState1, flowEv({ updated_at: "2027-01-01T05:10:00.000Z", idempotency_key: "f2" }));
+check(dupStage.action === "noop-same-stage" && dupStage.applied === false && dupStage.state.events.tasks === flowState1.events.tasks && dupStage.state.events.history === flowState1.events.history && dupStage.historyLine === null, "같은 단계 반복은 기록 없음(단계 전이 시에만)");
+const dupKey = taskflow.recordStageEvent(flowState1, flowEv({ stage: "검수", step_order: 2, updated_at: "2027-01-01T05:20:00.000Z", idempotency_key: "f1" }));
+check(dupKey.action === "noop-duplicate" && dupKey.state === flowState1, "idempotency_key 중복은 무시");
+const s2 = taskflow.recordStageEvent(flowState1, flowEv({ updated_at: "2027-01-01T05:20:00.000Z", step_order: 2, reason: "2단계 착수", idempotency_key: "f3" }));
+check(s2.action === "recorded" && s2.applied === true, "다른 계획 단계의 같은 stage 는 전이로 기록");
+flowState1 = s2.state;
+const v2 = taskflow.buildTaskFlowView(flowState1, { id: "msg_flow_source_1" });
+check(v2.steps[0].state === "진행" && v2.steps[1].state === "진행" && v2.steps[1].evidence === "2단계 착수", "단계별 상태가 독립 갱신");
+check(v2.history.length === 2, "기록된 단계 전이 이력은 전이 건수만");
+
+check(
+  taskflow.recordStageEvent(flowState1, flowEv({ step_order: 9, updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "f4" })).action === "rejected",
+  "계획에 없는 step_order 거부"
+);
+check(
+  taskflow.recordStageEvent(taskflow.createFlowState(), flowEv({ task_id: "task-orphan", source_message_id: "msg_orphan", step_order: 1 })).action === "rejected",
+  "계획 없는 step_order 이벤트 거부"
+);
+check(
+  taskflow.recordStageEvent(flowState1, flowEv({ task_id: "task-other", updated_at: "2027-01-01T05:40:00.000Z", idempotency_key: "f5" })).action === "rejected",
+  "계획의 source_message_id 와 다른 task_id 이벤트 거부"
+);
+check(
+  taskflow.recordStageEvent(flowState1, flowEv({ source_message_id: "msg_other_src", updated_at: "2027-01-01T06:00:00.000Z", idempotency_key: "f6" })).action === "rejected",
+  "계획 task_id 와 다른 source_message_id 이벤트 거부"
+);
+check(taskflow.buildTaskFlowView(flowState1, { id: "msg_unrelated" }).reported === false, "다른 지시(source_message_id)에는 이 flow 가 연결되지 않음");
+check(taskflow.buildTaskFlowView(flowState1, { id: "msg_unrelated", message: "진행 중", reply: "[보류/미실행] 승인 대기" }).reported === false, "다른 지시의 본문·접두사로 flow 를 만들지 않음");
+
+/* 업무 상태 우선순위: 명시 단계 이벤트 > 접두사 배지(fallback) */
+const explicitState = taskflow.resolveWorkState(v2, { key: "held", text: "보류/미실행" });
+check(explicitState && explicitState.source === "explicit" && explicitState.text === "진행", "명시 업무 상태(단계 이벤트)가 접두사 배지보다 우선");
+const fallbackState = taskflow.resolveWorkState(noReport, { key: "held", text: "보류/미실행" });
+check(fallbackState && fallbackState.source === "fallback" && fallbackState.key === "held" && fallbackState.text === "보류/미실행", "명시 이벤트가 없으면 접두사 주의 배지 fallback");
+check(taskflow.resolveWorkState(noReport, null) === null, "둘 다 없으면 업무 상태 없음");
+
+/* 단계 완료 ≠ 전체 작업 완료 (flow 뷰): 단계 1·2 완료만으로 taskCompleted 가 되지 않고 task-level 완료 후에만 완료 */
+function sepEv(overrides) {
+  return Object.assign(
+    {
+      task_id: "task-sep",
+      source_message_id: "msg_sep_src",
+      stage: "진행",
+      updated_at: "2027-01-01T05:00:00.000Z",
+      reason: "근거",
+      idempotency_key: "sep"
+    },
+    overrides || {}
+  );
+}
+let sepFlow = taskflow.createFlowState();
+sepFlow = taskflow.registerPlan(sepFlow, {
+  task_id: "task-sep",
+  source_message_id: "msg_sep_src",
+  steps: [
+    { order: 1, label: "a", assignee: "x" },
+    { order: 2, label: "b", assignee: "y" }
+  ]
+}).state;
+sepFlow = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "진행", step_order: 1, updated_at: "2027-01-01T05:00:00.000Z", idempotency_key: "sep-1" })).state;
+sepFlow = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "완료", step_order: 1, updated_at: "2027-01-01T05:10:00.000Z", idempotency_key: "sep-2" })).state;
+const sepMid = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "진행", step_order: 2, updated_at: "2027-01-01T05:20:00.000Z", idempotency_key: "sep-3" }));
+check(sepMid.ok && sepMid.applied, "1단계 완료 후 2단계 진행 전이가 기록됨");
+sepFlow = sepMid.state;
+const sepMid2 = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "완료", step_order: 2, updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "sep-4" }));
+check(sepMid2.ok && sepMid2.applied, "1단계 완료 후 2단계 완료 전이가 기록됨");
+sepFlow = sepMid2.state;
+const sepView = taskflow.buildTaskFlowView(sepFlow, { id: "msg_sep_src" });
+check(sepView.taskCompleted === false && sepView.taskStageReported === false, "단계 1·2 완료만으로 task 완료로 보지 않음(step 완료 ≠ task 완료)");
+check(sepView.steps[0].state === "완료" && sepView.steps[1].state === "완료", "단계별 상태 각각 유지");
+check(sepView.headline.indexOf("전체 작업 상태 미보고") !== -1, "단계 완료 headline 에 전체 작업 상태 미보고 병기");
+const sepState = taskflow.resolveWorkState(sepView, null);
+check(sepState && sepState.source === "explicit" && sepState.text === "단계 2 완료 · 전체 작업 상태 미보고", "단계 완료를 전체 작업 완료로 표기하지 않음");
+const sepDone = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "완료", updated_at: "2027-01-01T05:40:00.000Z", idempotency_key: "sep-5" }));
+check(sepDone.ok && sepDone.applied, "task-level 완료(step_order 없음) 전이 기록");
+sepFlow = sepDone.state;
+const sepViewDone = taskflow.buildTaskFlowView(sepFlow, { id: "msg_sep_src" });
+check(sepViewDone.taskCompleted === true && sepViewDone.taskStage === "완료" && sepViewDone.currentStageScope === "task", "task-level 완료 후에만 전체 작업 완료");
+check(taskflow.resolveWorkState(sepViewDone, null).text === "전체 작업 완료", "task-level 완료 표시는 전체 작업 완료");
+const sepAfterDone = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "진행", step_order: 1, updated_at: "2027-01-01T05:50:00.000Z", idempotency_key: "sep-6" }));
+check(sepAfterDone.action === "noop-terminal" && sepAfterDone.terminalScope === "task", "task-level 완료 이후에만 전체 terminal 차단");
 
 console.log("");
 if (failures) {

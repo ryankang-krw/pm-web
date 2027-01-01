@@ -1,28 +1,25 @@
 /*
- * 4단계: 비서실 작업 현황판 (읽기 전용).
+ * 비서실 작업 현황판 (읽기 전용) — UX 2차: 간결한 작업 리스트 + 카드 탭 → 작업 flow.
  *
- * - 데이터: GET /api/agent-chat/feed?limit=200 한 번의 읽기 응답만 사용합니다.
- *   · 탭을 열 때(onShow) 한 번, '새로고침' 버튼을 누를 때 한 번만 다시 읽습니다.
- *   · 자동 데이터 폴링 없음(경과·stale 표시용 UI 전용 시계만) · 새 API 없음 · 서버/Render/키/기록 변경 없음 · 모델 호출 없음.
- * - 표시 원칙 (서버 feed에 실제로 기록된 필드만 사용)
- *   · '답변 완료'는 실제 reply(공백 아닌 문자열)가 있는 항목만입니다.
- *   · status=done 이지만 reply 가 없는 항목(feed-only /agent-chat/post 사례, acked=true·target=null 포함)은
- *     '종료 기록만 있음(답변 없음)'으로 별도 분류하며 '답변 완료'로 세지 않습니다.
- *   · 답변 전(pending) 항목은 read_at 유무로만 '읽음 · 답변 대기' / '읽음 기록 없음 · 대기'로 나눕니다.
- *   · ACK(acked)는 별도 작은 배지이며 완료 추정에 쓰지 않습니다.
- *   · 실제 작업 진행률(%)·완료 추정·단계 추정은 하지 않습니다. 중간 단계는 '진척 미보고'로 명시합니다.
- *   · 응답 완료율의 분모는 명확한 답변 대상(target 이 있는 지시)만이며, 조회 전체 건수는 별도 표기합니다.
- *   · malformed feed 응답(items 없음/비배열/잘못된 행)은 0건이 아니라 조회 오류로 표시하고 이전 성공 데이터를 보존합니다.
- *     정확히 빈 배열 [] 인 성공 응답만 0건으로 표시합니다.
- *   · stale/경과 표시는 네트워크 호출 없는 UI 전용 시계(30초)로 갱신하며, 탭이 숨겨지면 정지하고
- *     다시 보일 때 즉시 1회 갱신 후 재개합니다(빈 데이터에서도 stale 표기).
- *   · 완료 비율은 '응답 완료율(답변 대상 N건 중 M건, 조회 전체 K건)'이며 작업 진행률이 아닙니다.
- *   · AI 카드는 서버 target 기준(활성 5명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 + 데이터에 있는 기타 대상).
- *   · 공용 키(api_key/bridge) 발신은 chat.js 규칙대로 '공용 릴레이'로 표시합니다(개별 발신자 단정 금지).
- *   · 상세는 '작업 계획'(지시 원문)과 '실제 진행'(지시 → 읽음 → 답변 타임라인)을 구분해 표시합니다.
- *     다른 지시·회신과의 연관은 본문에 정확히 적힌 메시지 ID(msg_...)만 상호참조합니다.
- *   · 민감 내용은 목록에서 짧은 발췌(최대 48자, URL은 '(링크)')로 최소 표시하고 상세에서만 원문을 보여 줍니다.
- *   · 모든 텍스트 삽입은 textContent 로만 합니다(HTML 안전 이스케이프).
+ * Ryan 직접 지시(현황판 UX 2차, 정정 포함):
+ *  - 첫 화면: 어떤 작업이 있는지 간결한 리스트(한 작업 1카드 · 짧은 제목 1줄 말줄임 · 담당 AI · 상태 ·
+ *    경과/최근 갱신 KST · 대기 우선/주의 우선). 상단 핵심 수치는 작게 한 줄, AI/상태 필터는 접기(토글).
+ *  - 카드 탭(터치/클릭/Enter/Space) → 작업 flow 뷰(모바일 하단 시트 / PC 우측 패널).
+ *    · 주 내용은 '실제 업무 단계'(assets/taskflow.js): 계획 단계(순서 · label · 담당)와 각 단계의
+ *      실제 상태/변경 시간(KST)/근거. 현재 운영 feed에는 계획·단계 보고가 없으므로
+ *      '계획/작업 단계 미보고'로 명시하고, 추정·가짜 stage·임의 %를 표시하지 않습니다.
+ *    · 향후 상태 이벤트 도식(stage diagram) 자리는 placeholder 이며, 실제 단계 이벤트가 있으면 채웁니다.
+ *    · 지시→읽음→답변 타임라인은 접힌(collapsible) 보조 기록으로 분리합니다(원문·관련 ID·답변).
+ *  - 데이터: GET /api/agent-chat/feed?limit=200 한 번의 읽기 응답만 사용. 탭을 열 때 1회,
+ *    '새로고침' 버튼으로 1회. 자동 데이터 폴링 없음(경과·stale 표시용 UI 전용 시계만).
+ *    새 API · 서버/Render/키/기록 변경 · 모델 호출 없음.
+ *  - 표시 원칙(서버 feed에 실제로 기록된 필드만): '답변 완료'는 실제 reply(공백 아닌 문자열)가 있는 항목만,
+ *    status=done 이지만 reply 가 없는 항목은 '종료 기록만 있음(답변 없음)'. 읽음은 read_at 유무로만 구분.
+ *    ACK 는 별도 작은 배지. 응답 완료율은 답변 대상만 분모로 하고 조회 전체는 별도 표기.
+ *    malformed feed 응답은 조회 오류로 표시하고 이전 성공 데이터를 보존합니다(정확한 [] 만 0건).
+ *    공용 키(api_key/bridge) 발신은 '공용 릴레이'로 표시합니다. 민감 내용은 목록에서 짧은 발췌(48자,
+ *    URL은 '(링크)')로 최소 표시하고 원문은 보조 기록에서만 보여 줍니다.
+ *    모든 텍스트 삽입은 textContent 로만 합니다(HTML 안전 이스케이프).
  */
 (function () {
   "use strict";
@@ -34,6 +31,9 @@
   var STALE_DEFAULT_MS = 2 * 60 * 1000;
   var CLOCK_DEFAULT_MS = 30 * 1000;
   var EXCERPT_MAX = 48;
+  /* 정확도 보완(msg_620867cf43f84b5abdd3): 정확한 접두사 '[보류/미실행]' 로 시작할 때만 업무 상태 주의 배지. */
+  var HELD_PREFIX = "[보류/미실행]";
+  var HELD_LABEL = "보류/미실행";
 
   var ACTIVE_TARGETS = [
     { key: "muse", icon: "✨", label: "메타 뮤즈" },
@@ -49,9 +49,10 @@
     "__none__": { icon: "❔", label: "대상 미기록" }
   };
 
-  var STATUS_FILTERS = ["all", "done", "done-no-reply", "pending-read", "pending-unread", "acked"];
+  var STATUS_FILTERS = ["all", "pending", "pending-read", "pending-unread", "done", "done-no-reply", "acked"];
   var STATUS_FILTER_LABELS = {
-    all: "전체 지시",
+    all: "전체 작업",
+    pending: "대기 전체",
     done: "답변 완료",
     "done-no-reply": "종료 기록만 있음(답변 없음)",
     "pending-read": "읽음 · 답변 대기",
@@ -74,6 +75,10 @@
   var targetFilter = "all";
   var selectedId = null;
   var requestSeq = 0;
+  var filterOpen = false;
+  var recordOpen = false;
+  var lastTrigger = null;
+  var flowState = null;
 
   /* UI 전용 시계 — 네트워크·AI 호출 없이 경과/stale 표시만 다시 그립니다. 테스트에서 소스 주입 가능. */
   var shown = false;
@@ -146,6 +151,11 @@
   function attentionMs() {
     var value = Number(board.ATTENTION_MS);
     return isFinite(value) ? value : ATTENTION_MS;
+  }
+
+  function ensureFlowState() {
+    if (!flowState && PM.taskflow) flowState = PM.taskflow.createFlowState();
+    return flowState;
   }
 
   /* ------------------------------------------------------------ 데이터 정규화 */
@@ -249,6 +259,18 @@
     return waitMs(item, now) >= attentionMs();
   }
 
+  /* 최근 갱신 시각: 답변 완료는 답변 시각, 답변 전은 읽음(또는 지시) 시각. 서버 필드만 사용. */
+  function lastUpdatedAt(item) {
+    if (!item) return null;
+    if (isDone(item) && parseTime(item.repliedAt) !== null) return item.repliedAt;
+    if (isDoneNoReply(item)) {
+      if (parseTime(item.ackedAt) !== null) return item.ackedAt;
+      return item.createdAt;
+    }
+    if (parseTime(item.readAt) !== null) return item.readAt;
+    return item.createdAt;
+  }
+
   function elapsedText(ms) {
     var value = Number(ms);
     if (!isFinite(value) || value < 0) return "";
@@ -282,6 +304,66 @@
     return item.acked
       ? { key: "acked", text: "ACK 확인" }
       : { key: "unacked", text: "ACK 대기" };
+  }
+
+  /*
+   * '보류/미실행' 업무 상태 주의 배지 (정확도 보완 · reply 접두사 한정).
+   *  - AI reply 텍스트가 정확히 '[보류/미실행]' 접두사로 시작할 때만 참입니다(앞 공백만 허용).
+   *  - 요청 원문(message)은 보지 않습니다 — 지시 원문에만 '[보류/미실행]' 이 있어도 reply 에 없으면 판정하지 않음.
+   *  - 앞 공백은 허용하지만, 부분 문자열·일반 키워드(보류/미실행/실패 등)·전각 괄호·기타 변형은 추정하지 않습니다.
+   *  - 답변 완료 통계(classify)는 바꾸지 않습니다 — reply 가 있으면 답변 완료로 그대로 집계합니다.
+   *  - 작업 단계(stage)가 아니므로 가짜 stage·진행률로 매핑하지 않습니다.
+   */
+  function hasExactHeldPrefix(text) {
+    if (typeof text !== "string") return false;
+    var trimmed = text.replace(/^\s+/, "");
+    return trimmed.indexOf(HELD_PREFIX) === 0;
+  }
+
+  function isHeldNotRun(item) {
+    if (!item) return false;
+    return hasExactHeldPrefix(item.reply);
+  }
+
+  /* 업무 상태 배지: 명시 단계 이벤트가 있으면 그것이 우선(PM.taskflow.resolveWorkState), 없으면 접두사 배지. */
+  function workStateInfo(item, flowView) {
+    var fallback = isHeldNotRun(item)
+      ? { key: "held", text: HELD_LABEL, source: "prefix" }
+      : null;
+    if (PM.taskflow && typeof PM.taskflow.resolveWorkState === "function") {
+      return PM.taskflow.resolveWorkState(flowView, fallback);
+    }
+    return fallback;
+  }
+
+  /* 항목의 명시 flow 뷰(계획·단계 이벤트) — taskflow 모듈이 없으면 null. */
+  function flowViewFor(item, now) {
+    if (!PM.taskflow || typeof PM.taskflow.buildTaskFlowView !== "function") return null;
+    return PM.taskflow.buildTaskFlowView(
+      ensureFlowState(),
+      item,
+      now === undefined ? nowMs() : now
+    );
+  }
+
+  /* 카드 배지·상세 배지·상단 held count·정렬이 모두 같은 기준을 쓰도록 한 곳에서 계산합니다. */
+  function workStateFor(item, now) {
+    return workStateInfo(item, flowViewFor(item, now));
+  }
+
+  /* 표시 업무 상태가 '보류/미실행' 주의 배지(reply 접두사 fallback)일 때만 참.
+   * 명시 상태 이벤트가 있으면 그 상태가 우선하므로 held 로 세지 않습니다. */
+  function isHeldWorkState(item, now) {
+    var state = workStateFor(item, now);
+    return !!(state && state.source === "fallback" && state.key === "held");
+  }
+
+  function workStateBadge(state) {
+    if (!state) return null;
+    if (state.source === "explicit") return badge("board-badge--work-explicit", "업무 상태 · " + state.text);
+    var node = badge("board-badge--held", state.text);
+    node.setAttribute("data-work-state", state.key);
+    return node;
   }
 
   function isSharedKey(item) {
@@ -394,7 +476,7 @@
     return false;
   }
 
-  /* 카드/필터 그룹: 서버 target 기준(chat.js targetKey). target 이 없으면 '__none__', 그 밖은 'other:<raw>'. */
+  /* 서버 target 기준(chat.js targetKey). target 이 없으면 '__none__', 그 밖은 'other:<raw>'. */
   function groupKeyFor(item) {
     var key = PM.chat.targetKey(item && item.target);
     if (key) return key;
@@ -418,16 +500,7 @@
     return { key: groupKey, icon: "🗂", label: "기타" };
   }
 
-  /* ------------------------------------------------------------ 카드 계산 */
-
-  function comparePending(a, b, now) {
-    var aa = needsAttention(a, now) ? 0 : 1;
-    var ba = needsAttention(b, now) ? 0 : 1;
-    if (aa !== ba) return aa - ba;
-    var ac = parseTime(a.createdAt);
-    var bc = parseTime(b.createdAt);
-    return (ac === null ? Infinity : ac) - (bc === null ? Infinity : bc);
-  }
+  /* ------------------------------------------------------------ 정렬/필터 */
 
   function listRank(item) {
     if (isDone(item)) return 1;
@@ -435,7 +508,12 @@
     return 0;
   }
 
+  /* 주의 필요 먼저 → 대기 긴 순(지시가 오래된 순) → 답변 없는 종료 → 최근 답변 순.
+   * '보류/미실행' 업무 상태 주의 항목(reply 접두사, 명시 상태가 덮지 않는 항목만)은 리스트 상단으로 올립니다. */
   function compareListItems(a, b, now) {
+    var ah = isHeldWorkState(a, now) ? 0 : 1;
+    var bh = isHeldWorkState(b, now) ? 0 : 1;
+    if (ah !== bh) return ah - bh;
     var aa = needsAttention(a, now) ? 0 : 1;
     var ba = needsAttention(b, now) ? 0 : 1;
     if (aa !== ba) return aa - ba;
@@ -457,101 +535,13 @@
     return (bn === null ? -1 : bn) - (an === null ? -1 : an);
   }
 
-  function compareCards(a, b) {
-    if (a.attention !== b.attention) return a.attention ? -1 : 1;
-    if (a.waitMs !== b.waitMs) return b.waitMs - a.waitMs;
-    if (b.pending.length !== a.pending.length) return b.pending.length - a.pending.length;
-    return a.order - b.order;
-  }
-
-  /* opts: { now, error } */
-  function buildCards(list, opts) {
-    var options = opts || {};
-    var now = options.now === undefined ? nowMs() : options.now;
-    var error = !!options.error;
-    var map = {};
-    var extras = {};
-    var order = 0;
-
-    ACTIVE_TARGETS.forEach(function (def) {
-      map[def.key] = {
-        key: def.key,
-        icon: def.icon,
-        label: def.label,
-        items: [],
-        order: order
-      };
-      order += 1;
-    });
-
-    (list || []).forEach(function (item) {
-      var g = groupKeyFor(item);
-      if (!map[g] && !extras[g]) {
-        var def = groupInfo(g);
-        extras[g] = { key: g, icon: def.icon, label: def.label, items: [], order: 0 };
-      }
-      (map[g] || extras[g]).items.push(item);
-    });
-
-    var extraKeys = Object.keys(extras).sort();
-    var cards = ACTIVE_TARGETS.map(function (def) {
-      return map[def.key];
-    }).concat(
-      extraKeys.map(function (key) {
-        return extras[key];
-      })
-    );
-    /* 기타 카드는 활성 5명 뒤에 둡니다(동점일 때). */
-    cards.forEach(function (card, index) {
-      if (card.items.length && card.order === 0 && !map[card.key]) card.order = 100 + index;
-      card.pending = card.items.filter(function (item) {
-        return !isClosed(item);
-      });
-      card.done = card.items.filter(function (item) {
-        return isDone(item);
-      });
-      card.doneNoReply = card.items.filter(function (item) {
-        return isDoneNoReply(item);
-      });
-      card.pending.sort(function (a, b) {
-        return comparePending(a, b, now);
-      });
-      card.total = card.items.length;
-      card.ackedCount = card.done.filter(function (item) {
-        return item.acked;
-      }).length;
-      card.sharedCount = card.items.filter(function (item) {
-        return isSharedKey(item);
-      }).length;
-      card.lastRepliedAt = null;
-      var lastReplyMs = -1;
-      card.done.forEach(function (item) {
-        var ms = parseTime(item.repliedAt);
-        if (ms !== null && ms > lastReplyMs) {
-          lastReplyMs = ms;
-          card.lastRepliedAt = item.repliedAt;
-        }
-      });
-      card.waitMs = 0;
-      card.pending.forEach(function (item) {
-        var wait = waitMs(item, now);
-        if (wait > card.waitMs) card.waitMs = wait;
-      });
-      card.attention = error || card.pending.some(function (item) {
-        return needsAttention(item, now);
-      });
-    });
-
-    cards.sort(compareCards);
-    return cards;
-  }
-
   function filterItems(list, status, target, now) {
     return (list || [])
       .filter(function (item) {
         if (target && target !== "all" && groupKeyFor(item) !== target) return false;
         if (!status || status === "all") return true;
         var cls = classify(item);
+        if (status === "pending") return cls === "pending-read" || cls === "pending-unread";
         if (status === "acked") return cls === "done" && item.acked;
         return cls === status;
       })
@@ -580,7 +570,7 @@
     return null;
   }
 
-  /* ------------------------------------------------------------ 렌더 */
+  /* ------------------------------------------------------------ 상태 배너 */
 
   function isStale() {
     if (!lastFetchedAt) return false;
@@ -675,13 +665,18 @@
     els.stateText.textContent = banner.text;
   }
 
+  /* ------------------------------------------------------------ 요약 (작게 한 줄) */
+
   function renderSummary() {
+    var now = nowMs();
     var total = items.length;
     var done = 0;
     var doneNoReply = 0;
     var pendingRead = 0;
     var pendingUnread = 0;
     var acked = 0;
+    var attention = 0;
+    var held = 0;
     var answerTargets = 0;
     var answeredTargets = 0;
     items.forEach(function (item) {
@@ -696,6 +691,8 @@
       } else {
         pendingUnread += 1;
       }
+      if (needsAttention(item, now)) attention += 1;
+      if (isHeldWorkState(item, now)) held += 1;
       if (isAnswerTarget(item)) {
         answerTargets += 1;
         if (cls === "done") answeredTargets += 1;
@@ -706,118 +703,53 @@
     if (els.countDoneNoReply) els.countDoneNoReply.textContent = String(doneNoReply);
     if (els.countPendingRead) els.countPendingRead.textContent = String(pendingRead);
     if (els.countPendingUnread) els.countPendingUnread.textContent = String(pendingUnread);
+    if (els.countPending) els.countPending.textContent = String(pendingRead + pendingUnread);
+    if (els.countAttention) els.countAttention.textContent = String(attention);
     if (els.countAcked) els.countAcked.textContent = String(acked);
+    if (els.countHeld) els.countHeld.textContent = String(held);
+    if (els.heldSummary) els.heldSummary.classList.toggle("is-active", held > 0);
     var rate = rateInfo(answerTargets, answeredTargets, total);
     if (els.rateLabel) els.rateLabel.textContent = rate.label;
     if (els.rateValue) els.rateValue.textContent = rate.text;
     if (els.rateFoot) els.rateFoot.textContent = rate.foot;
-    (els.tiles || []).forEach(function (tile) {
-      var key = tile.getAttribute("data-status-filter");
-      var active = key === statusFilter;
-      tile.classList.toggle("is-active", active);
-      tile.setAttribute("aria-pressed", active ? "true" : "false");
-    });
   }
 
-  function pendingItemNode(item, now) {
-    var li = document.createElement("li");
-    li.className = "board-card-item";
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = "board-item";
-    button.setAttribute("data-id", item.id);
-    button.setAttribute("data-state", classify(item));
+  /* ------------------------------------------------------------ 필터 (접기) */
 
-    var info = stateInfo(item);
-    var actor = actorInfo(item.sender, item.authKind);
-    button.appendChild(make("span", "board-item-sender", actor.label));
-    button.appendChild(make("span", "board-item-title", excerpt(item.message)));
-    button.appendChild(badge("board-badge--" + info.key, info.label));
-    if (isSharedKey(item)) button.appendChild(badge("board-badge--shared", "공용 릴레이"));
-    button.appendChild(make("span", "board-item-read", readReceiptText(item, now)));
-    button.appendChild(make("span", "board-item-age", "대기 " + elapsedText(waitMs(item, now))));
-
-    button.addEventListener("click", function () {
-      openDetail(item.id);
-    });
-    li.appendChild(button);
-    return li;
-  }
-
-  function cardNode(card, now) {
-    var article = document.createElement("article");
-    article.className = "board-card board-card--" + card.key.replace(/[^a-z0-9_-]/gi, "_");
-    if (targetFilter === card.key) article.classList.add("is-selected");
-    if (card.attention) article.classList.add("is-attention");
-    article.setAttribute("data-target-key", card.key);
-    article.setAttribute("data-attention", card.attention ? "true" : "false");
-
-    var select = document.createElement("button");
-    select.type = "button";
-    select.className = "board-card-select";
-    select.setAttribute("data-target-key", card.key);
-    var pressed = targetFilter === card.key;
-    select.setAttribute("aria-pressed", pressed ? "true" : "false");
-    select.setAttribute(
-      "aria-label",
-      card.label + " — " + (pressed ? "AI 필터 해제" : "이 AI만 보기")
-    );
-    select.appendChild(make("span", "board-card-icon", card.icon));
-    select.appendChild(make("span", "board-card-name", card.label));
-    select.appendChild(
-      make(
-        "span",
-        "board-card-counts",
-        "미처리 " + card.pending.length + " · 완료 " + card.done.length +
-          " · 답변 없음 " + card.doneNoReply.length
-      )
-    );
-    if (loadError) {
-      select.appendChild(badge("board-badge--error", "조회 오류"));
-    } else if (card.attention) {
-      select.appendChild(badge("board-badge--attention", "주의 필요"));
-    }
-    select.addEventListener("click", function () {
-      toggleTargetFilter(card.key);
-    });
-    article.appendChild(select);
-
-    var meta = make(
-      "p",
-      "board-card-meta",
-      "최근 답변: " +
-        (card.lastRepliedAt ? kstLabel(card.lastRepliedAt, now) : "없음") +
-        (card.pending.length ? " · 최장 대기 " + elapsedText(card.waitMs) : "")
-    );
-    article.appendChild(meta);
-
-    var list = document.createElement("ul");
-    list.className = "board-card-items";
-    if (!card.pending.length) {
-      list.appendChild(make("li", "board-card-none", "미처리 지시 없음"));
+  function filterSummaryText() {
+    var parts = [STATUS_FILTER_LABELS[statusFilter] || "전체 작업"];
+    if (targetFilter && targetFilter !== "all") {
+      var group = groupInfo(targetFilter);
+      parts.push(group.icon + " " + group.label);
     } else {
-      card.pending.forEach(function (item) {
-        list.appendChild(pendingItemNode(item, now));
-      });
+      parts.push("전체 AI");
     }
-    article.appendChild(list);
-
-    var foot = make(
-      "p",
-      "board-card-foot",
-      "답변 완료 " + card.done.length + "건 · 종료 기록(답변 없음) " + card.doneNoReply.length +
-        "건 · ACK 확인 " + card.ackedCount + "건" +
-        (card.sharedCount ? " · 공용 릴레이 " + card.sharedCount + "건" : "")
-    );
-    article.appendChild(foot);
-    return article;
+    return parts.join(" · ");
   }
 
-  function syncTargetOptions(cards) {
+  function renderFilter() {
+    if (els.filterToggle) {
+      els.filterToggle.setAttribute("aria-expanded", filterOpen ? "true" : "false");
+      els.filterToggle.textContent =
+        "필터 · " + filterSummaryText() + (filterOpen ? " ▴" : " ▾");
+    }
+    if (els.filterPanel) els.filterPanel.hidden = !filterOpen;
+    if (els.filterSummary) els.filterSummary.textContent = filterSummaryText();
+    if (els.filterReset) {
+      var active = statusFilter !== "all" || (targetFilter && targetFilter !== "all");
+      els.filterReset.hidden = !active;
+    }
+    if (els.statusSelect && els.statusSelect.value !== statusFilter) {
+      els.statusSelect.value = statusFilter;
+    }
+  }
+
+  function syncTargetOptions() {
     if (!els.targetSelect) return;
     var wanted = {};
-    cards.forEach(function (card) {
-      wanted[card.key] = card.label;
+    items.forEach(function (item) {
+      var key = groupKeyFor(item);
+      if (!wanted[key]) wanted[key] = groupInfo(key).label;
     });
     /* 기타 대상 option 은 데이터에 있을 때만 동적으로 붙입니다. */
     Array.prototype.slice.call(els.targetSelect.options || []).forEach(function (option) {
@@ -843,70 +775,63 @@
     els.targetSelect.value = exists ? keep : "all";
   }
 
-  function renderCards() {
-    if (!els.cards) return;
-    var now = nowMs();
-    var cards = buildCards(items, { now: now, error: !!loadError });
-    syncTargetOptions(cards);
-    els.cards.textContent = "";
-    cards.forEach(function (card) {
-      els.cards.appendChild(cardNode(card, now));
-    });
-    if (els.cardsEmpty) els.cardsEmpty.hidden = cards.length > 0;
+  /* ------------------------------------------------------------ 간결 작업 리스트 */
+
+  function taskTimeText(item, now) {
+    if (isDone(item)) {
+      return "답변 " + kstLabel(item.repliedAt || item.createdAt, now) + " KST";
+    }
+    if (isDoneNoReply(item)) {
+      return "종료 " + kstLabel(lastUpdatedAt(item), now) + " KST · 답변 없음";
+    }
+    return (
+      "대기 " + elapsedText(waitMs(item, now)) + " · 최근 갱신 " +
+      kstLabel(lastUpdatedAt(item), now) + " KST"
+    );
   }
 
-  function listRowNode(item, now) {
+  function taskCardNode(item, now) {
     var li = document.createElement("li");
-    li.className = "board-list-item";
+    li.className = "task-list-item";
     li.setAttribute("role", "listitem");
+
     var button = document.createElement("button");
     button.type = "button";
-    button.className = "board-row";
+    button.className = "task-card";
+    var flowView = flowViewFor(item, now);
+    var workState = workStateInfo(item, flowView);
+    if (needsAttention(item, now) || workState) button.classList.add("is-attention");
     button.setAttribute("data-id", item.id);
     button.setAttribute("data-state", classify(item));
     button.setAttribute("data-target-key", groupKeyFor(item));
+    if (workState) button.setAttribute("data-work-state", workState.key);
 
     var group = groupInfo(groupKeyFor(item));
-    var actor = actorInfo(item.sender, item.authKind);
     var info = stateInfo(item);
-    button.appendChild(make("span", "board-row-target", group.icon + " " + group.label));
-    button.appendChild(make("span", "board-row-sender", actor.label));
-    button.appendChild(make("span", "board-row-title", excerpt(item.message)));
-    button.appendChild(badge("board-badge--" + info.key, info.label));
+
+    button.appendChild(make("span", "task-card-title", excerpt(item.message)));
+
+    var meta = make("span", "task-card-meta");
+    meta.appendChild(make("span", "task-card-ai", group.icon + " " + group.label));
+    meta.appendChild(badge("board-badge--" + info.key, info.label));
+    var workBadge = workStateBadge(workState);
+    if (workBadge) meta.appendChild(workBadge);
     var ack = ackInfo(item);
-    if (ack) button.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
-    if (isSharedKey(item)) button.appendChild(badge("board-badge--shared", "공용 릴레이"));
-    button.appendChild(make("span", "board-row-read", readReceiptText(item, now)));
-    if (isDone(item)) {
-      button.appendChild(
-        make(
-          "span",
-          "board-row-time",
-          "답변 " + kstLabel(item.repliedAt, now) + " KST"
-        )
-      );
-    } else if (isDoneNoReply(item)) {
-      button.appendChild(make("span", "board-row-time", "답변 없음 · 종료 기록"));
-    } else {
-      button.appendChild(make("span", "board-row-time", "대기 " + elapsedText(waitMs(item, now))));
-    }
+    if (ack) meta.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
+    if (needsAttention(item, now)) meta.appendChild(badge("board-badge--attention", "주의"));
+    if (isSharedKey(item)) meta.appendChild(badge("board-badge--shared", "공용 릴레이"));
+    button.appendChild(meta);
+
+    var foot = make("span", "task-card-foot");
+    foot.appendChild(make("span", "task-card-read", readReceiptText(item, now)));
+    foot.appendChild(make("span", "task-card-time", taskTimeText(item, now)));
+    button.appendChild(foot);
 
     button.addEventListener("click", function () {
-      openDetail(item.id);
+      openDetail(item.id, button);
     });
     li.appendChild(button);
     return li;
-  }
-
-  function filterSummaryText() {
-    var parts = [STATUS_FILTER_LABELS[statusFilter] || "전체 지시"];
-    if (targetFilter && targetFilter !== "all") {
-      var group = groupInfo(targetFilter);
-      parts.push(group.icon + " " + group.label);
-    } else {
-      parts.push("전체 AI");
-    }
-    return parts.join(" · ");
   }
 
   function renderList() {
@@ -915,28 +840,23 @@
     var rows = filterItems(items, statusFilter, targetFilter, now);
     els.list.textContent = "";
     rows.forEach(function (item) {
-      els.list.appendChild(listRowNode(item, now));
+      els.list.appendChild(taskCardNode(item, now));
     });
     if (els.empty) {
       els.empty.hidden = rows.length > 0;
       if (!rows.length) {
         if (loadError && !items.length) {
-          els.empty.textContent = "조회 오류로 표시할 지시가 없습니다.";
+          els.empty.textContent = "조회 오류로 표시할 작업이 없습니다.";
         } else if (lastFetchedAt && !items.length) {
-          els.empty.textContent = "조회 0건 — 표시할 지시가 없습니다.";
+          els.empty.textContent = "조회 0건 — 표시할 작업이 없습니다.";
         } else {
-          els.empty.textContent = "선택한 필터에 맞는 지시가 없습니다.";
+          els.empty.textContent = "선택한 필터에 맞는 작업이 없습니다.";
         }
       }
     }
-    if (els.filterSummary) els.filterSummary.textContent = filterSummaryText();
   }
 
-  function renderFilterReset() {
-    if (!els.filterReset) return;
-    var active = statusFilter !== "all" || (targetFilter && targetFilter !== "all");
-    els.filterReset.hidden = !active;
-  }
+  /* ------------------------------------------------------------ 작업 flow 상세 */
 
   function addMeta(dl, label, value) {
     dl.appendChild(make("dt", "board-detail-meta-label", label));
@@ -968,24 +888,42 @@
     var actor = actorInfo(item.sender, item.authKind);
     var group = groupInfo(groupKeyFor(item));
     var replyActor = replyActorInfo(item);
+    var flowView = flowViewFor(item, now);
+    var workState = workStateInfo(item, flowView);
+
+    els.detailBody.appendChild(make("p", "board-detail-task-title", excerpt(item.message, 80)));
 
     var badges = make("div", "board-detail-badges");
     badges.appendChild(badge("board-badge--" + info.key, info.label));
+    var workBadge = workStateBadge(workState);
+    if (workBadge) badges.appendChild(workBadge);
     var ack = ackInfo(item);
     if (ack) badges.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
+    if (needsAttention(item, now)) badges.appendChild(badge("board-badge--attention", "주의"));
     if (isSharedKey(item)) badges.appendChild(badge("board-badge--shared", "공용 릴레이"));
     els.detailBody.appendChild(badges);
+
+    if (workState && workState.source === "fallback") {
+      var heldNote = make(
+        "p",
+        "board-detail-limit board-held-note",
+        "업무 상태 보류/미실행 — 답변은 기록됐지만 실제 업무 상태는 보류/미실행으로 보고됐습니다. 답변 완료 통계에는 그대로 집계되며 작업 단계로 추정하지 않습니다."
+      );
+      heldNote.setAttribute("data-work-state-note", "held");
+      els.detailBody.appendChild(heldNote);
+    }
 
     var meta = document.createElement("dl");
     meta.className = "board-detail-meta";
     addMeta(meta, "메시지 ID", item.id);
-    addMeta(meta, "수신 대상", group.icon + " " + group.label);
+    addMeta(meta, "담당 AI", group.icon + " " + group.label);
     addMeta(
       meta,
       "발신자",
       actor.label + (item.authKind ? " (" + item.authKind + ")" : "")
     );
     addMeta(meta, "지시 시각", kstLabel(item.createdAt, now) + " KST");
+    addMeta(meta, "최근 갱신", taskTimeText(item, now));
     addMeta(meta, "읽음", readReceiptText(item, now));
     addMeta(
       meta,
@@ -1015,23 +953,52 @@
       );
     }
 
-    /* 작업 계획 — 기존 지시 원문만. 구조화된 계획 보고는 없음. */
-    var plan = detailSection("작업 계획");
-    plan.setAttribute("data-detail-section", "plan");
-    plan.appendChild(
-      make(
-        "p",
-        "board-detail-note",
-        "AI가 따로 보고한 작업 계획은 feed에 없습니다 — 지시 원문에 명시된 내용만 표시합니다."
-      )
-    );
-    plan.appendChild(make("h4", "board-detail-subtitle", "지시 원문"));
-    plan.appendChild(make("div", "board-detail-message", item.message));
-    els.detailBody.appendChild(plan);
+    /* 주 내용: 실제 업무 단계(flow) — 계획 단계 · 실제 상태/변경 KST/근거 · 도식 자리 */
+    if (PM.taskflow) {
+      PM.taskflow.renderTaskFlow(els.detailBody, flowView);
+    } else {
+      var fallback = detailSection("작업 단계 (실제 업무 flow)");
+      fallback.setAttribute("data-detail-section", "taskflow");
+      fallback.appendChild(
+        make("p", "board-detail-limit flow-unreported", "계획/작업 단계 미보고 — 작업 단계 모듈을 불러오지 못했습니다.")
+      );
+      els.detailBody.appendChild(fallback);
+    }
 
-    /* 실제 진행 — 지시 → 읽음 → 답변 타임라인만. 단계·% 추정 없음. */
-    var progress = detailSection("실제 진행");
-    progress.setAttribute("data-detail-section", "progress");
+    /* 보조 기록(접힘): 지시 → 읽음 → 답변 타임라인 · 원문 · 명시 ID 참조 · 답변 내용 */
+    var record = detailSection("보조 기록");
+    record.setAttribute("data-detail-section", "record");
+
+    var toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.id = "board-record-toggle";
+    toggle.className = "board-record-toggle";
+    toggle.setAttribute("aria-expanded", recordOpen ? "true" : "false");
+    toggle.setAttribute("aria-controls", "board-record-body");
+    toggle.textContent =
+      "지시 → 읽음 → 답변 기록 " + (recordOpen ? "접기 ▴" : "펼치기 ▾");
+    record.appendChild(toggle);
+
+    var recordBody = document.createElement("div");
+    recordBody.id = "board-record-body";
+    recordBody.className = "board-record-body";
+    recordBody.hidden = !recordOpen;
+    record.appendChild(recordBody);
+
+    toggle.addEventListener("click", function () {
+      recordOpen = !recordOpen;
+      toggle.setAttribute("aria-expanded", recordOpen ? "true" : "false");
+      toggle.textContent =
+        "지시 → 읽음 → 답변 기록 " + (recordOpen ? "접기 ▴" : "펼치기 ▾");
+      recordBody.hidden = !recordOpen;
+    });
+
+    /* 지시 원문 */
+    recordBody.appendChild(make("h4", "board-detail-subtitle", "지시 원문"));
+    recordBody.appendChild(make("div", "board-detail-message", item.message));
+
+    /* 실제 타임라인 — 지시 → 읽음 → 답변 (보조 기록, 단계 추정 없음) */
+    recordBody.appendChild(make("h4", "board-detail-subtitle", "지시 · 읽음 · 답변 시각"));
     var timeline = document.createElement("ol");
     timeline.className = "board-timeline";
 
@@ -1077,28 +1044,26 @@
       )
     );
     timeline.appendChild(stepReply);
-    progress.appendChild(timeline);
+    recordBody.appendChild(timeline);
 
     var limitNote = make(
       "p",
       "board-detail-limit",
-      "진척 미보고 — 서버 feed에는 지시·읽음·답변 시각만 기록되며 중간 작업 단계·실제 진행률(%)은 보고되지 않습니다."
+      "진척 미보고 — 서버 feed에는 지시·읽음·답변 시각만 기록되며 중간 작업 단계·실제 진행률(%)은 보고되지 않습니다. 작업 단계는 위 '작업 단계 (실제 업무 flow)'에서 명시 보고만 표시합니다."
     );
     limitNote.setAttribute("data-progress", "unreported");
-    progress.appendChild(limitNote);
+    recordBody.appendChild(limitNote);
 
     if (item.reply) {
-      progress.appendChild(make("h4", "board-detail-subtitle", "답변 내용"));
-      progress.appendChild(make("div", "board-detail-reply", item.reply));
+      recordBody.appendChild(make("h4", "board-detail-subtitle", "답변 내용"));
+      recordBody.appendChild(make("div", "board-detail-reply", item.reply));
     }
-    els.detailBody.appendChild(progress);
 
     /* 명시 ID 상호참조 — 본문에 정확히 적힌 ID 만. */
     var refs = extractRefIds(item);
     if (refs.length) {
-      var refSection = detailSection("명시 ID 참조");
-      refSection.setAttribute("data-detail-section", "refs");
-      refSection.appendChild(
+      recordBody.appendChild(make("h4", "board-detail-subtitle", "명시 ID 참조"));
+      recordBody.appendChild(
         make(
           "p",
           "board-detail-note",
@@ -1117,7 +1082,7 @@
           refButton.setAttribute("data-ref-id", refId);
           refButton.textContent = refId + " · " + excerpt(found.message, 24);
           refButton.addEventListener("click", function () {
-            openDetail(refId);
+            openDetail(refId, null);
           });
           li.appendChild(refButton);
         } else {
@@ -1125,9 +1090,10 @@
         }
         refList.appendChild(li);
       });
-      refSection.appendChild(refList);
-      els.detailBody.appendChild(refSection);
+      recordBody.appendChild(refList);
     }
+
+    els.detailBody.appendChild(record);
   }
 
   function render() {
@@ -1136,10 +1102,10 @@
     renderScope();
     renderState();
     renderSummary();
-    renderCards();
+    renderFilter();
+    syncTargetOptions();
     renderList();
     renderDetail();
-    renderFilterReset();
   }
 
   /* ------------------------------------------------------------ 동작 */
@@ -1162,28 +1128,48 @@
     render();
   }
 
-  function toggleTargetFilter(key) {
-    if (!key) return;
-    targetFilter = targetFilter === key ? "all" : key;
-    render();
+  function setFilterPanelOpen(open) {
+    filterOpen = !!open;
+    renderFilter();
+  }
+
+  function toggleFilterPanel() {
+    setFilterPanelOpen(!filterOpen);
   }
 
   function resetFilters() {
     statusFilter = "all";
     targetFilter = "all";
     if (els.targetSelect) els.targetSelect.value = "all";
+    if (els.statusSelect) els.statusSelect.value = "all";
     render();
   }
 
-  function openDetail(id) {
+  function openDetail(id, trigger) {
     if (!id) return;
-    selectedId = String(id);
+    var nextId = String(id);
+    if (selectedId !== nextId) recordOpen = false;
+    if (trigger && trigger.classList && trigger.classList.contains("task-card")) {
+      lastTrigger = trigger;
+    }
+    selectedId = nextId;
     renderDetail();
   }
 
   function closeDetail() {
+    if (!selectedId) return;
     selectedId = null;
+    recordOpen = false;
     renderDetail();
+    var target = lastTrigger;
+    lastTrigger = null;
+    if (target && target.isConnected && typeof target.focus === "function") {
+      try {
+        target.focus();
+      } catch (ignored) {
+        /* 포커스 복귀는 best-effort — 실패해도 화면 상태에는 영향 없음. */
+      }
+    }
   }
 
   /* malformed feed 응답 검증: items 배열이 없거나 비배열이거나 잘못된 행이 있으면 오류.
@@ -1293,12 +1279,17 @@
     statusFilter = "all";
     targetFilter = "all";
     selectedId = null;
+    filterOpen = false;
+    recordOpen = false;
+    lastTrigger = null;
+    flowState = PM.taskflow ? PM.taskflow.createFlowState() : null;
     requestSeq += 1; /* 진행 중이던 응답 무시 */
     if (els.refresh) {
       els.refresh.disabled = false;
       els.refresh.textContent = "새로고침";
     }
     if (els.targetSelect) els.targetSelect.value = "all";
+    if (els.statusSelect) els.statusSelect.value = "all";
     if (mounted) render();
     if (mounted && shown && ctx && ctx.isSignedIn()) startClock();
   }
@@ -1311,47 +1302,48 @@
     els.scope = document.getElementById("board-scope");
     els.state = document.getElementById("board-state");
     els.stateText = document.getElementById("board-state-text");
-    els.tileWrap = document.getElementById("board-summary-tiles");
     els.countTotal = document.getElementById("board-count-total");
     els.countDone = document.getElementById("board-count-done");
     els.countDoneNoReply = document.getElementById("board-count-done-no-reply");
     els.countPendingRead = document.getElementById("board-count-pending-read");
     els.countPendingUnread = document.getElementById("board-count-pending-unread");
+    els.countPending = document.getElementById("board-count-pending");
+    els.countAttention = document.getElementById("board-count-attention");
+    els.countHeld = document.getElementById("board-count-held");
+    els.heldSummary = document.getElementById("board-held-summary");
     els.countAcked = document.getElementById("board-count-acked");
     els.rateLabel = document.getElementById("board-rate-label");
     els.rateValue = document.getElementById("board-rate-value");
     els.rateFoot = document.getElementById("board-rate-foot");
+    els.filterToggle = document.getElementById("board-filter-toggle");
+    els.filterPanel = document.getElementById("board-filter-panel");
     els.targetSelect = document.getElementById("board-target-select");
+    els.statusSelect = document.getElementById("board-status-select");
     els.filterReset = document.getElementById("board-filter-reset");
-    els.cards = document.getElementById("board-cards");
-    els.cardsEmpty = document.getElementById("board-cards-empty");
+    els.filterSummary = document.getElementById("board-filter-summary");
     els.list = document.getElementById("board-list");
     els.empty = document.getElementById("board-empty");
-    els.filterSummary = document.getElementById("board-filter-summary");
     els.detail = document.getElementById("board-detail");
     els.detailTitle = document.getElementById("board-detail-title");
     els.detailBody = document.getElementById("board-detail-body");
     els.detailClose = document.getElementById("board-detail-close");
-
-    els.tiles = els.tileWrap
-      ? Array.prototype.slice.call(
-          els.tileWrap.querySelectorAll(".board-tile[data-status-filter]")
-        )
-      : [];
-    els.tiles.forEach(function (tile) {
-      tile.addEventListener("click", function () {
-        setStatusFilter(tile.getAttribute("data-status-filter"));
-      });
-    });
 
     if (els.refresh) {
       els.refresh.addEventListener("click", function () {
         refresh({ manual: true });
       });
     }
+    if (els.filterToggle) {
+      els.filterToggle.addEventListener("click", toggleFilterPanel);
+    }
     if (els.targetSelect) {
       els.targetSelect.addEventListener("change", function () {
         setTargetFilter(els.targetSelect.value);
+      });
+    }
+    if (els.statusSelect) {
+      els.statusSelect.addEventListener("change", function () {
+        setStatusFilter(els.statusSelect.value);
       });
     }
     if (els.filterReset) {
@@ -1359,6 +1351,17 @@
     }
     if (els.detailClose) {
       els.detailClose.addEventListener("click", closeDetail);
+    }
+    if (els.list) {
+      els.list.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
+        var target = event.target;
+        var card =
+          target && typeof target.closest === "function" ? target.closest(".task-card") : null;
+        if (!card) return;
+        event.preventDefault();
+        openDetail(card.getAttribute("data-id"), card);
+      });
     }
     if (!keyListenerAttached) {
       keyListenerAttached = true;
@@ -1392,6 +1395,14 @@
   board.isClockRunning = function () {
     return clockRunning;
   };
+  board.getFlowState = function () {
+    return ensureFlowState();
+  };
+  /* 향후 backend 단계 보고가 붙으면 이 자리에 명시 flow 상태를 연결합니다(현재는 빈 상태 = 미보고). */
+  board.setFlowState = function (state) {
+    flowState = state;
+    if (mounted) render();
+  };
   board.helpers = {
     normalize: normalize,
     classify: classify,
@@ -1399,10 +1410,17 @@
     isDoneNoReply: isDoneNoReply,
     isClosed: isClosed,
     isAnswerTarget: isAnswerTarget,
+    hasExactHeldPrefix: hasExactHeldPrefix,
+    isHeldNotRun: isHeldNotRun,
+    isHeldWorkState: isHeldWorkState,
+    workStateInfo: workStateInfo,
+    workStateFor: workStateFor,
     parseFeedData: parseFeedData,
     hasRead: hasRead,
     needsAttention: needsAttention,
     waitMs: waitMs,
+    lastUpdatedAt: lastUpdatedAt,
+    taskTimeText: taskTimeText,
     elapsedText: elapsedText,
     excerpt: excerpt,
     extractRefIds: extractRefIds,
@@ -1412,7 +1430,6 @@
     rateInfo: rateInfo,
     groupKeyFor: groupKeyFor,
     groupInfo: groupInfo,
-    buildCards: buildCards,
     filterItems: filterItems,
     compareListItems: compareListItems
   };
@@ -1425,6 +1442,8 @@
   board.closeDetail = closeDetail;
   board.setStatusFilter = setStatusFilter;
   board.setTargetFilter = setTargetFilter;
+  board.setFilterPanelOpen = setFilterPanelOpen;
+  board.toggleFilterPanel = toggleFilterPanel;
   board.resetFilters = resetFilters;
 
   PM.taskboard = board;
