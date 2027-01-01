@@ -890,7 +890,6 @@
       /* 응답·오류 도착 후 재검증 — 이 사이 401 만료·로그아웃·계정 변경·기록 지우기로 batch 가
        * 폐기됐으면 결과를 새 세션 피드/상태/sessionStorage 에 반영하지 않고 조용히 중단합니다. */
       if (!isBatchActive(batch, account)) {
-        if (sendErr && sendErr.status === 401) ctx.handleApiError(sendErr, "");
         return { aborted: true, reason: "inactive_after_call", index: i };
       }
       if (sendErr) {

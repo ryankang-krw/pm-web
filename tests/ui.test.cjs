@@ -6425,6 +6425,163 @@ async function test(name, fn) {
     }
   });
 
+  await test("stale batch 지연 401(임시 기록 지우기 후 새 batch): 새 세션·토큰·배치·피드 유지 — handleApiError/signOut 미호출", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      /* 1차 batch: 첫 대상(피클AI) 응답이 150ms 뒤 401 로 도착하도록 지연 */
+      env.server.sendDelayBySource["dashboard-pickle"] = 150;
+      env.server.failSends["dashboard-pickle"] = 1;
+      env.server.failSends["dashboard-pickle:response"] = {
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "세션이 만료되었습니다" }
+      };
+      type(win, doc.getElementById("dash-input"), "이전 배치 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return sendCalls(env.calls).length >= 1;
+      }, 500);
+
+      /* in-flight 중 임시 기록 지우기 → 이전 batch 폐기, 곧바로 새 batch 시작(피클AI 제외라 지연·401 없음) */
+      doc.getElementById("settings-clear").click();
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "지우기 직후 이전 batch 삭제");
+      /* 피클AI 해제 + 뮤즈·서브 피클 추가 선택(지연·401 없는 대상만) */
+      const pickleBox = doc.getElementById("multi-target-pickle");
+      pickleBox.checked = false;
+      fire(win, pickleBox, "change");
+      ["muse", "sryan"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      type(win, doc.getElementById("dash-input"), "새 배치 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      const newBatchDoneAt = sendCalls(env.calls).length;
+
+      /* 이전 batch 의 지연된 401 이 지금 도착하도록 충분히 기다립니다. */
+      await wait(300);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, newBatchDoneAt, "늦은 401 이후 추가 발송 없음: " + calls.length);
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.message === "이전 배치 지시"; }).length,
+        1,
+        "이전 batch 는 in-flight 1건만(남은 대상 발송 중단)"
+      );
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.message === "새 배치 지시"; }).length,
+        4,
+        "새 batch 는 4명 모두 발송(기존 체크 유지: chatgpt·dot + muse·sryan)"
+      );
+
+      /* 새 세션·토큰 그대로 — stale 401 로 signOut/handleApiError 가 호출되면 안 됩니다. */
+      assert.ok(win.PM.app.state.session, "새 세션이 유지되어야 합니다");
+      assert.strictEqual(win.PM.app.state.session.email, "demo@example.com", "세션 계정 유지");
+      assert.strictEqual(win.PM.app.state.session.token, "session-test-token", "세션 토큰 유지");
+      const storedSession = JSON.parse(win.sessionStorage.getItem(SESSION_KEY) || "null");
+      assert.ok(storedSession, "sessionStorage 세션 유지");
+      assert.strictEqual(storedSession.token, "session-test-token", "sessionStorage 토큰 유지");
+      assert.strictEqual(storedSession.email, "demo@example.com");
+      assert.strictEqual(doc.getElementById("auth-gate").hidden, true, "로그인 화면으로 돌아가면 안 됩니다");
+      assert.strictEqual(doc.getElementById("app").hidden, false, "앱 화면 유지");
+
+      const batchNow = storedMultiBatch(win);
+      assert.ok(batchNow, "새 batch 저장 유지");
+      assert.strictEqual(batchNow.text, "새 배치 지시", "새 batch 가 이전 batch 로 덮이면 안 됩니다");
+      batchNow.items.forEach(function (it) {
+        assert.strictEqual(it.state, "sent", "새 batch 결과 " + it.target);
+      });
+      const feedStored = storedDashboardFeed(win);
+      assert.strictEqual(
+        feedStored.filter(function (e) { return e.message === "이전 배치 지시"; }).length,
+        0,
+        "이전 batch 피드가 섞이면 안 됩니다"
+      );
+      const freshStored = feedStored.filter(function (e) { return e.message === "새 배치 지시"; });
+      assert.strictEqual(freshStored.length, 4, "새 batch 피드 4건 유지");
+      freshStored.forEach(function (e) {
+        assert.ok(String(e.id).indexOf("msg_sent_") === 0, "새 batch 서버 ID 유지: " + e.id);
+      });
+      assert.strictEqual(dashboardRowByBubble(doc, "이전 배치 지시").length, 0, "이전 지시 말풍선 없음");
+      assert.strictEqual(dashboardRowByBubble(doc, "새 배치 지시").length, 4, "새 지시 말풍선 4개");
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1, "새 batch 결과 요약 유지");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("stale batch 지연 401(새 계정 로그인): 새 세션·토큰 유지 · 로그아웃/재설정 없음", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.sendDelayBySource["dashboard-pickle"] = 120;
+      env.server.failSends["dashboard-pickle"] = 1;
+      env.server.failSends["dashboard-pickle:response"] = {
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "세션이 만료되었습니다" }
+      };
+      type(win, doc.getElementById("dash-input"), "이전 계정 배치");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return sendCalls(env.calls).length >= 1;
+      }, 500);
+
+      /* in-flight 중 새 계정으로 로그인된 상황 */
+      const newSession = {
+        token: "session-new-token",
+        tokenType: "Bearer",
+        expiresAt: futureIso(120),
+        email: "new@example.com",
+        issuedAt: new Date().toISOString()
+      };
+      win.PM.app.state.session = newSession;
+      win.sessionStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+
+      /* 이전 batch 의 지연된 401 이 도착하도록 기다립니다. */
+      await wait(300);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1, "계정 전환 후 남은 대상은 발송하지 않습니다: " + calls.length);
+      assert.deepStrictEqual(calls.map(function (c) { return c.body.message; }), ["이전 계정 배치"]);
+      /* stale 401 로 새 계정 세션이 signOut 되면 안 됩니다. */
+      assert.ok(win.PM.app.state.session, "새 계정 세션 유지");
+      assert.strictEqual(win.PM.app.state.session.email, "new@example.com", "새 계정 유지");
+      assert.strictEqual(win.PM.app.state.session.token, "session-new-token", "새 계정 토큰 유지");
+      const storedSession = JSON.parse(win.sessionStorage.getItem(SESSION_KEY) || "null");
+      assert.ok(storedSession, "sessionStorage 새 세션 유지");
+      assert.strictEqual(storedSession.email, "new@example.com");
+      assert.strictEqual(storedSession.token, "session-new-token");
+      assert.strictEqual(doc.getElementById("auth-gate").hidden, true, "로그인 화면으로 돌아가면 안 됩니다");
+      assert.strictEqual(doc.getElementById("app").hidden, false, "앱 화면 유지");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "이전 계정 batch 는 폐기");
+      const feedStored = storedDashboardFeed(win).filter(function (e) { return e.message === "이전 계정 배치"; });
+      feedStored.forEach(function (e) {
+        assert.ok(String(e.id).indexOf("local_") === 0, "늦은 응답의 서버 ID가 반영되면 안 됩니다: " + e.id);
+      });
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true, "이전 batch 결과 패널 숨김");
+      assert.strictEqual(doc.getElementById("dash-send").disabled, false, "전송 잠금 해제");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
   await test("범위 명시: 다중 발송은 비서실 대시보드 전용 · 에이전트 채팅방 1회 질문/자동 회의는 기존 유지", async function () {
     const env = await createEnv();
     try {
