@@ -205,7 +205,20 @@ async function createEnv(config) {
   });
   const win = dom.window;
   const calls = [];
-  const server = { replies: [], feed: [], failNext: null, networkFailNext: null, sendCount: 0 };
+  const server = {
+    replies: [],
+    feed: [],
+    failNext: null,
+    networkFailNext: null,
+    sendCount: 0,
+    /* 다중 발송 테스트용: 대상별 실패 횟수·지연·idempotency 재전송 캐시 */
+    failSends: {},
+    sendDelayMs: 0,
+    sendDelayBySource: {},
+    sendResponses: {},
+    idempotent: {},
+    sendLog: []
+  };
 
   win.fetch = async function (input, init) {
     const url = typeof input === "string" ? input : input.url;
@@ -262,9 +275,58 @@ async function createEnv(config) {
           expires_in: 7200,
           email: "demo@example.com"
         });
-      case "/api/muse-chat/send":
+      case "/api/muse-chat/send": {
         server.sendCount += 1;
-        return reply(200, { ok: true, id: "msg_sent_" + server.sendCount, status: "pending" });
+        const sendSource = (body && body.source) || "";
+        const sendDelay = (server.sendDelayBySource && server.sendDelayBySource[sendSource]) || server.sendDelayMs || 0;
+        if (sendDelay) await wait(sendDelay);
+        /* 창을 닫은 뒤 응답이 늦게 도착해 닫힌 document 를 건드리지 않도록, 테스트에서 응답을 붙잡아 둘 수 있습니다. */
+        if (server.freeze) return new Promise(function () {});
+        /* 검수 보완 테스트용: 2xx 응답 본문을 대상별로 직접 지정 */
+        const overrides = server.sendResponses && server.sendResponses[sendSource];
+        if (overrides && overrides.length) {
+          const ov = overrides.shift();
+          return reply(ov.status, ov.payload);
+        }
+        if (server.failSends && server.failSends[sendSource] > 0) {
+          server.failSends[sendSource] -= 1;
+          const failure = server.failSends[sendSource + ":response"] || {
+            status: 500,
+            payload: { ok: false, error: "http_500", detail: "일시적인 서버 오류" }
+          };
+          return reply(failure.status, failure.payload);
+        }
+        const dedupeKey = body && body.idempotency_key;
+        if (dedupeKey && server.idempotent[dedupeKey]) {
+          const previous = server.idempotent[dedupeKey];
+          return reply(200, {
+            ok: true,
+            id: previous.id,
+            status: "pending",
+            source: sendSource,
+            target: previous.target,
+            duplicate: true,
+            duplicate_reason: "idempotency_key"
+          });
+        }
+        const CANONICAL_TARGETS = {
+          dashboard: "dashboard",
+          "dashboard-pickle": "pickle",
+          "dashboard-sryan": "sryan",
+          "dashboard-chatgpt": "chatgpt",
+          "dashboard-dot": "dot"
+        };
+        const target = CANONICAL_TARGETS[sendSource] || sendSource;
+        const sentId = "msg_sent_" + server.sendCount;
+        server.sendLog.push({
+          source: sendSource,
+          idempotency_key: dedupeKey || null,
+          id: sentId,
+          message: body && body.message
+        });
+        if (dedupeKey) server.idempotent[dedupeKey] = { id: sentId, target: target };
+        return reply(200, { ok: true, id: sentId, status: "pending", source: sendSource, target: target });
+      }
       case "/api/muse-chat/replies":
         return reply(200, { ok: true, count: server.replies.length, items: server.replies });
       case "/api/muse-chat/ack":
@@ -333,6 +395,11 @@ async function createEnv(config) {
     Object.defineProperty(win, "toolManager", { value: cfg.toolManager, configurable: true });
   }
 
+  if (cfg.sessionStorage) {
+    Object.keys(cfg.sessionStorage).forEach(function (key) {
+      win.sessionStorage.setItem(key, cfg.sessionStorage[key]);
+    });
+  }
   if (cfg.session !== false) {
     win.sessionStorage.setItem(
       SESSION_KEY,
@@ -340,7 +407,7 @@ async function createEnv(config) {
         token: "session-test-token",
         tokenType: "Bearer",
         expiresAt: futureIso(120),
-        email: "demo@example.com",
+        email: cfg.sessionEmail || "demo@example.com",
         issuedAt: new Date().toISOString()
       })
     );
@@ -4997,6 +5064,1537 @@ async function test(name, fn) {
       assert.ok(invalidMine && invalidMine.classList.contains("msg--mine"));
       assert.strictEqual(invalidMine.querySelector(".msg-state").textContent, "답변 완료");
       assert.strictEqual(invalidMine.querySelector(".msg-read-receipt").textContent, "읽음 기록 없음");
+    } finally {
+      env.win.close();
+    }
+  });
+
+
+  /* ------------------------------------------------ 다중 수신 · ALL fan-out */
+
+  function storedDashboardFeed(win) {
+    return JSON.parse(win.sessionStorage.getItem("pm.dash.feed.v1") || "[]");
+  }
+
+  function dashboardMineByChip(doc, chipText) {
+    return Array.prototype.filter.call(doc.querySelectorAll("#dash-feed .msg--mine"), function (row) {
+      const chip = row.querySelector(".chip");
+      return chip && chip.textContent === chipText;
+    });
+  }
+
+  function dashboardRowByBubble(doc, bubbleText) {
+    return Array.prototype.filter.call(doc.querySelectorAll("#dash-feed .msg"), function (row) {
+      const bubble = row.querySelector(".bubble");
+      return bubble && bubble.textContent === bubbleText;
+    });
+  }
+
+  function checkMulti(doc, key) {
+    const box = doc.getElementById("multi-target-" + key);
+    assert.ok(box, key + " 체크박스가 없습니다");
+    box.checked = true;
+    fire(doc.defaultView, box, "change");
+    return box;
+  }
+
+  function selectedCount(doc) {
+    return ["muse", "pickle", "sryan", "chatgpt", "dot"].filter(function (key) {
+      return doc.getElementById("multi-target-" + key).checked;
+    }).length;
+  }
+
+  await test("다중 발송: 3명 선택 fan-out → 대상별 독립 호출 · 독립 idempotency key · 독립 메시지 ID · 정확한 수신 칩", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      assert.strictEqual(doc.getElementById("multi-panel").hidden, false, "다중 패널이 보여야 합니다");
+      assert.strictEqual(doc.getElementById("target-field").hidden, true, "단일 선택은 숨겨야 합니다");
+      ["pickle", "sryan", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      assert.strictEqual(
+        doc.getElementById("multi-summary").textContent,
+        "발송 대상 3명: 피클AI · 서브 피클 · 닷",
+        "전송 전 발송 대상 목록/개수 표시"
+      );
+      type(win, doc.getElementById("dash-input"), "다중 테스트 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(150);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 3, "3명에게 각각 1회씩 독립 호출해야 합니다");
+      assert.deepStrictEqual(
+        calls.map(function (c) { return c.body.source; }),
+        ["dashboard-pickle", "dashboard-sryan", "dashboard-dot"],
+        "대상별 source 가 정확해야 합니다"
+      );
+      const keys = calls.map(function (c) { return c.body.idempotency_key; });
+      assert.ok(
+        keys.every(function (k) { return typeof k === "string" && k.length > 0; }),
+        "대상별 idempotency_key 가 있어야 합니다"
+      );
+      assert.strictEqual(new Set(keys).size, 3, "대상별 idempotency_key 는 독립이어야 합니다");
+      calls.forEach(function (c) {
+        assert.strictEqual(c.body.message, "다중 테스트 지시");
+        assert.strictEqual(c.body.meeting_turns, undefined);
+        assert.strictEqual(c.headers.Authorization, "Bearer session-test-token");
+      });
+
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "다중 테스트 지시"; });
+      assert.strictEqual(stored.length, 3);
+      assert.deepStrictEqual(
+        stored.map(function (e) { return e.id; }),
+        ["msg_sent_1", "msg_sent_2", "msg_sent_3"],
+        "대상별 독립 메시지 ID"
+      );
+      assert.deepStrictEqual(stored.map(function (e) { return e.target; }), ["pickle", "sryan", "dot"]);
+      assert.deepStrictEqual(stored.map(function (e) { return e.status; }), ["pending", "pending", "pending"]);
+
+      const chips = Array.prototype.map.call(doc.querySelectorAll("#dash-feed .msg--mine .chip"), function (el) {
+        return el.textContent;
+      });
+      assert.deepStrictEqual(chips, ["🥒 피클AI에게", "🌿 피클(Sryan)에게", "🔵 닷에게"]);
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "3");
+
+      assert.strictEqual(doc.getElementById("multi-result").hidden, false);
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1);
+      const items = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(items.length, 3);
+      ["피클AI", "서브 피클", "닷"].forEach(function (label, idx) {
+        assert.ok(items[idx].classList.contains("is-sent"), label + " 성공 표시");
+        assert.ok(items[idx].textContent.indexOf(label) !== -1, label + " 이름 표시");
+        assert.ok(
+          items[idx].querySelector(".multi-result-id").textContent.indexOf("msg_sent_" + (idx + 1)) !== -1,
+          label + " 독립 ID 표시"
+        );
+      });
+      assert.strictEqual(doc.getElementById("multi-retry").hidden, true, "모두 성공하면 재시도 버튼은 숨김");
+      assert.strictEqual(doc.getElementById("dash-send").disabled, false);
+      assert.strictEqual(doc.getElementById("dash-input").value, "");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("ALL 전체 선택: 활성 5명에게만 각각 독립 fan-out — 미연결 AG/Gemini 호출 0건 · source=all 0건 · 사전 표시", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      const allButton = doc.getElementById("multi-all");
+      assert.ok(/\bALL\b/.test(allButton.textContent), "ALL 버튼 라벨");
+      allButton.click();
+
+      ["muse", "pickle", "sryan", "chatgpt", "dot"].forEach(function (key) {
+        const box = doc.getElementById("multi-target-" + key);
+        assert.strictEqual(box.checked, true, key + " 가 ALL 로 선택되어야 합니다");
+        assert.strictEqual(box.disabled, false, key + " 는 활성 대상");
+      });
+      ["antigravity", "gemini"].forEach(function (key) {
+        const box = doc.getElementById("multi-target-" + key);
+        assert.strictEqual(box.checked, false, key + " 는 선택되면 안 됩니다");
+        assert.strictEqual(box.disabled, true, key + " 는 disabled 여야 합니다");
+        assert.ok(box.closest("label").textContent.indexOf("미연결 · 수동 지원") !== -1);
+      });
+      assert.strictEqual(allButton.getAttribute("aria-pressed"), "true");
+      assert.strictEqual(
+        doc.getElementById("multi-summary").textContent,
+        "발송 대상 5명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷",
+        "전송 전 전체 발송 대상/개수 사전 표시"
+      );
+      assert.strictEqual(sendCalls(env.calls).length, 0, "선택만으로는 전송하지 않습니다");
+
+      type(win, doc.getElementById("dash-input"), "ALL 공지 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(200);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 5, "ALL 은 정확히 활성 5명에게만 호출해야 합니다");
+      assert.deepStrictEqual(
+        calls.map(function (c) { return c.body.source; }),
+        ["dashboard", "dashboard-pickle", "dashboard-sryan", "dashboard-chatgpt", "dashboard-dot"]
+      );
+      calls.forEach(function (c) {
+        assert.notStrictEqual(c.body.source, "all", "가짜 source=all 금지");
+        assert.ok(!/antigravity|gemini/i.test(String(c.body.source)), "미연결 대상 source 금지");
+        assert.strictEqual(c.body.message, "ALL 공지 테스트");
+      });
+      const keys = calls.map(function (c) { return c.body.idempotency_key; });
+      assert.strictEqual(new Set(keys).size, 5, "5명 각각 독립 idempotency key");
+
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "ALL 공지 테스트"; });
+      assert.strictEqual(stored.length, 5);
+      assert.strictEqual(new Set(stored.map(function (e) { return e.id; })).size, 5, "5명 각각 독립 메시지 ID");
+      assert.ok(
+        stored.every(function (e) { return String(e.id).indexOf("msg_sent_") === 0; }),
+        "모두 서버가 돌려준 독립 ID"
+      );
+      const chips = Array.prototype.map.call(doc.querySelectorAll("#dash-feed .msg--mine .chip"), function (el) {
+        return el.textContent;
+      });
+      assert.deepStrictEqual(chips, [
+        "✨ 메타 뮤즈에게",
+        "🥒 피클AI에게",
+        "🌿 피클(Sryan)에게",
+        "🤖 Codex에게",
+        "🔵 닷에게"
+      ]);
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("성공 5명") !== -1);
+      assert.strictEqual(doc.getElementById("multi-retry").hidden, true);
+
+      /* ALL 을 다시 누르면 활성 5명 전체 해제, 선택 0명이면 전송하지 않습니다. */
+      allButton.click();
+      assert.strictEqual(selectedCount(doc), 0, "ALL 재클릭 시 전체 해제");
+      assert.strictEqual(allButton.getAttribute("aria-pressed"), "false");
+      assert.strictEqual(
+        doc.getElementById("multi-summary").textContent,
+        "발송 대상 0명 — 대상을 1명 이상 선택하세요"
+      );
+      const before = sendCalls(env.calls).length;
+      type(win, doc.getElementById("dash-input"), "대상 없이 제출");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(60);
+      assert.strictEqual(sendCalls(env.calls).length, before, "대상이 없으면 호출 0건");
+      assert.strictEqual(doc.getElementById("dash-input").value, "대상 없이 제출", "대상이 없으면 입력을 지우지 않습니다");
+      assert.ok(doc.getElementById("toasts").textContent.indexOf("1명 이상 선택") !== -1);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("부분 실패: 성공/실패 구분 표시 + '실패 대상만 재시도'는 실패 대상만 같은 idempotency key 로 재호출(성공 대상 재발송 0건)", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.failSends["dashboard-chatgpt"] = 1;
+      type(win, doc.getElementById("dash-input"), "부분 실패 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(200);
+
+      let calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 3, "실패해도 나머지 대상은 계속 보내야 합니다");
+      assert.deepStrictEqual(
+        calls.map(function (c) { return c.body.source; }),
+        ["dashboard-pickle", "dashboard-chatgpt", "dashboard-dot"]
+      );
+      const pickleCall = calls[0];
+      const chatgptCall = calls[1];
+      const dotCall = calls[2];
+
+      const summary = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary.indexOf("부분 실패") !== -1, "부분 실패 표시: " + summary);
+      assert.ok(summary.indexOf("성공 2명") !== -1, "성공 2명 표시");
+      assert.ok(summary.indexOf("실패 1명") !== -1, "실패 1명 표시");
+
+      const items = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(items.length, 3);
+      assert.ok(items[0].classList.contains("is-sent"), "피클AI 성공");
+      assert.ok(items[0].textContent.indexOf("msg_sent_1") !== -1);
+      assert.ok(items[1].classList.contains("is-failed"), "Codex 실패");
+      assert.ok(items[1].textContent.indexOf("Codex") !== -1, "실패 대상 이름");
+      assert.ok(items[1].textContent.indexOf("일시적인 서버 오류") !== -1, "실패 사유 표시");
+      assert.ok(items[2].classList.contains("is-sent"), "닷 성공");
+      assert.ok(items[2].textContent.indexOf("msg_sent_3") !== -1);
+
+      const retry = doc.getElementById("multi-retry");
+      assert.strictEqual(retry.hidden, false, "실패가 있으면 재시도 버튼 표시");
+      assert.ok(retry.textContent.indexOf("실패 대상만 재시도") !== -1);
+
+      let stored = storedDashboardFeed(win).filter(function (e) { return e.message === "부분 실패 테스트"; });
+      assert.strictEqual(stored.length, 3);
+      assert.deepStrictEqual(stored.map(function (e) { return e.status; }), ["pending", "failed", "pending"]);
+      assert.strictEqual(stored[0].id, "msg_sent_1");
+      assert.strictEqual(stored[2].id, "msg_sent_3");
+      assert.ok(String(stored[1].id).indexOf("local_") === 0, "실패 항목은 아직 서버 ID 없음");
+
+      retry.click();
+      await wait(200);
+
+      calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 4, "재시도는 실패한 1명만 추가 호출해야 합니다");
+      assert.strictEqual(calls[3].body.source, "dashboard-chatgpt");
+      assert.strictEqual(calls[3].body.message, "부분 실패 테스트");
+      assert.strictEqual(
+        calls[3].body.idempotency_key,
+        chatgptCall.body.idempotency_key,
+        "재시도는 처음과 같은 idempotency key 로 보내 중복 생성을 막습니다"
+      );
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.source === "dashboard-pickle"; }).length,
+        1,
+        "성공 대상(피클AI) 재발송 0건"
+      );
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.source === "dashboard-dot"; }).length,
+        1,
+        "성공 대상(닷) 재발송 0건"
+      );
+      assert.notStrictEqual(chatgptCall.body.idempotency_key, pickleCall.body.idempotency_key);
+      assert.notStrictEqual(chatgptCall.body.idempotency_key, dotCall.body.idempotency_key);
+
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1);
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("성공 3명") !== -1);
+      assert.strictEqual(retry.hidden, true, "모두 성공하면 재시도 버튼 숨김");
+
+      stored = storedDashboardFeed(win).filter(function (e) { return e.message === "부분 실패 테스트"; });
+      assert.deepStrictEqual(stored.map(function (e) { return e.status; }), ["pending", "pending", "pending"]);
+      assert.deepStrictEqual(
+        stored.map(function (e) { return e.id; }),
+        ["msg_sent_1", "msg_sent_4", "msg_sent_3"],
+        "재시도 후 실패 항목도 독립 서버 ID 로 교체"
+      );
+      assert.strictEqual(new Set(stored.map(function (e) { return e.id; })).size, 3);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("전송 중에는 버튼이 잠기고 같은 폼을 여러 번 제출해도 중복 발송하지 않는다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      env.server.sendDelayMs = 40;
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      type(win, doc.getElementById("dash-input"), "중복 방지 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      assert.strictEqual(doc.getElementById("dash-send").disabled, true, "전송 중 전송 버튼 잠김");
+      assert.strictEqual(doc.getElementById("multi-toggle").disabled, true, "전송 중 모드 토글 잠김");
+      /* 전송 중 두 번 더 제출 */
+      submit(win, doc.getElementById("dash-composer"));
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(250);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 2, "대상 2명에게 정확히 1회씩만 호출");
+      assert.deepStrictEqual(calls.map(function (c) { return c.body.source; }), ["dashboard-pickle", "dashboard-dot"]);
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "중복 방지 테스트"; });
+      assert.strictEqual(stored.length, 2, "중복 말풍선 없음");
+      assert.strictEqual(doc.getElementById("dash-send").disabled, false, "전송 후 버튼 해제");
+      assert.strictEqual(doc.getElementById("multi-toggle").disabled, false);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("다중 발송: 대상별 독립 read_at/read_by 배지와 회신 상태가 따로 표시된다", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      ["muse", "pickle", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      type(win, doc.getElementById("dash-input"), "개별 상태 확인");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(150);
+      assert.strictEqual(sendCalls(env.calls).length, 3);
+
+      const readAtMuse = isoAgo(3);
+      const readAtPickle = isoAgo(2);
+      env.server.replies = [
+        {
+          id: "msg_sent_1",
+          message: "개별 상태 확인",
+          reply: "뮤즈 응답입니다",
+          source: "dashboard",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "dashboard",
+          replied_by: "muse",
+          reply_auth_kind: "muse_key",
+          status: "done",
+          acked: false,
+          read_at: readAtMuse,
+          read_by: "muse",
+          read_auth_kind: "muse_key",
+          created_at: isoAgo(5),
+          replied_at: isoAgo(3)
+        },
+        {
+          id: "msg_sent_2",
+          message: "개별 상태 확인",
+          reply: "피클 응답입니다",
+          source: "dashboard-pickle",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "pickle",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
+          status: "done",
+          acked: false,
+          read_at: readAtPickle,
+          read_by: "bridge",
+          read_auth_kind: "api_key",
+          created_at: isoAgo(5),
+          replied_at: isoAgo(2)
+        },
+        {
+          id: "msg_sent_3",
+          message: "개별 상태 확인",
+          reply: "닷 응답입니다",
+          source: "dashboard-dot",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          status: "done",
+          acked: false,
+          read_at: null,
+          read_by: null,
+          read_auth_kind: null,
+          created_at: isoAgo(5),
+          replied_at: isoAgo(1)
+        }
+      ];
+      doc.getElementById("dash-refresh").click();
+      await wait(200);
+
+      const chat = win.PM.chat;
+      const museRows = dashboardMineByChip(doc, "✨ 메타 뮤즈에게");
+      const pickleRows = dashboardMineByChip(doc, "🥒 피클AI에게");
+      const dotRows = dashboardMineByChip(doc, "🔵 닷에게");
+      assert.strictEqual(museRows.length, 1);
+      assert.strictEqual(pickleRows.length, 1);
+      assert.strictEqual(dotRows.length, 1);
+
+      assert.strictEqual(
+        museRows[0].querySelector(".msg-read-receipt").textContent,
+        "읽음 · ✨ 뮤즈 · " + chat.kstShortLabel(readAtMuse),
+        "뮤즈 대상 독립 read_at/read_by"
+      );
+      assert.strictEqual(
+        pickleRows[0].querySelector(".msg-read-receipt").textContent,
+        "읽음 · 공용 릴레이 · " + chat.kstShortLabel(readAtPickle),
+        "피클AI 대상의 공용 키 읽음은 공용 릴레이로 표시(위조 금지)"
+      );
+      assert.strictEqual(
+        dotRows[0].querySelector(".msg-read-receipt").textContent,
+        "읽음 기록 없음",
+        "read_at 없는 대상은 읽음 기록 없음"
+      );
+      [museRows[0], pickleRows[0], dotRows[0]].forEach(function (row) {
+        assert.strictEqual(row.querySelector(".msg-state").textContent, "답변 완료", "대상별 회신 상태 완료");
+      });
+
+      const museReplyRows = dashboardRowByBubble(doc, "뮤즈 응답입니다");
+      const pickleReplyRows = dashboardRowByBubble(doc, "피클 응답입니다");
+      const dotReplyRows = dashboardRowByBubble(doc, "닷 응답입니다");
+      assert.strictEqual(museReplyRows.length, 1);
+      assert.strictEqual(pickleReplyRows.length, 1);
+      assert.strictEqual(dotReplyRows.length, 1);
+      assert.strictEqual(museReplyRows[0].querySelector(".msg-name").textContent, "✨ 뮤즈");
+      assert.strictEqual(
+        pickleReplyRows[0].querySelector(".msg-name").textContent,
+        "공용 릴레이",
+        "공용 키 답변은 피클AI로 추정하지 않고 공용 릴레이로 표시"
+      );
+      assert.strictEqual(dotReplyRows[0].querySelector(".msg-name").textContent, "닷");
+
+      const ackCalls = env.calls.filter(function (call) {
+        return call.pathname === "/api/muse-chat/ack";
+      });
+      assert.deepStrictEqual(
+        ackCalls.map(function (call) { return call.body.id; }).sort(),
+        ["msg_sent_1", "msg_sent_2", "msg_sent_3"],
+        "각 대상의 독립 ID 로 따로 ack"
+      );
+      assert.strictEqual(doc.getElementById("stat-replies").textContent, "3");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  /* ------------------------------------------------ PR #9 검수 보완 3건 */
+
+  function waitFor(condition, timeoutMs) {
+    const deadline = Date.now() + (timeoutMs || 1000);
+    return new Promise(function (resolve, reject) {
+      function tick() {
+        let ok = false;
+        try {
+          ok = !!condition();
+        } catch (err) {
+          ok = false;
+        }
+        if (ok) return resolve();
+        if (Date.now() > deadline) return reject(new Error("waitFor timeout"));
+        setTimeout(tick, 5);
+      }
+      tick();
+    });
+  }
+
+  function snapshotSessionStorage(win) {
+    const out = {};
+    for (let i = 0; i < win.sessionStorage.length; i += 1) {
+      const key = win.sessionStorage.key(i);
+      out[key] = win.sessionStorage.getItem(key);
+    }
+    return out;
+  }
+
+  function storedMultiBatch(win) {
+    const raw = win.sessionStorage.getItem("pm.dash.multi.v1");
+    return raw ? JSON.parse(raw) : null;
+  }
+
+  await test("새로고침 복원: queued/sending → 결과 미확인 분류 · 기존 idemKey 로 해당 대상만 재시도(성공 대상 재발송 0건)", async function () {
+    const env1 = await createEnv();
+    let snapshot;
+    let chatgptKey;
+    let dotKey;
+    try {
+      const win = env1.win;
+      const doc = env1.doc;
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env1.server.sendDelayBySource["dashboard-chatgpt"] = 400;
+      env1.server.sendDelayBySource["dashboard-dot"] = 400;
+      type(win, doc.getElementById("dash-input"), "새로고침 복원 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        const b = storedMultiBatch(win);
+        if (!b) return false;
+        const by = {};
+        b.items.forEach(function (it) { by[it.target] = it.state; });
+        return by.pickle === "sent" && by.chatgpt === "sending" && by.dot === "queued";
+      }, 1500);
+      const b1 = storedMultiBatch(win);
+      assert.strictEqual(b1.account, "demo@example.com", "저장된 account 식별자");
+      assert.ok(b1.batchId && b1.text === "새로고침 복원 테스트");
+      b1.items.forEach(function (it) {
+        assert.ok(it.idemKey && it.source && it.target && it.state, "최소 batch 항목 필드");
+        assert.strictEqual(typeof it.msgId === "string" || it.msgId === null, true, "msgId 필드");
+        assert.ok("error" in it, "error 필드");
+      });
+      const calls1 = callsTo(env1.calls, "/api/muse-chat/send");
+      chatgptKey = calls1[1].body.idempotency_key;
+      dotKey = b1.items.filter(function (it) { return it.target === "dot"; })[0].idemKey;
+      snapshot = snapshotSessionStorage(win);
+      /* 새로고침 직전 상태를 스냅샷했으므로, 닫는 창으로 늦은 응답이 오지 않게 붙잡아 둡니다. */
+      env1.server.freeze = true;
+    } finally {
+      env1.win.close();
+    }
+
+    const env2 = await createEnv({ sessionStorage: snapshot });
+    try {
+      const win = env2.win;
+      const doc = env2.doc;
+      const restored = storedMultiBatch(win);
+      assert.ok(restored, "복원 후에도 batch 저장 유지");
+      const stateBy = {};
+      restored.items.forEach(function (it) { stateBy[it.target] = it.state; });
+      assert.strictEqual(stateBy.pickle, "sent", "성공 대상은 sent 유지");
+      assert.strictEqual(stateBy.chatgpt, "unverified", "sending → 결과 미확인");
+      assert.strictEqual(stateBy.dot, "unverified", "queued → 결과 미확인");
+      restored.items.forEach(function (it) {
+        if (it.target === "chatgpt") assert.strictEqual(it.idemKey, chatgptKey, "기존 idemKey 유지(sending)");
+        if (it.target === "dot") assert.strictEqual(it.idemKey, dotKey, "기존 idemKey 유지(queued)");
+      });
+
+      assert.strictEqual(doc.getElementById("multi-result").hidden, false, "복원 결과 패널 표시");
+      const summary = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary.indexOf("성공 1명") !== -1, summary);
+      assert.ok(summary.indexOf("결과 미확인 2명") !== -1, summary);
+      const items = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(items.length, 3);
+      assert.ok(items[0].classList.contains("is-sent"));
+      assert.ok(items[1].classList.contains("is-unverified"), "결과 미확인 스타일");
+      assert.ok(items[1].textContent.indexOf("결과 미확인") !== -1);
+      assert.ok(items[2].classList.contains("is-unverified"));
+      const retry = doc.getElementById("multi-retry");
+      assert.strictEqual(retry.hidden, false);
+      assert.ok(retry.textContent.indexOf("실패·미확인 대상만 재시도 (2명)") !== -1, retry.textContent);
+
+      const feedStored = storedDashboardFeed(win).filter(function (e) {
+        return e.message === "새로고침 복원 테스트";
+      });
+      assert.strictEqual(feedStored.length, 3);
+      assert.strictEqual(feedStored.filter(function (e) { return e.status === "unverified"; }).length, 2, "피드에도 결과 미확인 상태로 복원");
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "1", "답변 대기 수는 성공 1건만");
+      assert.ok(doc.querySelectorAll("#dash-feed .msg-state.is-unverified").length >= 2, "말풍선에도 결과 미확인 표시");
+
+      /* 서버가 이미 기존 키로 받아둔 경우를 재현(duplicate 응답) */
+      env2.server.idempotent[chatgptKey] = { id: "msg_prev_chatgpt", target: "chatgpt" };
+      retry.click();
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1500);
+      await wait(30);
+
+      const calls2 = callsTo(env2.calls, "/api/muse-chat/send");
+      assert.strictEqual(calls2.length, 2, "복원 후 재시도는 미확인 2명만 호출");
+      assert.deepStrictEqual(calls2.map(function (c) { return c.body.source; }), ["dashboard-chatgpt", "dashboard-dot"]);
+      assert.strictEqual(calls2[0].body.idempotency_key, chatgptKey, "기존 키(sending)로 재확인");
+      assert.strictEqual(calls2[1].body.idempotency_key, dotKey, "기존 키(queued)로 재시도");
+      assert.strictEqual(calls2.filter(function (c) { return c.body.source === "dashboard-pickle"; }).length, 0, "성공 대상 재발송 0건");
+
+      const summaryAfter = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summaryAfter.indexOf("발송 완료") !== -1, summaryAfter);
+      assert.ok(summaryAfter.indexOf("성공 3명") !== -1, summaryAfter);
+      assert.strictEqual(retry.hidden, true);
+
+      const feedAfter = storedDashboardFeed(win).filter(function (e) {
+        return e.message === "새로고침 복원 테스트";
+      });
+      assert.strictEqual(feedAfter.length, 3, "복원·재시도 후에도 말풍선 중복 0");
+      const byTarget = {};
+      feedAfter.forEach(function (e) { byTarget[e.target] = e; });
+      assert.strictEqual(byTarget.pickle.id, "msg_sent_1");
+      assert.strictEqual(byTarget.chatgpt.id, "msg_prev_chatgpt", "duplicate 응답의 기존 서버 ID 채택");
+      assert.ok(String(byTarget.dot.id).indexOf("msg_sent_") === 0, "재시도 성공 서버 ID 채택");
+      assert.strictEqual(new Set(feedAfter.map(function (e) { return e.id; })).size, 3, "독립 서버 ID 3개");
+      feedAfter.forEach(function (e) { assert.strictEqual(e.status, "pending"); });
+      const batchAfter = storedMultiBatch(win);
+      batchAfter.items.forEach(function (it) { assert.strictEqual(it.state, "sent"); });
+      assert.strictEqual(batchAfter.items.filter(function (it) { return it.target === "chatgpt"; })[0].msgId, "msg_prev_chatgpt");
+      assert.strictEqual(dashboardRowByBubble(doc, "새로고침 복원 테스트").length, 3, "대상별 말풍선 3개, 중복 0");
+    } finally {
+      env2.win.close();
+    }
+  });
+
+  await test("로그아웃·임시 기록 지우기 시 다중 batch 즉시 삭제 · 저장된 계정 식별자가 다르면 재사용하지 않고 폐기", async function () {
+    /* (a) 다른 계정이 저장한 batch 는 현재 로그인 계정과 달라 폐기되고 재사용하지 않습니다. */
+    const foreign = {
+      v: 1,
+      account: "other@example.com",
+      batchId: "dashmulti-foreign",
+      text: "다른 계정의 지시",
+      createdAt: isoAgo(1),
+      items: [
+        {
+          target: "pickle",
+          source: "dashboard-pickle",
+          idemKey: "dashmulti-foreign-pickle",
+          state: "unverified",
+          msgId: null,
+          error: "x",
+          entryId: "local_foreign"
+        }
+      ]
+    };
+    const envF = await createEnv({ sessionStorage: { "pm.dash.multi.v1": JSON.stringify(foreign) } });
+    try {
+      assert.strictEqual(envF.win.sessionStorage.getItem("pm.dash.multi.v1"), null, "다른 계정 batch 는 폐기");
+      assert.strictEqual(envF.doc.getElementById("multi-result").hidden, true, "복원 결과 없음");
+      assert.strictEqual(envF.doc.getElementById("multi-retry").hidden, true);
+      assert.strictEqual(callsTo(envF.calls, "/api/muse-chat/send").length, 0, "폐기된 batch 로 재요청하지 않음");
+      assert.strictEqual(envF.doc.querySelectorAll("#dash-feed .msg").length, 0, "다른 계정 batch 피드 미복원");
+    } finally {
+      envF.win.close();
+    }
+
+    /* (b) 임시 기록 지우기와 로그아웃은 기존 삭제 정책과 함께 저장된 batch 도 즉시 지웁니다. */
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.failSends["dashboard-dot"] = 1;
+      type(win, doc.getElementById("dash-input"), "삭제 확인 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        const b = storedMultiBatch(win);
+        return b && b.items.some(function (it) { return it.state === "failed"; });
+      }, 1000);
+      assert.ok(storedMultiBatch(win), "실패 batch 저장됨");
+
+      doc.getElementById("settings-clear").click();
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "임시 기록 지우기 → batch 즉시 삭제");
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true);
+
+      env.server.failSends["dashboard-dot"] = 1;
+      type(win, doc.getElementById("dash-input"), "로그아웃 삭제 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        const b = storedMultiBatch(win);
+        return b && b.items.some(function (it) { return it.state === "failed"; });
+      }, 1000);
+      assert.ok(storedMultiBatch(win));
+      win.PM.app.signOut({ silent: true });
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "로그아웃 → batch 즉시 삭제");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.feed.v1"), null, "기존 피드 삭제 정책 유지");
+      assert.strictEqual(doc.getElementById("auth-gate").hidden, false, "로그인 화면으로 돌아감");
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("실패·미확인 batch 잔존 시 새 다중 발송은 confirm 확인 후에만 대체한다 — 취소 시 유지 · 확인 시 새 batch", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const confirms = [];
+      win.confirm = function (message) {
+        confirms.push(String(message));
+        return false;
+      };
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.failSends["dashboard-chatgpt"] = 1;
+      type(win, doc.getElementById("dash-input"), "첫 배치");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("부분 실패") !== -1;
+      }, 1000);
+      const firstBatch = storedMultiBatch(win);
+      const firstCalls = callsTo(env.calls, "/api/muse-chat/send").length;
+      assert.strictEqual(firstCalls, 2);
+      assert.strictEqual(confirms.length, 0, "첫 발송에는 confirm 없음");
+
+      /* 취소: 새 호출 0건, 입력·이전 결과 유지 */
+      const chatgptBox = doc.getElementById("multi-target-chatgpt");
+      chatgptBox.checked = false;
+      fire(win, chatgptBox, "change");
+      type(win, doc.getElementById("dash-input"), "새 배치 시도");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(60);
+      assert.strictEqual(confirms.length, 1, "잔존 실패 batch 에서 confirm 1회");
+      assert.ok(confirms[0].indexOf("실패·결과 미확인 1명") !== -1, confirms[0]);
+      assert.ok(confirms[0].indexOf("대체") !== -1, confirms[0]);
+      assert.strictEqual(callsTo(env.calls, "/api/muse-chat/send").length, firstCalls, "취소 시 새 호출 0건");
+      assert.strictEqual(doc.getElementById("dash-input").value, "새 배치 시도", "취소 시 입력 유지");
+      assert.deepStrictEqual(storedMultiBatch(win), firstBatch, "이전 batch 저장 유지");
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("부분 실패") !== -1, "이전 결과 유지");
+
+      /* 확인: 새 batch 로 대체, 새 idemKey */
+      win.confirm = function (message) {
+        confirms.push(String(message));
+        return true;
+      };
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return callsTo(env.calls, "/api/muse-chat/send").length === firstCalls + 1;
+      }, 1000);
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      assert.strictEqual(confirms.length, 2);
+      const secondBatch = storedMultiBatch(win);
+      assert.notStrictEqual(secondBatch.batchId, firstBatch.batchId, "새 batch 로 대체");
+      assert.strictEqual(secondBatch.items.length, 1);
+      assert.strictEqual(secondBatch.items[0].target, "pickle");
+      const oldKeys = firstBatch.items.map(function (it) { return it.idemKey; });
+      const newKey = callsTo(env.calls, "/api/muse-chat/send").slice(firstCalls)[0].body.idempotency_key;
+      assert.ok(oldKeys.indexOf(newKey) === -1, "새 batch 는 새 idemKey");
+
+      /* 모두 성공한 batch 는 다음 발송에서 confirm 없이 진행 */
+      const before = confirms.length;
+      type(win, doc.getElementById("dash-input"), "세 번째 발송");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return callsTo(env.calls, "/api/muse-chat/send").length === firstCalls + 2;
+      }, 1000);
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      await wait(30);
+      assert.strictEqual(confirms.length, before, "성공 batch 는 confirm 없이 새 발송");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("res.id 없는 2xx · target 불일치 응답은 성공으로 세지 않고 결과 미확인으로 표시 — 같은 idemKey 로 재확인", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.sendResponses["dashboard-pickle"] = [
+        { status: 200, payload: { ok: true, status: "pending", source: "dashboard-pickle", target: "pickle" } }
+      ];
+      env.server.sendResponses["dashboard-dot"] = [
+        { status: 200, payload: { ok: true, id: "msg_wrong_9", status: "pending", source: "dashboard-dot", target: "pickle" } }
+      ];
+      type(win, doc.getElementById("dash-input"), "응답 검증 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 실패") !== -1;
+      }, 1000);
+
+      const calls = callsTo(env.calls, "/api/muse-chat/send");
+      assert.strictEqual(calls.length, 2);
+      const keys = calls.map(function (c) { return c.body.idempotency_key; });
+      const summary = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary.indexOf("성공 0명") !== -1, summary);
+      assert.ok(summary.indexOf("결과 미확인 2명") !== -1, summary);
+      assert.ok(summary.indexOf("발송 완료") === -1);
+      const items = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(items.length, 2);
+      items.forEach(function (item) {
+        assert.ok(item.classList.contains("is-unverified"), "성공으로 표시되면 안 됩니다: " + item.className);
+        assert.ok(item.textContent.indexOf("결과 미확인") !== -1, item.textContent);
+      });
+      assert.ok(items[0].textContent.indexOf("메시지 ID") !== -1, items[0].textContent);
+      assert.ok(items[1].textContent.indexOf("일치하지 않습니다") !== -1, items[1].textContent);
+      assert.ok(items[1].textContent.indexOf("msg_wrong_9") === -1, "불일치 응답 ID 를 성공 ID 로 쓰지 않습니다");
+
+      let stored = storedDashboardFeed(win).filter(function (e) {
+        return e.message === "응답 검증 테스트";
+      });
+      assert.strictEqual(stored.length, 2);
+      stored.forEach(function (e) {
+        assert.strictEqual(e.status, "unverified");
+        assert.ok(String(e.id).indexOf("local_") === 0, "서버 ID 를 채택하지 않음");
+        assert.notStrictEqual(e.id, "msg_wrong_9");
+      });
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "0", "미확인 항목은 답변 대기로 세지 않음");
+      assert.ok(doc.querySelectorAll("#dash-feed .msg-state.is-unverified").length >= 2);
+      const retry = doc.getElementById("multi-retry");
+      assert.strictEqual(retry.hidden, false);
+      assert.ok(retry.textContent.indexOf("실패·미확인 대상만 재시도 (2명)") !== -1, retry.textContent);
+      const midBatch = storedMultiBatch(win);
+      midBatch.items.forEach(function (it) {
+        assert.strictEqual(it.state, "unverified");
+        assert.strictEqual(it.msgId, null);
+        assert.ok(it.error && it.error.length > 0, "사유 표시용 error 유지");
+      });
+
+      retry.click();
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      const after = callsTo(env.calls, "/api/muse-chat/send");
+      assert.strictEqual(after.length, 4, "미확인 2명만 재시도");
+      assert.strictEqual(after[2].body.source, "dashboard-pickle");
+      assert.strictEqual(after[3].body.source, "dashboard-dot");
+      assert.strictEqual(after[2].body.idempotency_key, keys[0], "같은 idemKey 로 재확인");
+      assert.strictEqual(after[3].body.idempotency_key, keys[1], "같은 idemKey 로 재확인");
+      const summary2 = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary2.indexOf("성공 2명") !== -1, summary2);
+      assert.strictEqual(retry.hidden, true);
+      stored = storedDashboardFeed(win).filter(function (e) {
+        return e.message === "응답 검증 테스트";
+      });
+      stored.forEach(function (e) {
+        assert.strictEqual(e.status, "pending");
+        assert.ok(String(e.id).indexOf("msg_sent_") === 0, "재시도 성공 후 서버 ID 채택: " + e.id);
+      });
+      assert.strictEqual(new Set(stored.map(function (e) { return e.id; })).size, 2, "독립 서버 ID 2개, 중복 0");
+      assert.strictEqual(dashboardRowByBubble(doc, "응답 검증 테스트").length, 2, "말풍선 중복 0");
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "2");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("refresh() race: 서버 ID 행이 먼저 삽입돼도 동일 ID 로 병합 — 중복 행 0 · 서버 read/reply/status 보존(성공/실패)", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      checkMulti(doc, "pickle");
+      env.server.sendDelayMs = 120;
+      type(win, doc.getElementById("dash-input"), "race 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return callsTo(env.calls, "/api/muse-chat/send").length >= 1;
+      }, 500);
+      const readAt = isoAgo(1);
+      env.server.replies = [
+        {
+          id: "msg_sent_1",
+          message: "race 테스트",
+          reply: "서버가 먼저 받은 답변",
+          source: "dashboard-pickle",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "pickle",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
+          status: "done",
+          acked: false,
+          read_at: readAt,
+          read_by: "bridge",
+          read_auth_kind: "api_key",
+          created_at: isoAgo(1.5),
+          replied_at: isoAgo(1)
+        }
+      ];
+      doc.getElementById("dash-refresh").click();
+      await waitFor(function () {
+        return env.calls.some(function (c) {
+          return c.pathname === "/api/muse-chat/ack" && c.body && c.body.id === "msg_sent_1";
+        });
+      }, 500);
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1500);
+      await wait(60);
+
+      const rows = dashboardRowByBubble(doc, "race 테스트");
+      assert.strictEqual(rows.length, 1, "동일 server ID 병합 — 말풍선 중복 0 (실제 " + rows.length + ")");
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "race 테스트"; });
+      assert.strictEqual(stored.length, 1, "저장 피드 중복 0");
+      assert.strictEqual(stored[0].id, "msg_sent_1");
+      assert.strictEqual(stored[0].reply, "서버가 먼저 받은 답변", "서버 reply 보존");
+      assert.strictEqual(stored[0].status, "done", "서버 status(done) 보존 — pending 으로 덮지 않음");
+      assert.strictEqual(stored[0].readAt, readAt, "서버 read_at 보존");
+      assert.strictEqual(stored[0].readBy, "bridge");
+      assert.strictEqual(stored[0].repliedBy, "bridge");
+      assert.strictEqual(stored[0].acked, true, "refresh ack 유지");
+      assert.strictEqual(dashboardRowByBubble(doc, "서버가 먼저 받은 답변").length, 1, "답변 말풍선 1개(중복 0)");
+      const resultItems = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(resultItems.length, 1);
+      assert.ok(resultItems[0].classList.contains("is-sent"));
+      assert.ok(resultItems[0].textContent.indexOf("msg_sent_1") !== -1);
+      const storedBatch = storedMultiBatch(win);
+      assert.strictEqual(storedBatch.items[0].state, "sent");
+      assert.strictEqual(storedBatch.items[0].msgId, "msg_sent_1");
+
+      /* 실패 경로 중복 0 */
+      env.server.sendDelayMs = 0;
+      const pick = doc.getElementById("multi-target-pickle");
+      pick.checked = false;
+      fire(win, pick, "change");
+      checkMulti(doc, "dot");
+      env.server.failSends["dashboard-dot"] = 1;
+      type(win, doc.getElementById("dash-input"), "실패 중복 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 실패") !== -1;
+      }, 1000);
+      const failedRows = dashboardRowByBubble(doc, "실패 중복 테스트");
+      assert.strictEqual(failedRows.length, 1, "실패 항목 말풍선 중복 0");
+      const failedStored = storedDashboardFeed(win).filter(function (e) {
+        return e.message === "실패 중복 테스트";
+      });
+      assert.strictEqual(failedStored.length, 1);
+      assert.strictEqual(failedStored[0].status, "failed");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("전송 중 다중 체크박스·ALL 실제 disabled · 선택 0명이면 전송 버튼 disabled", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const sendBtn = doc.getElementById("dash-send");
+      const allBtn = doc.getElementById("multi-all");
+      assert.strictEqual(sendBtn.disabled, false, "단일 모드 기본 전송 가능");
+      doc.getElementById("multi-toggle").click();
+      assert.strictEqual(sendBtn.disabled, true, "다중 모드 선택 0명 → 전송 버튼 disabled");
+      assert.strictEqual(
+        doc.getElementById("multi-summary").textContent,
+        "발송 대상 0명 — 대상을 1명 이상 선택하세요"
+      );
+
+      checkMulti(doc, "pickle");
+      assert.strictEqual(sendBtn.disabled, false, "1명 선택 → 전송 가능");
+      checkMulti(doc, "dot");
+      assert.strictEqual(sendBtn.disabled, false);
+
+      env.server.sendDelayMs = 50;
+      type(win, doc.getElementById("dash-input"), "disabled 확인");
+      submit(win, doc.getElementById("dash-composer"));
+      assert.strictEqual(sendBtn.disabled, true, "전송 중 전송 버튼 disabled");
+      assert.strictEqual(doc.getElementById("multi-toggle").disabled, true);
+      assert.strictEqual(allBtn.disabled, true, "전송 중 ALL 버튼 실제 disabled");
+      ["muse", "pickle", "sryan", "chatgpt", "dot"].forEach(function (key) {
+        assert.strictEqual(doc.getElementById("multi-target-" + key).disabled, true, "전송 중 " + key + " 체크박스 실제 disabled");
+      });
+      const selectedBefore = selectedCount(doc);
+      allBtn.click();
+      assert.strictEqual(selectedCount(doc), selectedBefore, "전송 중 ALL 클릭 무시");
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      assert.strictEqual(sendBtn.disabled, false, "전송 후 선택이 남아 있으면 전송 버튼 해제");
+      assert.strictEqual(allBtn.disabled, false, "전송 후 ALL 재활성화");
+      ["muse", "pickle", "sryan", "chatgpt", "dot"].forEach(function (key) {
+        assert.strictEqual(doc.getElementById("multi-target-" + key).disabled, false, "전송 후 체크박스 재활성화");
+      });
+
+      ["pickle", "dot"].forEach(function (key) {
+        const box = doc.getElementById("multi-target-" + key);
+        box.checked = false;
+        fire(win, box, "change");
+      });
+      assert.strictEqual(sendBtn.disabled, true, "0명 선택 → 전송 버튼 disabled");
+      assert.strictEqual(allBtn.getAttribute("aria-pressed"), "false");
+      doc.getElementById("multi-toggle").click();
+      assert.strictEqual(sendBtn.disabled, false, "단일 모드 복귀 시 전송 버튼 활성");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  /* ------------------------------------------------ PR #9 최종 보안 보완 3건 */
+
+  await test("401 세션 만료 중 retryFailed: TypeError 없음 · 남은 대상 발송 중단 · 세션 종료 후 결과·저장 반영 없음", async function () {
+    const env = await createEnv();
+    const unhandled = [];
+    const onUnhandled = function (reason) { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      /* 1차: 피클AI 성공, Codex·닷 실패(500) → 재시도 대상 2명 */
+      env.server.failSends["dashboard-chatgpt"] = 1;
+      env.server.failSends["dashboard-dot"] = 1;
+      type(win, doc.getElementById("dash-input"), "401 재시도 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("부분 실패") !== -1;
+      }, 1000);
+      assert.strictEqual(sendCalls(env.calls).length, 3, "1차 3명 호출");
+      assert.strictEqual(doc.getElementById("multi-retry").hidden, false);
+
+      /* 재시도 첫 대상(Codex)이 401 → handleApiError → signOut → reset → multiBatch=null */
+      env.server.failSends["dashboard-chatgpt"] = 1;
+      env.server.failSends["dashboard-chatgpt:response"] = {
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "세션이 만료되었습니다" }
+      };
+      doc.getElementById("multi-retry").click();
+      await waitFor(function () {
+        return doc.getElementById("auth-gate").hidden === false;
+      }, 1000);
+      await wait(150);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 4, "401 확인 후 남은 대상(닷)은 발송하지 않아야 합니다: " + calls.length);
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.source === "dashboard-dot"; }).length,
+        1,
+        "실패했던 닷은 재시도 호출 0건(1차 호출만)"
+      );
+      assert.strictEqual(doc.getElementById("app").hidden, true, "세션 종료 후 로그인 화면");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "batch 저장 삭제");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.feed.v1"), null, "피드 저장 삭제");
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true, "결과 패널 반영 없음");
+      assert.strictEqual(doc.getElementById("multi-retry").hidden, true);
+      assert.strictEqual(doc.querySelectorAll("#dash-feed .msg").length, 0, "종료 후 피드 반영 없음");
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "0");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+      assert.strictEqual(unhandled.length, 0, "unhandled rejection(TypeError) 없음: " + unhandled.map(String).join(" | "));
+      /* 로그아웃 후 sending 이 풀려 다음 로그인에서 바로 입력 가능해야 합니다. */
+      assert.strictEqual(doc.getElementById("dash-send").disabled, false, "전송 잠금 해제");
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandled);
+      env.win.close();
+    }
+  });
+
+  await test("401 세션 만료가 다중 발송 중간에 나면 남은 대상 발송 중단 · in-flight 결과 반영 없음", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.failSends["dashboard-chatgpt"] = 1;
+      env.server.failSends["dashboard-chatgpt:response"] = {
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "세션이 만료되었습니다" }
+      };
+      type(win, doc.getElementById("dash-input"), "401 중간 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("auth-gate").hidden === false;
+      }, 1000);
+      await wait(150);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 2, "피클AI 성공 → Codex 401 → 닷 발송 중단: " + calls.length);
+      assert.deepStrictEqual(calls.map(function (c) { return c.body.source; }), ["dashboard-pickle", "dashboard-chatgpt"]);
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null);
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.feed.v1"), null);
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true);
+      assert.strictEqual(doc.querySelectorAll("#dash-feed .msg").length, 0);
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("mid-batch 임시 기록 지우기: in-flight 응답이 새 세션 피드·sessionStorage 에 반영되지 않고 남은 대상 발송 중단", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.sendDelayBySource["dashboard-pickle"] = 120;
+      type(win, doc.getElementById("dash-input"), "이전 배치 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return sendCalls(env.calls).length >= 1;
+      }, 500);
+      /* 첫 대상(피클AI) 응답이 in-flight 인 동안 임시 기록 지우기 → reset() */
+      doc.getElementById("settings-clear").click();
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "지우기 직후 batch 삭제");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.feed.v1"), null, "지우기 직후 피드 삭제");
+
+      /* 새 세션에서 곧바로 새 다중 발송 — 이전 in-flight 응답보다 먼저 새 batch 가 시작됩니다. */
+      type(win, doc.getElementById("dash-input"), "새 배치 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 2000);
+      await wait(300);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 4, "이전 batch 는 in-flight 1건만 + 새 batch 3건: " + calls.length);
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.message === "이전 배치 지시"; }).length,
+        1,
+        "이전 batch 의 남은 대상(Codex·닷)은 발송 중단"
+      );
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.message === "새 배치 지시"; }).length,
+        3,
+        "새 batch 는 3명 모두 발송"
+      );
+
+      const feedStored = storedDashboardFeed(win);
+      assert.strictEqual(
+        feedStored.filter(function (e) { return e.message === "이전 배치 지시"; }).length,
+        0,
+        "이전 in-flight 응답이 새 세션 피드에 반영되면 안 됩니다"
+      );
+      const freshStored = feedStored.filter(function (e) { return e.message === "새 배치 지시"; });
+      assert.strictEqual(freshStored.length, 3, "새 batch 피드만 유지");
+      assert.strictEqual(new Set(freshStored.map(function (e) { return e.id; })).size, 3, "새 batch 독립 서버 ID");
+      freshStored.forEach(function (e) {
+        assert.ok(String(e.id).indexOf("msg_sent_") === 0, "새 batch 서버 ID: " + e.id);
+        assert.strictEqual(e.status, "pending");
+      });
+      const batchNow = storedMultiBatch(win);
+      assert.ok(batchNow, "새 batch 저장 유지");
+      assert.strictEqual(batchNow.text, "새 배치 지시");
+      batchNow.items.forEach(function (it) {
+        assert.strictEqual(it.state, "sent", "새 batch 결과 " + it.target);
+      });
+      assert.strictEqual(dashboardRowByBubble(doc, "이전 배치 지시").length, 0, "이전 지시 말풍선 없음");
+      assert.strictEqual(dashboardRowByBubble(doc, "새 배치 지시").length, 3, "새 지시 말풍선 3개");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("mid-batch 계정 전환: in-flight 응답이 피드·sessionStorage 에 반영되지 않고 남은 대상 발송 중단", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.sendDelayBySource["dashboard-pickle"] = 80;
+      type(win, doc.getElementById("dash-input"), "계정 전환 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return sendCalls(env.calls).length >= 1;
+      }, 500);
+      /* in-flight 중 로그인 계정이 바뀐 상황 */
+      win.PM.app.state.session.email = "other@example.com";
+      await wait(250);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1, "계정 전환 후 남은 대상은 발송하지 않아야 합니다: " + calls.length);
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "이전 계정 batch 폐기");
+      const feedStored = storedDashboardFeed(win).filter(function (e) { return e.message === "계정 전환 테스트"; });
+      feedStored.forEach(function (e) {
+        assert.ok(String(e.id).indexOf("local_") === 0, "늦은 응답의 서버 ID가 반영되면 안 됩니다: " + e.id);
+        assert.notStrictEqual(e.status, "pending", "늦은 응답의 성공 상태가 반영되면 안 됩니다");
+      });
+      assert.strictEqual(
+        feedStored.filter(function (e) { return String(e.id).indexOf("msg_sent_") === 0; }).length,
+        0,
+        "서버 ID 채택 0건"
+      );
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true, "이전 batch 결과 패널 숨김");
+      assert.strictEqual(doc.getElementById("dash-send").disabled, false, "전송 잠금 해제");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("res.target 누락 · duplicate:true 의 target/id 누락·불일치 → 결과 미확인 · target 일치 duplicate 만 성공", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.sendResponses["dashboard-pickle"] = [
+        { status: 200, payload: { ok: true, id: "msg_no_target_1", status: "pending", source: "dashboard-pickle" } }
+      ];
+      env.server.sendResponses["dashboard-chatgpt"] = [
+        { status: 200, payload: { ok: true, id: "msg_dup_no_target", status: "pending", source: "dashboard-chatgpt", duplicate: true, target: "" } }
+      ];
+      env.server.sendResponses["dashboard-dot"] = [
+        { status: 200, payload: { ok: true, id: "msg_dup_wrong_target", status: "pending", source: "dashboard-dot", duplicate: true, target: "pickle" } }
+      ];
+      type(win, doc.getElementById("dash-input"), "target 검증 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 실패") !== -1;
+      }, 1000);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 3);
+      const keys = calls.map(function (c) { return c.body.idempotency_key; });
+      const summary = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary.indexOf("성공 0명") !== -1, summary);
+      assert.ok(summary.indexOf("결과 미확인 3명") !== -1, summary);
+      assert.ok(summary.indexOf("발송 완료") === -1);
+      let rows = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(rows.length, 3);
+      rows.forEach(function (row) {
+        assert.ok(row.classList.contains("is-unverified"), "성공으로 표시되면 안 됩니다: " + row.className);
+      });
+      assert.ok(rows[0].textContent.indexOf("target") !== -1 && rows[0].textContent.indexOf("없어") !== -1, rows[0].textContent);
+      assert.ok(rows[1].textContent.indexOf("target") !== -1 && rows[1].textContent.indexOf("없어") !== -1, rows[1].textContent);
+      assert.ok(rows[2].textContent.indexOf("일치하지 않습니다") !== -1, rows[2].textContent);
+      assert.ok(rows[2].textContent.indexOf("msg_dup_wrong_target") === -1, "불일치 응답 ID 를 성공 ID 로 쓰지 않습니다");
+      assert.ok(rows[1].textContent.indexOf("msg_dup_no_target") === -1);
+      assert.ok(rows[0].textContent.indexOf("msg_no_target_1") === -1);
+
+      let stored = storedDashboardFeed(win).filter(function (e) { return e.message === "target 검증 테스트"; });
+      assert.strictEqual(stored.length, 3);
+      stored.forEach(function (e) {
+        assert.strictEqual(e.status, "unverified");
+        assert.ok(String(e.id).indexOf("local_") === 0, "서버 ID 를 채택하지 않음");
+      });
+      const batchMid = storedMultiBatch(win);
+      batchMid.items.forEach(function (it) {
+        assert.strictEqual(it.state, "unverified", it.target);
+        assert.strictEqual(it.msgId, null);
+        assert.ok(it.idemKey && it.error, "idemKey 유지 + 사유 표시");
+      });
+      const retry = doc.getElementById("multi-retry");
+      assert.strictEqual(retry.hidden, false);
+      assert.ok(retry.textContent.indexOf("실패·미확인 대상만 재시도 (3명)") !== -1, retry.textContent);
+
+      /* 재시도: 닷은 target 일치 + 기존 ID 인 duplicate 응답 → 성공 채택, 나머지는 신규 성공 */
+      env.server.idempotent[keys[2]] = { id: "msg_prev_dup_dot", target: "dot" };
+      retry.click();
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      const after = sendCalls(env.calls);
+      assert.strictEqual(after.length, 6, "미확인 3명만 같은 idemKey 로 재시도");
+      assert.deepStrictEqual(after.slice(3).map(function (c) { return c.body.idempotency_key; }), keys);
+      const summary2 = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary2.indexOf("성공 3명") !== -1, summary2);
+      rows = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      rows.forEach(function (row) { assert.ok(row.classList.contains("is-sent")); });
+      assert.ok(rows[2].textContent.indexOf("msg_prev_dup_dot") !== -1, rows[2].textContent);
+      assert.ok(rows[2].textContent.indexOf("중복 방지 재확인") !== -1, rows[2].textContent);
+      stored = storedDashboardFeed(win).filter(function (e) { return e.message === "target 검증 테스트"; });
+      const byTarget = {};
+      stored.forEach(function (e) { byTarget[e.target] = e; });
+      assert.strictEqual(byTarget.dot.id, "msg_prev_dup_dot", "duplicate 응답의 기존 서버 ID 채택");
+      assert.ok(String(byTarget.pickle.id).indexOf("msg_sent_") === 0);
+      assert.ok(String(byTarget.chatgpt.id).indexOf("msg_sent_") === 0);
+
+      /* duplicate:true 인데 id 없음 → 미확인 · duplicate:true + target/id 일치 → 성공 */
+      const dotBox = doc.getElementById("multi-target-dot");
+      dotBox.checked = false;
+      fire(win, dotBox, "change");
+      env.server.sendResponses["dashboard-pickle"] = [
+        { status: 200, payload: { ok: true, status: "pending", source: "dashboard-pickle", duplicate: true, target: "pickle" } }
+      ];
+      env.server.sendResponses["dashboard-chatgpt"] = [
+        { status: 200, payload: { ok: true, id: "msg_dup_ok_1", status: "pending", source: "dashboard-chatgpt", duplicate: true, target: "chatgpt" } }
+      ];
+      type(win, doc.getElementById("dash-input"), "duplicate 검증 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("부분 실패") !== -1;
+      }, 1100);
+      const summary3 = doc.getElementById("multi-result-summary").textContent;
+      assert.ok(summary3.indexOf("성공 1명") !== -1, summary3);
+      assert.ok(summary3.indexOf("결과 미확인 1명") !== -1, summary3);
+      rows = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(rows.length, 2);
+      assert.ok(rows[0].classList.contains("is-unverified"), "duplicate + id 없음 → 미확인");
+      assert.ok(rows[0].textContent.indexOf("메시지 ID") !== -1, rows[0].textContent);
+      assert.ok(rows[1].classList.contains("is-sent"), "duplicate + target/id 일치 → 성공");
+      assert.ok(rows[1].textContent.indexOf("msg_dup_ok_1") !== -1 && rows[1].textContent.indexOf("중복 방지 재확인") !== -1, rows[1].textContent);
+      const storedDup = storedDashboardFeed(win).filter(function (e) { return e.message === "duplicate 검증 테스트"; });
+      const dupByTarget = {};
+      storedDup.forEach(function (e) { dupByTarget[e.target] = e; });
+      assert.strictEqual(dupByTarget.pickle.status, "unverified");
+      assert.strictEqual(dupByTarget.chatgpt.status, "pending");
+      assert.strictEqual(dupByTarget.chatgpt.id, "msg_dup_ok_1");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("sessionStorage.setItem 실패 시 새로고침 복구 불가 경고를 UI 에 표시하고 전송 전에 확인한다", async function () {
+    const env = await createEnv();
+    const win = env.win;
+    const originalSetItem = win.Storage.prototype.setItem;
+    try {
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      checkMulti(doc, "pickle");
+      checkMulti(doc, "dot");
+      const warning = doc.getElementById("multi-storage-warning");
+      assert.ok(warning, "경고 요소가 있어야 합니다");
+      assert.strictEqual(warning.hidden, true, "정상 저장이면 경고는 숨김");
+
+      let writeAttempts = 0;
+      win.Storage.prototype.setItem = function () {
+        writeAttempts += 1;
+        throw new win.DOMException("quota exceeded", "QuotaExceededError");
+      };
+      /* 전송 전 다중 모드 재진입(임시 저장 probe 실패) → 경고 표시 */
+      doc.getElementById("multi-toggle").click();
+      doc.getElementById("multi-toggle").click();
+      assert.ok(writeAttempts > 0, "저장 실패 감지 시도");
+      assert.strictEqual(warning.hidden, false, "sessionStorage 쓰기 실패 시 경고 표시");
+      assert.ok(warning.textContent.indexOf("새로고침") !== -1, warning.textContent);
+      assert.ok(warning.textContent.indexOf("복구") !== -1, warning.textContent);
+      assert.ok(warning.textContent.indexOf("중복 방지") !== -1, warning.textContent);
+
+      type(win, doc.getElementById("dash-input"), "저장 실패 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      assert.strictEqual(sendCalls(env.calls).length, 2, "저장 실패해도 전송 자체는 진행");
+      assert.strictEqual(warning.hidden, false, "전송 후에도 경고 유지");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "저장 실패로 batch 미보존");
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("성공 2명") !== -1);
+    } finally {
+      win.Storage.prototype.setItem = originalSetItem;
+      env.win.close();
+    }
+  });
+
+  await test("stale batch 지연 401(임시 기록 지우기 후 새 batch): 새 세션·토큰·배치·피드 유지 — handleApiError/signOut 미호출", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      /* 1차 batch: 첫 대상(피클AI) 응답이 150ms 뒤 401 로 도착하도록 지연 */
+      env.server.sendDelayBySource["dashboard-pickle"] = 150;
+      env.server.failSends["dashboard-pickle"] = 1;
+      env.server.failSends["dashboard-pickle:response"] = {
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "세션이 만료되었습니다" }
+      };
+      type(win, doc.getElementById("dash-input"), "이전 배치 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return sendCalls(env.calls).length >= 1;
+      }, 500);
+
+      /* in-flight 중 임시 기록 지우기 → 이전 batch 폐기, 곧바로 새 batch 시작(피클AI 제외라 지연·401 없음) */
+      doc.getElementById("settings-clear").click();
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "지우기 직후 이전 batch 삭제");
+      /* 피클AI 해제 + 뮤즈·서브 피클 추가 선택(지연·401 없는 대상만) */
+      const pickleBox = doc.getElementById("multi-target-pickle");
+      pickleBox.checked = false;
+      fire(win, pickleBox, "change");
+      ["muse", "sryan"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      type(win, doc.getElementById("dash-input"), "새 배치 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1;
+      }, 1000);
+      const newBatchDoneAt = sendCalls(env.calls).length;
+
+      /* 이전 batch 의 지연된 401 이 지금 도착하도록 충분히 기다립니다. */
+      await wait(300);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, newBatchDoneAt, "늦은 401 이후 추가 발송 없음: " + calls.length);
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.message === "이전 배치 지시"; }).length,
+        1,
+        "이전 batch 는 in-flight 1건만(남은 대상 발송 중단)"
+      );
+      assert.strictEqual(
+        calls.filter(function (c) { return c.body.message === "새 배치 지시"; }).length,
+        4,
+        "새 batch 는 4명 모두 발송(기존 체크 유지: chatgpt·dot + muse·sryan)"
+      );
+
+      /* 새 세션·토큰 그대로 — stale 401 로 signOut/handleApiError 가 호출되면 안 됩니다. */
+      assert.ok(win.PM.app.state.session, "새 세션이 유지되어야 합니다");
+      assert.strictEqual(win.PM.app.state.session.email, "demo@example.com", "세션 계정 유지");
+      assert.strictEqual(win.PM.app.state.session.token, "session-test-token", "세션 토큰 유지");
+      const storedSession = JSON.parse(win.sessionStorage.getItem(SESSION_KEY) || "null");
+      assert.ok(storedSession, "sessionStorage 세션 유지");
+      assert.strictEqual(storedSession.token, "session-test-token", "sessionStorage 토큰 유지");
+      assert.strictEqual(storedSession.email, "demo@example.com");
+      assert.strictEqual(doc.getElementById("auth-gate").hidden, true, "로그인 화면으로 돌아가면 안 됩니다");
+      assert.strictEqual(doc.getElementById("app").hidden, false, "앱 화면 유지");
+
+      const batchNow = storedMultiBatch(win);
+      assert.ok(batchNow, "새 batch 저장 유지");
+      assert.strictEqual(batchNow.text, "새 배치 지시", "새 batch 가 이전 batch 로 덮이면 안 됩니다");
+      batchNow.items.forEach(function (it) {
+        assert.strictEqual(it.state, "sent", "새 batch 결과 " + it.target);
+      });
+      const feedStored = storedDashboardFeed(win);
+      assert.strictEqual(
+        feedStored.filter(function (e) { return e.message === "이전 배치 지시"; }).length,
+        0,
+        "이전 batch 피드가 섞이면 안 됩니다"
+      );
+      const freshStored = feedStored.filter(function (e) { return e.message === "새 배치 지시"; });
+      assert.strictEqual(freshStored.length, 4, "새 batch 피드 4건 유지");
+      freshStored.forEach(function (e) {
+        assert.ok(String(e.id).indexOf("msg_sent_") === 0, "새 batch 서버 ID 유지: " + e.id);
+      });
+      assert.strictEqual(dashboardRowByBubble(doc, "이전 배치 지시").length, 0, "이전 지시 말풍선 없음");
+      assert.strictEqual(dashboardRowByBubble(doc, "새 배치 지시").length, 4, "새 지시 말풍선 4개");
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("발송 완료") !== -1, "새 batch 결과 요약 유지");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("stale batch 지연 401(새 계정 로그인): 새 세션·토큰 유지 · 로그아웃/재설정 없음", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const windowErrors = [];
+      win.addEventListener("error", function (ev) { windowErrors.push(ev.message || String(ev.error)); });
+      doc.getElementById("multi-toggle").click();
+      ["pickle", "chatgpt", "dot"].forEach(function (key) {
+        checkMulti(doc, key);
+      });
+      env.server.sendDelayBySource["dashboard-pickle"] = 120;
+      env.server.failSends["dashboard-pickle"] = 1;
+      env.server.failSends["dashboard-pickle:response"] = {
+        status: 401,
+        payload: { ok: false, error: "unauthorized", detail: "세션이 만료되었습니다" }
+      };
+      type(win, doc.getElementById("dash-input"), "이전 계정 배치");
+      submit(win, doc.getElementById("dash-composer"));
+      await waitFor(function () {
+        return sendCalls(env.calls).length >= 1;
+      }, 500);
+
+      /* in-flight 중 새 계정으로 로그인된 상황 */
+      const newSession = {
+        token: "session-new-token",
+        tokenType: "Bearer",
+        expiresAt: futureIso(120),
+        email: "new@example.com",
+        issuedAt: new Date().toISOString()
+      };
+      win.PM.app.state.session = newSession;
+      win.sessionStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+
+      /* 이전 batch 의 지연된 401 이 도착하도록 기다립니다. */
+      await wait(300);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1, "계정 전환 후 남은 대상은 발송하지 않습니다: " + calls.length);
+      assert.deepStrictEqual(calls.map(function (c) { return c.body.message; }), ["이전 계정 배치"]);
+      /* stale 401 로 새 계정 세션이 signOut 되면 안 됩니다. */
+      assert.ok(win.PM.app.state.session, "새 계정 세션 유지");
+      assert.strictEqual(win.PM.app.state.session.email, "new@example.com", "새 계정 유지");
+      assert.strictEqual(win.PM.app.state.session.token, "session-new-token", "새 계정 토큰 유지");
+      const storedSession = JSON.parse(win.sessionStorage.getItem(SESSION_KEY) || "null");
+      assert.ok(storedSession, "sessionStorage 새 세션 유지");
+      assert.strictEqual(storedSession.email, "new@example.com");
+      assert.strictEqual(storedSession.token, "session-new-token");
+      assert.strictEqual(doc.getElementById("auth-gate").hidden, true, "로그인 화면으로 돌아가면 안 됩니다");
+      assert.strictEqual(doc.getElementById("app").hidden, false, "앱 화면 유지");
+      assert.strictEqual(win.sessionStorage.getItem("pm.dash.multi.v1"), null, "이전 계정 batch 는 폐기");
+      const feedStored = storedDashboardFeed(win).filter(function (e) { return e.message === "이전 계정 배치"; });
+      feedStored.forEach(function (e) {
+        assert.ok(String(e.id).indexOf("local_") === 0, "늦은 응답의 서버 ID가 반영되면 안 됩니다: " + e.id);
+      });
+      assert.strictEqual(doc.getElementById("multi-result").hidden, true, "이전 batch 결과 패널 숨김");
+      assert.strictEqual(doc.getElementById("dash-send").disabled, false, "전송 잠금 해제");
+      assert.strictEqual(windowErrors.length, 0, "window error 없음: " + windowErrors.join(" | "));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("범위 명시: 다중 발송은 비서실 대시보드 전용 · 에이전트 채팅방 1회 질문/자동 회의는 기존 유지", async function () {
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      const note = doc.querySelector(".multi-note").textContent;
+      assert.ok(note.indexOf("비서실 대시보드 전용") !== -1, note);
+      assert.ok(note.indexOf("에이전트 채팅방") !== -1, note);
+      assert.ok(note.indexOf("1회 질문") !== -1 && note.indexOf("자동 회의") !== -1, note);
+      assert.ok(doc.getElementById("agent-mode-single"), "에이전트 채팅방 1회 질문 모드 유지");
+      assert.ok(doc.getElementById("agent-mode-meeting"), "에이전트 채팅방 자동 회의 모드 유지");
+      assert.ok(doc.getElementById("agent-turn-picker"), "회의 턴 선택 유지");
+      assert.ok(doc.querySelector("#view-dashboard #multi-panel"), "다중 패널은 대시보드 전용");
+      assert.strictEqual(doc.querySelectorAll("#view-agent #multi-panel, #view-agent #multi-toggle").length, 0, "에이전트 채팅방에는 다중 발송 UI 없음");
     } finally {
       env.win.close();
     }

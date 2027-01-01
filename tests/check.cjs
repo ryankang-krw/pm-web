@@ -202,10 +202,63 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-6") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-6 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-10") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-10 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
+}
+
+/* 다중 수신 fan-out: 활성 5명 체크박스 + ALL 전체 선택 버튼 + 미연결 2명 disabled + 발송 전 대상/개수 요약 */
+const multiBoxes = Array.prototype.map.call(
+  doc.querySelectorAll('#multi-targets input[type="checkbox"]'),
+  function (box) {
+    const label = box.closest("label");
+    return {
+      id: box.id,
+      value: box.value,
+      disabled: box.disabled === true,
+      label: label ? label.textContent.trim() : ""
+    };
+  }
+);
+const activeMultiValues = multiBoxes.filter(function (b) { return !b.disabled; }).map(function (b) { return b.value; });
+const disabledMulti = multiBoxes.filter(function (b) { return b.disabled; });
+if (
+  JSON.stringify(activeMultiValues) === JSON.stringify(["muse", "pickle", "sryan", "chatgpt", "dot"]) &&
+  disabledMulti.length === 2 &&
+  disabledMulti.every(function (b) {
+    return (b.value === "antigravity" || b.value === "gemini") && b.label.indexOf("미연결 · 수동 지원") !== -1;
+  })
+) {
+  pass("다중 발송 대상 체크박스 7개(활성 5명 + 미연결 안티그래비티·Gemini disabled · '미연결 · 수동 지원')");
+} else {
+  fail("다중 발송 대상 체크박스가 잘못되었습니다: " + JSON.stringify(multiBoxes));
+}
+const multiAllButton = doc.getElementById("multi-all");
+const multiSummaryEl = doc.getElementById("multi-summary");
+if (
+  multiAllButton &&
+  multiAllButton.getAttribute("aria-pressed") === "false" &&
+  /\bALL\b/.test(multiAllButton.textContent) &&
+  multiSummaryEl &&
+  /발송 대상 0명/.test(multiSummaryEl.textContent) &&
+  doc.getElementById("multi-toggle") &&
+  doc.getElementById("multi-panel").hidden === true
+) {
+  pass("ALL 전체 선택 버튼과 전송 전 발송 대상/개수 요약 요소 확인(기본 단일 발송 모드)");
+} else {
+  fail("ALL 버튼 또는 발송 대상 요약이 없습니다");
+}
+if (
+  doc.getElementById("multi-result") &&
+  doc.getElementById("multi-result-summary") &&
+  doc.getElementById("multi-result-list") &&
+  doc.getElementById("multi-retry") &&
+  doc.getElementById("multi-retry").hidden === true
+) {
+  pass("다중 발송 결과(성공/실패) · '실패 대상만 재시도' 요소 확인");
+} else {
+  fail("다중 발송 결과/재시도 요소가 없습니다");
 }
 
 /* 뮤즈 인증 키(MUSE_API_KEY) 전용 배지: 서버 인증 뮤즈만 ✨ 뮤즈, 공용 키는 계속 공용 릴레이 */
@@ -415,6 +468,129 @@ if (
   pass("agent-chat.js: 최신 말풍선 자동 스크롤(80px 추종·강제 이동 플래그·rAF 보정) 정의");
 } else {
   fail("agent-chat.js 에 최신 말풍선 자동 스크롤 로직이 없습니다");
+}
+
+/* 다중 수신 · ALL fan-out: 대상별 독립 send + idempotency_key + 실패 대상만 재시도 + 가짜 source=all 금지 */
+if (
+  dashboardSource.indexOf('var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"]') !== -1 &&
+  dashboardSource.indexOf("function sendMulti") !== -1 &&
+  dashboardSource.indexOf("function retryFailed") !== -1 &&
+  dashboardSource.indexOf("function toggleMultiAll") !== -1 &&
+  dashboardSource.indexOf("source: chosen.source") !== -1 &&
+  dashboardSource.indexOf("idemKey: batchId + \"-\" + key") !== -1 &&
+  dashboardSource.indexOf("ctx.api.send(batch.text, item.source, undefined, undefined, item.idemKey)") !== -1 &&
+  !/source:\s*["']all["']/.test(dashboardSource) &&
+  /function retryFailed\(\)[\s\S]*?var batch = multiBatch;[\s\S]*?return it\.state === "failed" \|\| it\.state === "unverified";[\s\S]*?runBatchItems\(batch, failedItems/.test(dashboardSource) &&
+  appSource.indexOf("payload.idempotency_key = dedupe") !== -1
+) {
+  pass("dashboard.js/app.js: 다중 수신 대상별 독립 fan-out + 대상별 idempotency_key + 실패·미확인 대상만 재시도(가짜 source=all 없음)");
+} else {
+  fail("다중 수신 fan-out/재시도/idempotency 규칙이 없습니다");
+}
+
+/* PR #9 검수 보완 3건: sessionStorage 최소 batch 보존·계정 분리, res.id 검증, refresh race 병합, 전송 중/0명 disabled, 범위 명시 */
+if (
+  dashboardSource.indexOf('var MULTI_KEY = "pm.dash.multi.v1"') !== -1 &&
+  dashboardSource.indexOf("sessionStorage.setItem(") !== -1 &&
+  dashboardSource.indexOf("MULTI_KEY") !== -1 &&
+  dashboardSource.indexOf("function restoreBatch") !== -1 &&
+  dashboardSource.indexOf("raw.account.trim().toLowerCase() !== account") !== -1 &&
+  dashboardSource.indexOf("state = \"unverified\"") !== -1 &&
+  dashboardSource.indexOf("it.state === \"failed\" || it.state === \"unverified\"") !== -1 &&
+  dashboardSource.indexOf("window.confirm(") !== -1 &&
+  dashboardSource.indexOf("function hasUnfinishedItems") !== -1
+) {
+  pass("dashboard.js: 다중 batch sessionStorage 최소 보존 · 계정 식별자 불일치 폐기 · queued/sending→결과 미확인(unverified) · 잔존 실패/미확인 batch 확인(confirm)");
+} else {
+  fail("sessionStorage batch 보존/계정 분리/결과 미확인/잔존 batch 확인 로직이 없습니다");
+}
+if (
+  appSource.indexOf('sessionStorage.removeItem("pm.dash.multi.v1")') !== -1 &&
+  appSource.indexOf("accountId: function ()") !== -1 &&
+  dashboardSource.indexOf("function reset()") !== -1 &&
+  /function reset\(\)[\s\S]*?removeMultiStorage\(\)/.test(dashboardSource)
+) {
+  pass("app.js/dashboard.js: 로그아웃·임시 기록 지우기 시 pm.dash.multi.v1 즉시 삭제 · 계정 식별자(accountId) 노출");
+} else {
+  fail("로그아웃/임시 기록 지우기 시 다중 batch 삭제 또는 계정 식별자 연결이 없습니다");
+}
+if (
+  dashboardSource.indexOf("function validateSendResponse(res, item)") !== -1 &&
+  dashboardSource.indexOf('typeof res.id !== "string"') !== -1 &&
+  dashboardSource.indexOf('typeof res.target !== "string" || !res.target.trim()') !== -1 &&
+  dashboardSource.indexOf('res.target !== String(item.target)') !== -1 &&
+  dashboardSource.indexOf("응답에 메시지 ID가 없어") !== -1 &&
+  dashboardSource.indexOf("응답에 수신 대상(target)이 없어") !== -1 &&
+  dashboardSource.indexOf("응답 대상이 요청 대상과 일치하지 않습니다") !== -1 &&
+  dashboardSource.indexOf("item.msgId = res.id") !== -1
+) {
+  pass("dashboard.js: res.id 없는 2xx · target 누락/불일치는 성공으로 세지 않고 결과 미확인(사유 표시) · 같은 idemKey 재시도 유지");
+} else {
+  fail("res.id/target 검증 및 결과 미확인 분류가 없습니다");
+}
+if (
+  dashboardSource.indexOf("function adoptServerEntry(entry, serverId)") !== -1 &&
+  /function adoptServerEntry\(entry, serverId\)[\s\S]*?findOtherById\(serverId, entry\)[\s\S]*?feed = feed\.filter\(function \(item\) \{[\s\S]*?return item !== entry;/.test(dashboardSource) &&
+  dashboardSource.indexOf("if (raw.read_at) pair.readAt = raw.read_at;") !== -1
+) {
+  pass("dashboard.js: refresh() 가 먼저 삽입한 동일 server ID 행으로 optimistic 항목을 병합(중복 행 0) · 서버 read/reply/status 필드 보존");
+} else {
+  fail("refresh() vs optimistic 동일 server ID 병합 로직이 없습니다");
+}
+if (
+  /function setSending\(value\)[\s\S]*?els\.multiAll\.disabled = sending;[\s\S]*?if \(box\) box\.disabled = sending;/.test(dashboardSource) &&
+  dashboardSource.indexOf("function updateSendButton()") !== -1 &&
+  dashboardSource.indexOf("els.send.disabled = sending || noTargets;") !== -1 &&
+  dashboardSource.indexOf("var noTargets = multiMode && selectedMultiKeys().length === 0;") !== -1
+) {
+  pass("dashboard.js: 전송 중 다중 체크박스·ALL·토글·전송 버튼 실제 disabled · 다중 모드 선택 0명이면 전송 버튼 disabled");
+} else {
+  fail("전송 중 checkbox/ALL disabled 또는 0명 전송 버튼 제어가 없습니다");
+}
+if (pageText.indexOf("비서실 대시보드 전용") !== -1 && pageText.indexOf("에이전트 채팅방의 1회 질문") !== -1) {
+  pass("index.html: 다중 발송은 '비서실 대시보드 전용' — 에이전트 채팅방 1회 질문·자동 회의는 기존 유지 명시");
+} else {
+  fail("다중 발송 UI 범위(비서실 대시보드 전용 · 에이전트 채팅방 기존 유지) 명시가 없습니다");
+}
+
+/* PR #9 최종 보안 보완 3건: mid-batch 세션 종료 안전 처리 · target 존재+exact 일치 필수 · sessionStorage 실패 경고 */
+if (
+  dashboardSource.indexOf("function isBatchActive(batch, startAccount)") !== -1 &&
+  dashboardSource.indexOf("var batchEpoch = 0;") !== -1 &&
+  dashboardSource.indexOf("batch.epoch !== batchEpoch") !== -1 &&
+  dashboardSource.indexOf("multiBatch !== batch") !== -1 &&
+  /function runBatchItems\(batch, pendingItems, startAccount\)[\s\S]*?isBatchActive\(batch, account\)[\s\S]*?await ctx\.api\.send\(batch\.text, item\.source, undefined, undefined, item\.idemKey\)[\s\S]*?isBatchActive\(batch, account\)/.test(dashboardSource) &&
+  dashboardSource.indexOf("settleAbortedBatch(batch, account)") !== -1 &&
+  dashboardSource.indexOf("if (run && run.aborted)") !== -1
+) {
+  pass("dashboard.js: 매 호출 전·후 isBatchActive(계정+multiBatch identity+epoch) 검증 — 401·로그아웃·계정 변경·기록 지우기 시 남은 발송 중단·in-flight 결과 무시");
+} else {
+  fail("mid-batch 세션 종료 안전 처리(isBatchActive/epoch/abort)가 없습니다");
+}
+if (
+  dashboardSource.indexOf("if (res.target !== String(item.target))") !== -1 &&
+  dashboardSource.indexOf("typeof res.target !== \"string\" || !res.target.trim()") !== -1 &&
+  dashboardSource.indexOf("item.duplicate = !!res.duplicate;") !== -1 &&
+  /function validateSendResponse\(res, item\)[\s\S]*?item\.msgId = res\.id/.test(dashboardSource)
+) {
+  pass("dashboard.js: 다중 응답은 target 존재(비어 있지 않은 문자열)+exact 일치 필수 — duplicate:true 응답도 같은 검증 통과 시에만 성공");
+} else {
+  fail("target 존재/exact 일치 검증이 없습니다");
+}
+const multiWarningEl = doc.getElementById("multi-storage-warning");
+if (
+  multiWarningEl &&
+  multiWarningEl.hidden === true &&
+  multiWarningEl.textContent.indexOf("새로고침") !== -1 &&
+  multiWarningEl.textContent.indexOf("복구") !== -1 &&
+  multiWarningEl.textContent.indexOf("중복 방지") !== -1 &&
+  dashboardSource.indexOf('getElementById("multi-storage-warning")') !== -1 &&
+  dashboardSource.indexOf("function markStorageFailure()") !== -1 &&
+  dashboardSource.indexOf("function probeStorage()") !== -1
+) {
+  pass("index.html/dashboard.js: sessionStorage 쓰기 실패 감지 · 새로고침 복구 불가 경고 문구 표시(전송 전 확인)");
+} else {
+  fail("sessionStorage 쓰기 실패 경고 UI/감지가 없습니다");
 }
 
 console.log("");

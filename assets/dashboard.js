@@ -1,6 +1,10 @@
 /*
  * 2단계: 비서실 화면 — 지시 대상 선택과 대화 피드.
  * - 보내기: POST /api/muse-chat/send  ({ message, source })
+ *   · 다중 발송 모드: 활성 5명(메타 뮤즈·피클AI·서브 피클·Codex·닷)을 여러 명 선택하거나 ALL 로
+ *     전체 선택해 대상별로 기존 send API 를 따로 호출(fan-out)합니다. 대상별 독립 idempotency_key,
+ *     독립 메시지 ID·큐, 부분 실패 시 실패 대상만 재시도(성공 대상 재발송 금지).
+ *     미연결 안티그래비티·Gemini 는 disabled 이며 ALL·발송 대상에서 제외됩니다.
  * - 답변:   GET  /api/muse-chat/replies 25초 폴링 → 화면 표시 → POST /api/muse-chat/ack
  * - 기록:   현재 탭의 sessionStorage 에만 저장
  *
@@ -21,6 +25,10 @@
   var PM = (window.PM = window.PM || {});
   var FEED_KEY = "pm.dash.feed.v1";
   var TARGET_KEY = "pm.dash.target.v1";
+  /* 다중 발송 batch 최소 상태(같은 로그인 탭 sessionStorage 전용).
+   * { v, account, batchId, text, createdAt, items: [{ target, source, idemKey, state, msgId, error, entryId }] }
+   * 로그아웃/계정 전환 시 삭제되며, 저장된 account 가 현재 로그인 계정과 다르면 절대 재사용하지 않고 폐기합니다. */
+  var MULTI_KEY = "pm.dash.multi.v1";
   var POLL_MS = 25000;
   var MAX_TEXT = 4000;
 
@@ -79,6 +87,10 @@
     gemini: { key: "gemini", label: "Gemini", icon: "♊", note: "미연결 · 수동 지원" }
   };
 
+  /* 다중 수신 fan-out 대상 — 실제로 릴레이가 연결된 활성 5명만. 순서는 지시 대상 선택지와 같습니다.
+   * 미연결 안티그래비티·Gemini 는 여기에 넣지 않으며, ALL 도 정확히 이 5명만 선택합니다. */
+  var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"];
+
   var els = {};
   var ctx = null;
   var feed = [];
@@ -86,6 +98,18 @@
   var poller = null;
   var mounted = false;
   var sending = false;
+  var multiMode = false;
+  /* 마지막 다중 발송 1회의 결과: { id, account, text, createdAt,
+   *   items: [{ key, label, source, target, idemKey, entryId, msgId,
+   *             state: "queued"|"sending"|"sent"|"failed"|"unverified", error, duplicate }] }
+   * state "unverified" = 결과 미확인(새로고침/중단 후 queued·sending 복원, 응답 ID 없음, 응답 대상 불일치). */
+  var multiBatch = null;
+  /* batch 세대(generation) — 새 batch 복원·생성/폐기·reset 때마다 증가합니다.
+   * in-flight 응답이 폐기된 batch(로그아웃·계정 변경·임시 기록 지우기·401 만료)에 반영되지 않도록
+   * 계정 + multiBatch identity + epoch 를 함께 검증합니다. */
+  var batchEpoch = 0;
+  /* sessionStorage 쓰기 실패(용량 초과·차단 등) 감지 — 사용자 경고를 표시합니다. */
+  var storageFailed = false;
   var lastCheckedAt = null;
   var refreshTimer = null;
   var firstRender = true;
@@ -100,6 +124,487 @@
 
   function unavailableTarget(value) {
     return UNAVAILABLE_TARGETS[value] || null;
+  }
+
+  /* --------------------------------------------------- 다중 발송 상태 보존 */
+
+  /* 현재 로그인 계정 식별자(이메일, 소문자). 로그인 전이면 빈 문자열. */
+  function accountKey() {
+    if (!ctx || typeof ctx.accountId !== "function") return "";
+    return String(ctx.accountId() || "").trim().toLowerCase();
+  }
+
+  function removeMultiStorage() {
+    try {
+      sessionStorage.removeItem(MULTI_KEY);
+    } catch (err) {
+      /* 무시 */
+    }
+  }
+
+  /* sessionStorage 쓰기 실패 시 경고를 표시합니다.
+   * 쓰기 실패(용량 초과·차단 등)하면 새로고침 복구를 보장할 수 없으므로 전송 전에 안내합니다. */
+  function updateStorageWarning() {
+    if (!els.multiStorageWarning) return;
+    els.multiStorageWarning.hidden = !storageFailed;
+  }
+
+  function markStorageFailure() {
+    if (storageFailed) return;
+    storageFailed = true;
+    updateStorageWarning();
+  }
+
+  /* 다중 발송 시작 전에 임시 저장 가능 여부를 확인합니다. */
+  function probeStorage() {
+    try {
+      var probeKey = "pm.dash.probe.v1";
+      sessionStorage.setItem(probeKey, "1");
+      sessionStorage.removeItem(probeKey);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /* 현재 multiBatch 를 최소 상태로 sessionStorage 에 저장합니다.
+   * 계정 식별자가 없으면 저장하지 않고(다른 계정에서 재사용 금지), batch 가 없으면 키를 지웁니다. */
+  function persistBatch() {
+    if (!multiBatch) {
+      removeMultiStorage();
+      return;
+    }
+    var account = accountKey();
+    if (!account || (multiBatch.account && multiBatch.account !== account)) {
+      removeMultiStorage();
+      return;
+    }
+    var items = [];
+    (multiBatch.items || []).forEach(function (item) {
+      items.push({
+        target: item.key,
+        source: item.source,
+        idemKey: item.idemKey,
+        state: item.state,
+        msgId: item.msgId || null,
+        error: item.error || null,
+        entryId: item.entryId || null
+      });
+    });
+    try {
+      sessionStorage.setItem(
+        MULTI_KEY,
+        JSON.stringify({
+          v: 1,
+          account: account,
+          batchId: multiBatch.id,
+          text: multiBatch.text,
+          createdAt: multiBatch.createdAt || null,
+          items: items
+        })
+      );
+    } catch (err) {
+      /* 저장 공간이 가득 차거나 차단되면 새로고침 복구를 보장할 수 없어 사용자에게 경고합니다. */
+      markStorageFailure();
+    }
+  }
+
+  function hasUnfinishedItems(batch) {
+    if (!batch || !Array.isArray(batch.items)) return false;
+    return batch.items.some(function (item) {
+      return item.state === "failed" || item.state === "unverified";
+    });
+  }
+
+  function discardBatch() {
+    multiBatch = null;
+    batchEpoch += 1;
+    removeMultiStorage();
+    renderResult();
+  }
+
+  /* batch 가 현재 로그인 계정의 것인지 확인합니다. 다르면 폐기하고 false. */
+  function ensureBatchAccount() {
+    if (!multiBatch) return false;
+    var account = accountKey();
+    if (!account || (multiBatch.account && multiBatch.account !== account)) {
+      discardBatch();
+      return false;
+    }
+    return true;
+  }
+
+  /* batch 가 지금도 유효한지 검증합니다.
+   * 현재 로그인 계정(startAccount · batch.account) 일치 + multiBatch === batch + batch epoch 일치.
+   * 하나라도 어긋나면 폐기된 batch 로 보고 false — 남은 대상 발송 중단과 in-flight 결과 무시에 씁니다. */
+  function isBatchActive(batch, startAccount) {
+    if (!batch || !ctx) return false;
+    if (typeof ctx.isSignedIn === "function" && !ctx.isSignedIn()) return false;
+    var account = accountKey();
+    if (!account) return false;
+    if (startAccount && account !== startAccount) return false;
+    if (!batch.account || batch.account !== account) return false;
+    if (multiBatch !== batch) return false;
+    if (batch.epoch !== batchEpoch) return false;
+    return true;
+  }
+
+  /* 페이지 로드 시 sessionStorage 의 다중 batch 를 복원합니다.
+   * - 저장된 account 가 현재 로그인 계정과 다르면 절대 재사용하지 않고 폐기합니다.
+   * - queued/sending 이었던 항목은 "결과 미확인(unverified)"으로 분류합니다(전송 여부 불명).
+   * - 실패/미확인 항목은 기존 idemKey 그대로 두어 해당 대상만 다시 확인할 수 있습니다. */
+  function restoreBatch() {
+    var rawText = null;
+    try {
+      rawText = sessionStorage.getItem(MULTI_KEY);
+    } catch (err) {
+      rawText = null;
+    }
+    if (!rawText) return;
+    var raw = null;
+    try {
+      raw = JSON.parse(rawText);
+    } catch (err) {
+      raw = null;
+    }
+    if (!raw || typeof raw !== "object" || raw.v !== 1) {
+      removeMultiStorage();
+      return;
+    }
+    var account = accountKey();
+    if (!account || typeof raw.account !== "string" || raw.account.trim().toLowerCase() !== account) {
+      removeMultiStorage();
+      return;
+    }
+    if (typeof raw.batchId !== "string" || !raw.batchId || typeof raw.text !== "string" || !Array.isArray(raw.items)) {
+      removeMultiStorage();
+      return;
+    }
+    var seen = {};
+    var items = [];
+    raw.items.forEach(function (saved) {
+      if (!saved || typeof saved !== "object") return;
+      var key = saved.target;
+      if (typeof key !== "string" || ACTIVE_KEYS.indexOf(key) === -1 || seen[key]) return;
+      if (typeof saved.idemKey !== "string" || !saved.idemKey) return;
+      if (typeof saved.source !== "string" || saved.source !== TARGETS[key].source) return;
+      var state = saved.state;
+      var error = typeof saved.error === "string" ? saved.error : null;
+      if (state === "queued" || state === "sending" || !state) {
+        state = "unverified";
+        error = "페이지를 다시 불러오거나 전송이 중단되어 결과를 확인하지 못했습니다";
+      }
+      if (state !== "sent" && state !== "failed" && state !== "unverified") {
+        state = "unverified";
+        error = error || "전송 결과를 확인하지 못했습니다";
+      }
+      var msgId = typeof saved.msgId === "string" && saved.msgId ? saved.msgId : null;
+      if (state === "sent" && !msgId) {
+        state = "unverified";
+        error = error || "응답에 메시지 ID가 없어 성공 여부를 확인하지 못했습니다";
+      }
+      if (state !== "sent") msgId = null;
+      seen[key] = true;
+      items.push({
+        key: key,
+        label: TARGETS[key].label,
+        source: TARGETS[key].source,
+        target: TARGETS[key].target,
+        idemKey: saved.idemKey,
+        entryId: typeof saved.entryId === "string" && saved.entryId ? saved.entryId : null,
+        msgId: msgId,
+        state: state,
+        error: error,
+        duplicate: false
+      });
+    });
+    if (!items.length) {
+      removeMultiStorage();
+      return;
+    }
+    multiBatch = {
+      id: raw.batchId,
+      account: account,
+      epoch: ++batchEpoch,
+      text: raw.text,
+      createdAt: typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : new Date().toISOString(),
+      items: items
+    };
+    /* 피드의 optimistic 항목과 복원된 결과를 맞춥니다. */
+    items.forEach(function (item) {
+      var entry = findFeedEntryForBatchItem(item);
+      if (!entry) {
+        var chosen = TARGETS[item.key];
+        entry = localEntry(chosen, raw.text);
+        entry.status = item.state;
+        entry.local = true;
+        feed.push(entry);
+      }
+      item.entryId = entry.id;
+      if (item.state === "sent" && item.msgId) {
+        var merged = adoptServerEntry(entry, item.msgId, { status: entry.status });
+        item.entryId = merged.id;
+      } else if (item.state === "unverified") {
+        entry.status = "unverified";
+        entry.local = true;
+      } else if (item.state === "failed") {
+        entry.status = "failed";
+        entry.local = true;
+      }
+    });
+    persist();
+    renderResult();
+  }
+
+  function findFeedEntryForBatchItem(item) {
+    if (item.entryId) {
+      var byEntry = findPair(item.entryId);
+      if (byEntry) return byEntry;
+    }
+    if (item.msgId) {
+      var byMsg = findPair(item.msgId);
+      if (byMsg) return byMsg;
+    }
+    var expectedTarget = TARGETS[item.key].target;
+    for (var i = feed.length - 1; i >= 0; i -= 1) {
+      var entry = feed[i];
+      if (
+        String(entry.id).indexOf("local_") === 0 &&
+        entry.message === multiBatch.text &&
+        entry.target === expectedTarget &&
+        (entry.status === "sending" || entry.status === "unverified")
+      ) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  /* POST /api/muse-chat/send 2xx 응답 검증.
+   * pm 서버 계약: 성공 응답과 중복(duplicate:true) 응답 모두 item["target"](= canonical_source(source))을
+   * 항상 포함합니다(pm server/app.py muse_chat_send payload). 따라서 응답에는 비어 있지 않은 문자열
+   * target 이 반드시 있어야 하고, 요청 item.target 과 exact 일치해야만 성공으로 인정합니다.
+   * target 누락·불일치(duplicate 응답 포함)는 결과 미확인(unverified)으로 남기고 idemKey 를 유지합니다. */
+  function validateSendResponse(res, item) {
+    if (!res || typeof res.id !== "string" || !res.id.trim()) {
+      return { ok: false, reason: "응답에 메시지 ID가 없어 전송 성공을 확인하지 못했습니다" };
+    }
+    if (typeof res.target !== "string" || !res.target.trim()) {
+      return { ok: false, reason: "응답에 수신 대상(target)이 없어 전송 성공을 확인하지 못했습니다" };
+    }
+    if (res.target !== String(item.target)) {
+      return {
+        ok: false,
+        reason: "응답 대상이 요청 대상과 일치하지 않습니다 (" + String(res.target) + " ≠ " + item.target + ")"
+      };
+    }
+    return { ok: true };
+  }
+
+  function findOtherById(id, except) {
+    for (var i = 0; i < feed.length; i += 1) {
+      if (feed[i] !== except && feed[i].id === id) return feed[i];
+    }
+    return null;
+  }
+
+  /* optimistic(로컬) 항목에 서버 ID를 반영합니다.
+   * refresh() 가 먼저 같은 서버 ID 행을 삽입해 둔 경우 중복 행을 만들지 않고
+   * 그 서버 행으로 병합하며, 서버의 read_at/read_by/reply/status 등 최신 필드는 보존합니다. */
+  function adoptServerEntry(entry, serverId) {
+    var server = findOtherById(serverId, entry);
+    if (!server) {
+      entry.id = serverId;
+      entry.local = false;
+      return entry;
+    }
+    if (!server.message && entry.message) server.message = entry.message;
+    if (!server.source && entry.source) server.source = entry.source;
+    if (!server.sender && entry.sender) server.sender = entry.sender;
+    if (!server.authenticatedSource && entry.authenticatedSource) {
+      server.authenticatedSource = entry.authenticatedSource;
+    }
+    if (!server.authKind && entry.authKind) server.authKind = entry.authKind;
+    if (!server.target && entry.target) server.target = entry.target;
+    if (!server.createdAt && entry.createdAt) server.createdAt = entry.createdAt;
+    server.local = false;
+    feed = feed.filter(function (item) {
+      return item !== entry;
+    });
+    return server;
+  }
+
+  /* --------------------------------------------------- 다중 수신 · ALL */
+
+  function selectedMultiKeys() {
+    var keys = [];
+    ACTIVE_KEYS.forEach(function (key) {
+      var box = els.multiBoxes && els.multiBoxes[key];
+      if (box && box.checked && !box.disabled) keys.push(key);
+    });
+    return keys;
+  }
+
+  /* 전송 전에 항상 전체 발송 대상 목록과 개수를 보여 줍니다. */
+  function updateMultiControls() {
+    if (!els.multiSummary) return;
+    if (sending) {
+      updateSendButton();
+      return;
+    }
+    var keys = selectedMultiKeys();
+    var allSelected = keys.length === ACTIVE_KEYS.length;
+    if (!keys.length) {
+      els.multiSummary.textContent = "발송 대상 0명 — 대상을 1명 이상 선택하세요";
+    } else {
+      var names = keys.map(function (key) {
+        return TARGETS[key].label;
+      });
+      els.multiSummary.textContent = "발송 대상 " + keys.length + "명: " + names.join(" · ");
+    }
+    if (els.multiAll) {
+      els.multiAll.setAttribute("aria-pressed", allSelected ? "true" : "false");
+      els.multiAll.classList.toggle("is-active", allSelected);
+    }
+    updateSendButton();
+  }
+
+  /* 다중 모드에서 선택 대상이 0명이면 전송 버튼을 실제 disabled 로 막습니다. */
+  function updateSendButton() {
+    if (!els.send) return;
+    var noTargets = multiMode && selectedMultiKeys().length === 0;
+    els.send.disabled = sending || noTargets;
+    els.send.textContent = sending ? "전송 중…" : "전송";
+    els.send.classList.toggle("is-disabled-empty", !sending && noTargets);
+  }
+
+  function setMultiMode(value) {
+    multiMode = !!value;
+    if (els.targetField) els.targetField.hidden = multiMode;
+    if (els.multiPanel) els.multiPanel.hidden = !multiMode;
+    if (els.multiToggle) {
+      els.multiToggle.setAttribute("aria-expanded", multiMode ? "true" : "false");
+      els.multiToggle.setAttribute("aria-pressed", multiMode ? "true" : "false");
+      els.multiToggle.classList.toggle("is-active", multiMode);
+      els.multiToggle.textContent = multiMode ? "👥 다중 발송 사용 중" : "👥 다중 발송";
+    }
+    if (multiMode) {
+      if (els.hint) els.hint.textContent = "👥 여러 대상 선택 · 대상별 독립 메시지 ID로 각각 전송해요";
+      if (els.input) els.input.placeholder = "여러 대상에게 보낼 지시하기";
+      /* 전송 전 임시 저장 가능 여부 확인 — 실패하면 새로고침 복구 불가 경고를 띄웁니다. */
+      if (!probeStorage()) markStorageFailure();
+      updateMultiControls();
+    } else if (mounted) {
+      onTargetChange();
+      updateSendButton();
+    }
+  }
+
+  /* ALL — 활성 5명만 전체 선택/해제. 미연결 대상은 disabled 라 절대 포함되지 않습니다. */
+  function toggleMultiAll() {
+    if (sending) return;
+    var allSelected = selectedMultiKeys().length === ACTIVE_KEYS.length;
+    ACTIVE_KEYS.forEach(function (key) {
+      var box = els.multiBoxes[key];
+      if (box && !box.disabled) box.checked = !allSelected;
+    });
+    updateMultiControls();
+  }
+
+  function localEntry(chosen, text) {
+    return {
+      id: "local_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      message: text,
+      source: chosen.source,
+      sender: "dashboard",
+      authenticatedSource: "dashboard",
+      authKind: "session",
+      target: chosen.target,
+      repliedBy: null,
+      replyAuthKind: null,
+      readAt: null,
+      readBy: null,
+      readAuthKind: null,
+      createdAt: new Date().toISOString(),
+      repliedAt: null,
+      reply: null,
+      status: "sending",
+      acked: false,
+      local: true
+    };
+  }
+
+  function multiItemRow(item) {
+    var li = document.createElement("li");
+    var stateClass =
+      item.state === "sent"
+        ? "sent"
+        : item.state === "failed"
+        ? "failed"
+        : item.state === "unverified"
+        ? "unverified"
+        : "sending";
+    li.className = "multi-result-item is-" + stateClass;
+    var mark =
+      item.state === "sent" ? "✓" : item.state === "failed" ? "✗" : item.state === "unverified" ? "?" : "…";
+    li.appendChild(document.createTextNode(mark + " " + item.label));
+    if (item.state === "sent") {
+      var idNode = document.createElement("span");
+      idNode.className = "multi-result-id";
+      idNode.textContent = (item.msgId || "") + (item.duplicate ? " (중복 방지 재확인)" : "");
+      li.appendChild(idNode);
+    } else if (item.state === "failed" || item.state === "unverified") {
+      var reason = document.createElement("span");
+      reason.className = "multi-result-reason";
+      reason.textContent =
+        (item.state === "unverified" ? "결과 미확인 — " : "") + (item.error || "전송 실패");
+      li.appendChild(reason);
+    }
+    return li;
+  }
+
+  function renderResult() {
+    if (!els.multiResult) return;
+    if (!multiBatch) {
+      els.multiResult.hidden = true;
+      if (els.multiRetry) els.multiRetry.hidden = true;
+      return;
+    }
+    var items = multiBatch.items || [];
+    var sent = items.filter(function (it) { return it.state === "sent"; });
+    var failed = items.filter(function (it) { return it.state === "failed"; });
+    var unverified = items.filter(function (it) { return it.state === "unverified"; });
+    var retryable = failed.length + unverified.length;
+    var busy = sending;
+    els.multiResult.hidden = false;
+    var summary;
+    if (busy) {
+      var done = sent.length + failed.length + unverified.length;
+      summary = "전송 중… (" + done + "/" + items.length + "명 완료)";
+    } else if (retryable === 0 && sent.length === items.length) {
+      summary = "발송 완료 · 성공 " + sent.length + "명 (대상별 독립 메시지 ID)";
+    } else if (sent.length === 0) {
+      summary = "발송 실패 · 성공 0명";
+      if (failed.length) summary += " · 실패 " + failed.length + "명";
+      if (unverified.length) summary += " · 결과 미확인 " + unverified.length + "명";
+    } else {
+      summary = "부분 실패 · 성공 " + sent.length + "명";
+      if (failed.length) summary += " · 실패 " + failed.length + "명";
+      if (unverified.length) summary += " · 결과 미확인 " + unverified.length + "명";
+    }
+    els.multiResultSummary.textContent = summary;
+    if (els.multiResultList) {
+      els.multiResultList.textContent = "";
+      items.forEach(function (item) {
+        els.multiResultList.appendChild(multiItemRow(item));
+      });
+    }
+    if (els.multiRetry) {
+      els.multiRetry.hidden = !(retryable > 0 && !busy);
+      els.multiRetry.disabled = busy;
+      var label = unverified.length ? "실패·미확인 대상만 재시도" : "실패 대상만 재시도";
+      els.multiRetry.textContent = label + " (" + retryable + "명)";
+    }
   }
 
   function findPair(id) {
@@ -168,16 +673,22 @@
     } catch (err) {
       feed = [];
     }
-    var savedTarget = sessionStorage.getItem(TARGET_KEY);
-    if (TARGETS[savedTarget]) targetKey = savedTarget;
+    try {
+      var savedTarget = sessionStorage.getItem(TARGET_KEY);
+      if (TARGETS[savedTarget]) targetKey = savedTarget;
+    } catch (err) {
+      /* 저장소를 읽을 수 없으면 기본 대상(muse)을 유지합니다. */
+    }
   }
 
   function persist() {
     try {
       sessionStorage.setItem(FEED_KEY, JSON.stringify(feed.slice(-200)));
     } catch (err) {
-      /* 저장 공간이 가득 차면 조용히 넘어갑니다(서버 데이터와 무관). */
+      /* 저장 공간이 가득 차거나 차단되면 새로고침 복구를 보장할 수 없어 사용자에게 경고합니다. */
+      markStorageFailure();
     }
+    persistBatch();
   }
 
   function chipFor(pair) {
@@ -217,7 +728,7 @@
     var replies = 0;
     feed.forEach(function (pair) {
       if (pair.reply) replies += 1;
-      else if (pair.status !== "failed") pending += 1;
+      else if (pair.status !== "failed" && pair.status !== "unverified") pending += 1;
     });
     els.pending.textContent = String(pending);
     els.replies.textContent = String(replies);
@@ -245,8 +756,16 @@
   }
 
   function setSending(value) {
-    els.send.disabled = value;
-    els.send.textContent = value ? "전송 중…" : "전송";
+    sending = !!value;
+    /* 전송 중에는 다중 체크박스·ALL·모드 토글·전송 버튼을 실제 disabled 로 잠급니다. */
+    if (els.multiToggle) els.multiToggle.disabled = sending;
+    if (els.multiAll) els.multiAll.disabled = sending;
+    ACTIVE_KEYS.forEach(function (key) {
+      var box = els.multiBoxes && els.multiBoxes[key];
+      if (box) box.disabled = sending;
+    });
+    updateSendButton();
+    if (!sending) updateMultiControls();
   }
 
   function updateCount() {
@@ -337,11 +856,300 @@
     render();
   }
 
+  /* 다중 발송: 대상별로 기존 POST /api/muse-chat/send 를 독립 호출(fan-out)합니다.
+   * 한 대상이 실패해도 나머지는 계속 보내고, 성공/실패/결과 미확인을 대상별로 결과에 남깁니다.
+   * 성공은 res.id 가 문자열로 있고 응답 target 이 요청 대상과 exact 일치할 때만 인정합니다.
+   * 매 호출 전·후 isBatchActive(batch, startAccount) 로 검증해 401 세션 만료·로그아웃·계정 변경·
+   * 임시 기록 지우기(clearTempRecords)로 batch 가 폐기되면 남은 대상 발송을 즉시 중단하고,
+   * 늦게 도착한 in-flight 응답을 새 세션의 피드·상태·sessionStorage 에 반영하지 않고 조용히 종료합니다. */
+  async function runBatchItems(batch, pendingItems, startAccount) {
+    var account = startAccount || batch.account;
+    for (var i = 0; i < pendingItems.length; i += 1) {
+      var item = pendingItems[i];
+      /* 호출 전 검증 — 이미 폐기된 batch 면 남은 대상은 발송하지 않습니다. */
+      if (!isBatchActive(batch, account)) {
+        return { aborted: true, reason: "inactive_before_call", index: i };
+      }
+      var entry = item.entryId ? findPair(item.entryId) : null;
+      item.state = "sending";
+      item.error = null;
+      if (entry) {
+        entry.status = "sending";
+        entry.local = true;
+      }
+      persist();
+      render();
+      renderResult();
+      var res = null;
+      var sendErr = null;
+      try {
+        res = await ctx.api.send(batch.text, item.source, undefined, undefined, item.idemKey);
+      } catch (err) {
+        sendErr = err;
+      }
+      /* 응답·오류 도착 후 재검증 — 이 사이 401 만료·로그아웃·계정 변경·기록 지우기로 batch 가
+       * 폐기됐으면 결과를 새 세션 피드/상태/sessionStorage 에 반영하지 않고 조용히 중단합니다. */
+      if (!isBatchActive(batch, account)) {
+        return { aborted: true, reason: "inactive_after_call", index: i };
+      }
+      if (sendErr) {
+        if (sendErr.status === 401) {
+          /* 401 세션 만료: handleApiError → signOut → reset() 이 batch 를 폐기합니다.
+           * 이 항목과 남은 대상은 더 이상 보내지 않고 결과도 새 세션 상태에 남기지 않습니다. */
+          ctx.handleApiError(sendErr, "");
+          if (isBatchActive(batch, account)) {
+            /* handleApiError 가 batch 를 폐기하지 않은 환경에서도 남은 발송을 중단하고 정리합니다. */
+            for (var k = i; k < pendingItems.length; k += 1) {
+              var left = pendingItems[k];
+              if (left.state === "failed" || left.state === "sent") continue;
+              left.state = "failed";
+              left.error = "로그인이 만료되었습니다";
+              var leftEntry = left.entryId ? findPair(left.entryId) : null;
+              if (leftEntry) leftEntry.status = "failed";
+            }
+            persist();
+            render();
+            renderResult();
+          }
+          return { aborted: true, reason: "auth_expired", index: i };
+        }
+        item.state = "failed";
+        item.error = (sendErr && sendErr.message) || "전송 실패";
+        if (entry) entry.status = "failed";
+      } else {
+        var check = validateSendResponse(res, item);
+        if (check.ok) {
+          /* 같은 응답 ID 가 다른 대상 항목에 이미 쓰였으면 성공으로 인정하지 않습니다. */
+          var clash = (batch.items || []).some(function (other) {
+            return other !== item && other.state === "sent" && other.msgId === res.id;
+          });
+          if (clash) check = { ok: false, reason: "다른 대상과 같은 메시지 ID가 응답되었습니다" };
+        }
+        if (!check.ok) {
+          item.state = "unverified";
+          item.error = check.reason;
+          item.msgId = null;
+          item.duplicate = false;
+          if (entry) {
+            entry.status = "unverified";
+            entry.local = true;
+          }
+        } else {
+          item.state = "sent";
+          item.msgId = res.id;
+          item.duplicate = !!res.duplicate;
+          if (entry) {
+            /* refresh() 가 먼저 같은 서버 ID 행을 삽입했을 수 있으므로 병합합니다(중복 행 금지).
+             * 서버 행의 read_at/read_by/reply/status 등 최신 필드는 보존합니다. */
+            var target = adoptServerEntry(entry, res.id);
+            if (res.target) target.target = res.target;
+            if (!target.reply && res.status && target.status !== "done") target.status = res.status;
+            item.entryId = target.id;
+          }
+        }
+      }
+      /* 반영 직후 재검증 — 그 사이 batch 가 폐기됐으면 저장·렌더를 생략합니다. */
+      if (!isBatchActive(batch, account)) {
+        return { aborted: true, reason: "inactive_after_apply", index: i };
+      }
+      persist();
+      render();
+      renderResult();
+    }
+    return { aborted: false };
+  }
+
+  /* 중단된 batch 정리 — 이미 다른 세션/새 batch 로 대체됐으면(폐기됐으면) 아무것도 건드리지 않습니다. */
+  function settleAbortedBatch(batch, account) {
+    if (multiBatch !== batch) return;
+    if (!isBatchActive(batch, account)) {
+      sending = false;
+      discardBatch();
+      setSending(false);
+      updateCount();
+      render();
+      return;
+    }
+    sending = false;
+    setSending(false);
+    updateCount();
+    persist();
+    render();
+    renderResult();
+  }
+
+  function leftoverCount(batch) {
+    if (!batch || !Array.isArray(batch.items)) return 0;
+    return batch.items.filter(function (it) {
+      return it.state === "failed" || it.state === "unverified";
+    }).length;
+  }
+
+  async function sendMulti() {
+    var keys = selectedMultiKeys();
+    if (!keys.length) {
+      ctx.toast("다중 발송 대상이 없습니다. 대상을 1명 이상 선택하세요.", "error");
+      return;
+    }
+    var text = (els.input.value || "").trim();
+    if (!text) {
+      els.input.focus();
+      return;
+    }
+    if (text.length > MAX_TEXT) {
+      ctx.toast("지시는 4,000자까지 보낼 수 있습니다.", "error");
+      return;
+    }
+
+    /* 이전 batch 에 실패/결과 미확인 건이 남아 있으면 새 발송으로 묵시적으로 덮지 않습니다.
+     * 사용자 확인을 받아야만 대체합니다(취소하면 이전 batch 를 그대로 두고 재시도 가능). */
+    if (multiBatch) {
+      if (ensureBatchAccount() && hasUnfinishedItems(multiBatch)) {
+        var left = leftoverCount(multiBatch);
+        var proceed = window.confirm(
+          "이전 다중 발송에 실패·결과 미확인 " +
+            left +
+            "명이 남아 있습니다. 새 다중 발송으로 대체할까요? 대체하면 이전 건은 이 화면에서 재시도할 수 없습니다. (취소하면 이전 결과에서 계속 재시도할 수 있습니다)"
+        );
+        if (!proceed) {
+          ctx.announce("새 다중 발송을 취소했습니다. 이전 결과에서 재시도하거나 임시 기록을 지우세요.");
+          return;
+        }
+        discardBatch();
+      }
+    }
+
+    /* 저장된 account/session 식별자와 현재 로그인 계정이 다르면 재사용하지 않고 폐기합니다. */
+    var account = accountKey();
+    if (!account) {
+      ctx.showGate("로그인이 필요합니다.");
+      return;
+    }
+
+    var batchId = "dashmulti-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+    var batch = { id: batchId, account: account, epoch: ++batchEpoch, text: text, createdAt: new Date().toISOString(), items: [] };
+    keys.forEach(function (key) {
+      var chosen = TARGETS[key];
+      var entry = localEntry(chosen, text);
+      feed.push(entry);
+      batch.items.push({
+        key: key,
+        label: chosen.label,
+        source: chosen.source,
+        target: chosen.target,
+        /* 대상별 독립 idempotency key — 재시도해도 같은 키라 서버가 중복 생성을 막습니다. */
+        idemKey: batchId + "-" + key,
+        entryId: entry.id,
+        msgId: null,
+        state: "queued",
+        error: null,
+        duplicate: false
+      });
+    });
+    multiBatch = batch;
+    els.input.value = "";
+    setSending(true);
+    updateCount();
+    persist();
+    render();
+    renderResult();
+
+    var run = await runBatchItems(batch, batch.items.slice(), account);
+    if (run && run.aborted) {
+      /* 401 만료·로그아웃·계정 변경·기록 지우기로 batch 가 폐기되면 남은 대상 발송을 중단하고
+       * 새 세션 상태를 건드리지 않습니다. */
+      settleAbortedBatch(batch, account);
+      return;
+    }
+    if (multiBatch !== batch) return;
+
+    setSending(false);
+    updateCount();
+    persist();
+    render();
+    renderResult();
+
+    var sent = batch.items.filter(function (it) { return it.state === "sent"; });
+    var unfinished = batch.items.filter(function (it) {
+      return it.state === "failed" || it.state === "unverified";
+    });
+    if (!unfinished.length) {
+      ctx.announce(batch.items.length + "명에게 지시를 보냈습니다");
+    } else {
+      var failedCount = batch.items.filter(function (it) { return it.state === "failed"; }).length;
+      var unverifiedCount = unfinished.length - failedCount;
+      ctx.toast(
+        "일부 대상의 전송 결과를 확인하지 못했습니다 (성공 " +
+          sent.length +
+          (failedCount ? " · 실패 " + failedCount : "") +
+          (unverifiedCount ? " · 결과 미확인 " + unverifiedCount : "") +
+          "). 실패·미확인 대상만 다시 시도할 수 있어요.",
+        "error"
+      );
+      ctx.announce(batch.items.length + "명 중 " + sent.length + "명에게 지시를 보냈습니다");
+    }
+    if (sent.length) scheduleRefresh(3000);
+  }
+
+  /* 부분 실패 뒤 실패/결과 미확인 대상만 재시도합니다.
+   * 성공한 대상은 다시 호출하지 않고(0건), 기존과 같은 idempotency key 로 해당 대상만 다시 확인합니다. */
+  async function retryFailed() {
+    if (!ctx || sending || !multiBatch) return;
+    if (!ctx.isSignedIn()) {
+      ctx.showGate("로그인이 필요합니다.");
+      return;
+    }
+    if (!ensureBatchAccount()) return;
+    /* 로컬 batch 참조 — await 중 401·로그아웃·계정 변경·기록 지우기로 multiBatch 가 null 이 돼도
+     * multiBatch.items 접근으로 TypeError 가 나지 않습니다. */
+    var batch = multiBatch;
+    var account = batch.account || accountKey();
+    var failedItems = batch.items.filter(function (it) {
+      return it.state === "failed" || it.state === "unverified";
+    });
+    if (!failedItems.length) return;
+    setSending(true);
+    failedItems.forEach(function (it) {
+      it.state = "queued";
+      it.error = null;
+    });
+    persist();
+    renderResult();
+
+    var run = await runBatchItems(batch, failedItems, account);
+    if (run && run.aborted) {
+      settleAbortedBatch(batch, account);
+      return;
+    }
+    if (multiBatch !== batch) return;
+
+    setSending(false);
+    updateCount();
+    persist();
+    render();
+    renderResult();
+
+    var sent = batch.items.filter(function (it) { return it.state === "sent"; });
+    var stillUnfinished = batch.items.filter(function (it) {
+      return it.state === "failed" || it.state === "unverified";
+    });
+    if (!stillUnfinished.length) {
+      ctx.announce("실패했던 " + failedItems.length + "명에게 다시 보내 모두 발송했습니다");
+      if (sent.length) scheduleRefresh(3000);
+    } else {
+      ctx.toast("재시도 후에도 " + stillUnfinished.length + "명의 결과를 확인하지 못했습니다. 성공한 대상은 다시 보내지 않았습니다.", "error");
+    }
+  }
+
   async function send(event) {
     if (event) event.preventDefault();
     if (!ctx || sending) return;
     if (!ctx.isSignedIn()) {
       ctx.showGate("로그인이 필요합니다.");
+      return;
+    }
+    if (multiMode) {
+      await sendMulti();
       return;
     }
     /* 미연결 · 수동 지원 대상(안티그래비티·Gemini)은 선택지에만 있고 전송하지 않습니다. */
@@ -389,11 +1197,20 @@
 
     try {
       var res = await ctx.api.send(text, chosen.source);
-      if (res && res.id) entry.id = res.id;
-      entry.status = (res && res.status) || "pending";
-      entry.local = false;
-      ctx.announce(chosen.label + "에게 지시를 보냈습니다");
-      scheduleRefresh(3000);
+      if (!res || typeof res.id !== "string" || !res.id.trim()) {
+        /* res.id 없는 2xx 는 성공으로 처리하지 않습니다. */
+        entry.status = "unverified";
+        if (!els.input.value) els.input.value = text;
+        ctx.toast("응답에 메시지 ID가 없어 전송 결과를 확인하지 못했습니다. 서버 피드를 확인하세요.", "error");
+      } else {
+        /* refresh() 가 먼저 같은 서버 ID 행을 삽입한 경우 중복 행을 만들지 않고 병합합니다. */
+        var merged = adoptServerEntry(entry, res.id);
+        if (res.target) merged.target = res.target;
+        if (!merged.reply && merged.status !== "done") merged.status = (res && res.status) || "pending";
+        entry = merged;
+        ctx.announce(chosen.label + "에게 지시를 보냈습니다");
+        scheduleRefresh(3000);
+      }
     } catch (err) {
       entry.status = "failed";
       if (!els.input.value) els.input.value = text;
@@ -434,6 +1251,21 @@
     els.count = document.getElementById("dash-count");
     els.select = document.getElementById("target-select");
     els.hint = document.getElementById("dash-hint");
+    els.targetField = document.getElementById("target-field");
+    els.multiToggle = document.getElementById("multi-toggle");
+    els.multiPanel = document.getElementById("multi-panel");
+    els.multiAll = document.getElementById("multi-all");
+    els.multiSummary = document.getElementById("multi-summary");
+    els.multiResult = document.getElementById("multi-result");
+    els.multiResultSummary = document.getElementById("multi-result-summary");
+    els.multiResultList = document.getElementById("multi-result-list");
+    els.multiRetry = document.getElementById("multi-retry");
+    els.multiStorageWarning = document.getElementById("multi-storage-warning");
+    els.multiBoxes = {};
+    ACTIVE_KEYS.forEach(function (key) {
+      var box = document.getElementById("multi-target-" + key);
+      if (box) els.multiBoxes[key] = box;
+    });
     els.form = document.getElementById("dash-composer");
     els.feed = document.getElementById("dash-feed");
     els.scroll = document.getElementById("dash-scroll");
@@ -446,10 +1278,22 @@
     els.updated = document.getElementById("stat-updated");
 
     load();
+    restoreBatch();
     mounted = true;
 
     els.form.addEventListener("submit", send);
     els.select.addEventListener("change", onTargetChange);
+    if (els.multiToggle) {
+      els.multiToggle.addEventListener("click", function () {
+        setMultiMode(!multiMode);
+      });
+    }
+    if (els.multiAll) els.multiAll.addEventListener("click", toggleMultiAll);
+    ACTIVE_KEYS.forEach(function (key) {
+      var box = els.multiBoxes[key];
+      if (box) box.addEventListener("change", updateMultiControls);
+    });
+    if (els.multiRetry) els.multiRetry.addEventListener("click", retryFailed);
     els.input.addEventListener("input", function () {
       updateCount();
       PM.util.autoGrow(els.input);
@@ -462,11 +1306,12 @@
     });
 
     onTargetChange();
+    updateMultiControls();
     updateCount();
+    updateStorageWarning();
     render();
 
-    poller = PM.createPoller(refresh, POLL_MS);
-  }
+    poller = PM.createPoller(refresh, POLL_MS);  }
 
   function onShow() {
     if (!mounted) return;
@@ -483,6 +1328,11 @@
     feed = [];
     lastCheckedAt = null;
     firstRender = true;
+    multiBatch = null;
+    /* 폐기 세대 증가 — in-flight 응답이 새 세션 상태·sessionStorage 로 되살아나지 않게 합니다. */
+    batchEpoch += 1;
+    sending = false;
+    removeMultiStorage();
     if (refreshTimer) {
       clearTimeout(refreshTimer);
       refreshTimer = null;
@@ -492,7 +1342,13 @@
     } catch (err) {
       /* 무시 */
     }
-    if (mounted) render();
+    if (mounted) {
+      setSending(false);
+      renderResult();
+      render();
+    } else {
+      renderResult();
+    }
   }
 
   PM.dashboard = {

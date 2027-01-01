@@ -247,7 +247,7 @@
     authGoogle: function (idToken) {
       return apiFetch("/api/auth/google", { method: "POST", auth: false, body: { id_token: idToken } });
     },
-    send: function (message, source, meetingTurns, participants) {
+    send: function (message, source, meetingTurns, participants, idempotencyKey) {
       var payload = { message: message, source: source };
       var turns = Number(meetingTurns || 0);
       if (isFinite(turns) && turns > 1) {
@@ -256,6 +256,10 @@
           payload.meeting_participants = participants;
         }
       }
+      /* 릴레이 서버(pm)는 sender+send 범위로 네임스페이스된 idempotency_key 를 지원합니다.
+       * 같은 키로 다시 보내면 새 큐 항목을 만들지 않고 기존 항목(id)을 duplicate=true 로 돌려줍니다. */
+      var dedupe = typeof idempotencyKey === "string" ? idempotencyKey.trim().slice(0, 128) : "";
+      if (dedupe) payload.idempotency_key = dedupe;
       return apiFetch("/api/muse-chat/send", { method: "POST", body: payload });
     },
     replies: function () {
@@ -541,6 +545,7 @@
   function clearTempRecords() {
     try {
       sessionStorage.removeItem("pm.dash.feed.v1");
+      sessionStorage.removeItem("pm.dash.multi.v1");
       sessionStorage.removeItem("pm.agent.feed.v1");
       sessionStorage.removeItem("pm.agent.hiddenBefore.v1");
     } catch (err) {
@@ -821,6 +826,10 @@
     handleApiError: handleApiError,
     isSignedIn: function () {
       return !!state.session;
+    },
+    /* 현재 로그인 계정 식별자(이메일). 다중 발송 batch 저장이 다른 계정으로 재사용되지 않도록 합니다. */
+    accountId: function () {
+      return state.session && state.session.email ? String(state.session.email) : "";
     },
     showGate: function (message) {
       if (els.app) els.app.hidden = true;
