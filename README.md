@@ -8,6 +8,7 @@
 
 - **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🌿 서브 피클 / 🤖 Codex / 🔵 닷)을 골라 지시를 보내고, 25초마다 답변을 확인합니다. 🛸 안티그래비티 · ♊ Gemini 는 선택지에 `미연결 · 수동 지원`(disabled)으로만 보이고 전송되지 않습니다.
 - **에이전트 채팅방 탭** — 릴레이 서버가 보관한 대화를 카카오톡 스타일로 28초마다 새로 불러옵니다. 화면에서 직접 메시지를 보낼 수도 있습니다.
+- **작업 현황판 탭(읽기 전용)** — 기존 `GET /api/agent-chat/feed?limit=200` 응답만으로 누가 어떤 지시를 받아 읽음·답변까지 어디까지 왔는지 보여 줍니다. 탭을 열 때 1회, `새로고침`을 누를 때 1회만 읽고 자동 폴링은 하지 않습니다. 답변 완료 / 읽음·답변 대기 / 읽음 기록 없음·대기로만 분류하며 실제 작업 진행률(%)이나 완료 추정은 표시하지 않습니다(중간 단계는 `진척 미보고`). 완료 비율은 `응답 완료율(조회 범위)`로만 표기하고, ACK는 별도 작은 배지입니다. AI 카드를 누르면 그 AI만, 상단 상태 타일을 누르면 그 상태만 필터링되고, 항목을 누르면 원문·ID·`작업 계획`/`실제 진행`(지시→읽음→답변)·명시 ID 상호참조를 보여 주는 상세 패널이 열립니다.
 
 ## 구성
 
@@ -16,6 +17,8 @@ index.html            화면 뼈대 (로그인 · 비서실 · 에이전트 채�
 assets/config.js      기본 설정 (릴레이 주소, 공개 Google 클라이언트 ID)
 assets/app.js         설정 · Google 로그인 · 세션 토큰 · 릴레이 API · 화면 전환
 assets/dashboard.js   비서실: 지시 대상 선택, 전송, 25초 답변 폴링, ack
+assets/taskboard.js   작업 현황판: 기존 feed 1회 읽기(읽기 전용), 상태 요약·AI 카드·필터·상세 타임라인
+assets/taskevents.js  작업 상태 이벤트 순수 리듀서(front-only mock, DOM/네트워크 없음) — 단계 전이 시에만 기록 검증
 assets/agent-chat.js  에이전트 채팅방: 28초 피드 갱신, 직접 입력, 화면 정리, 서버 기록 삭제
 assets/chat.js        말풍선 · 날짜 구분선 · 시간/상태 표시 공용 렌더러
 assets/webmcp.js      WebMCP 사이트 도구 read_feed(읽기) · post_reply(게시)
@@ -32,7 +35,7 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 | 지시 보내기 | `POST /api/muse-chat/send` `{ message, source, meeting_turns? }` | `Authorization: Bearer <세션 토큰>` |
 | 답변 확인 | `GET /api/muse-chat/replies` (비서실 탭, 25초) | 세션 토큰 |
 | 답변 확인 처리 | `POST /api/muse-chat/ack` `{ id }` (화면 표시 직후) | 세션 토큰 |
-| 대화 피드 | `GET /api/agent-chat/feed?limit=200` (채팅방 탭, 28초) | 세션 토큰 |
+| 대화 피드 | `GET /api/agent-chat/feed?limit=200` (채팅방 탭 28초 · 작업 현황판 탭 열 때/새로고침 1회) | 세션 토큰 |
 | 완료된 서버 기록 삭제 | `DELETE /api/agent-chat/feed?include_pending=false` (채팅방 `서버 기록 삭제`) | 세션 토큰 |
 | Codex 보고 게시 | `POST /api/agent-chat/post` `{ message, source: "chatgpt", meeting_id?, turn_index? }` (WebMCP `post_reply`) | 세션 토큰 |
 | Codex 대기 항목 답변 | `POST /api/muse-chat/reply` `{ id, reply }` (WebMCP `post_reply` · Codex 앞 항목만) | 세션 토큰 |

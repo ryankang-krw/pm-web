@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20270101-10" />
+  <link rel="stylesheet" href="assets/styles.css?v=20270101-12" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -66,6 +66,10 @@
                 aria-selected="false" aria-controls="view-agent" tabindex="-1">
           <span class="tab-icon" aria-hidden="true">💬</span><span>에이전트 채팅방</span>
           <span id="badge-replies" class="badge" hidden>0</span>
+        </button>
+        <button type="button" id="tab-board" class="tab" role="tab" data-view="board"
+                aria-selected="false" aria-controls="view-board" tabindex="-1">
+          <span class="tab-icon" aria-hidden="true">📋</span><span>작업 현황판</span>
         </button>
       </nav>
     </header>
@@ -173,6 +177,104 @@
           </div>
         </form>
         </div>
+      </section>
+
+      <!-- 작업 현황판 -->
+      <section id="view-board" class="view view--board" role="tabpanel" aria-labelledby="tab-board" tabindex="0" hidden>
+        <div class="board-scroll" id="board-scroll">
+          <div class="board-head">
+            <div class="board-head-text">
+              <p class="eyebrow">읽기 전용 · 기존 feed 재사용 · 새 모델 호출 없음</p>
+              <h1 class="dash-title">비서실 작업 현황판</h1>
+              <p class="dash-sub">누가 어떤 지시를 받아 어디까지 왔는지 — 서버 feed에 기록된 지시 · 읽음 · 답변만 표시합니다. 실제 작업 진행률(%)은 표시하지 않습니다.</p>
+            </div>
+            <div class="board-head-actions">
+              <span id="board-updated" class="board-updated">—</span>
+              <button type="button" id="board-refresh" class="ghost-button">새로고침</button>
+            </div>
+          </div>
+
+          <p id="board-scope" class="board-scope">조회 범위: GET /api/agent-chat/feed?limit=200 · 아직 불러오지 않음</p>
+
+          <div id="board-state" class="board-state" role="status" aria-live="polite" hidden>
+            <span id="board-state-text"></span>
+          </div>
+
+          <section class="board-summary" aria-labelledby="board-summary-title">
+            <h2 id="board-summary-title" class="board-section-title">상태 요약</h2>
+            <div id="board-summary-tiles" class="board-summary-tiles">
+              <button type="button" class="board-tile" data-status-filter="all" aria-pressed="true">
+                <span class="board-tile-label">조회 전체</span>
+                <strong class="board-tile-value" id="board-count-total">0</strong>
+                <span class="board-tile-foot">조회 범위 N건</span>
+              </button>
+              <button type="button" class="board-tile" data-status-filter="done" aria-pressed="false">
+                <span class="board-tile-label">답변 완료</span>
+                <strong class="board-tile-value" id="board-count-done">0</strong>
+                <span class="board-tile-foot">서버에 답변(reply) 기록 있음</span>
+              </button>
+              <button type="button" class="board-tile" data-status-filter="pending-read" aria-pressed="false">
+                <span class="board-tile-label">읽음 · 답변 대기</span>
+                <strong class="board-tile-value" id="board-count-pending-read">0</strong>
+                <span class="board-tile-foot">read_at 있음 · 답변 전</span>
+              </button>
+              <button type="button" class="board-tile" data-status-filter="pending-unread" aria-pressed="false">
+                <span class="board-tile-label">읽음 기록 없음 · 대기</span>
+                <strong class="board-tile-value" id="board-count-pending-unread">0</strong>
+                <span class="board-tile-foot">read_at 없음 · 답변 전</span>
+              </button>
+              <button type="button" class="board-tile" data-status-filter="acked" aria-pressed="false">
+                <span class="board-tile-label">ACK 확인</span>
+                <strong class="board-tile-value" id="board-count-acked">0</strong>
+                <span class="board-tile-foot">답변 완료 중 수신 확인(완료 추정 아님)</span>
+              </button>
+            </div>
+            <p class="board-rate">
+              <strong id="board-rate-label">응답 완료율(조회 범위)</strong>
+              <span id="board-rate-value" class="board-rate-value">—</span>
+              <span id="board-rate-foot" class="board-rate-foot">답변 완료 ÷ 조회 N건 · 작업 진행률이 아닙니다</span>
+            </p>
+          </section>
+
+          <section class="board-cards-section" aria-labelledby="board-cards-title">
+            <header class="board-section-head">
+              <h2 id="board-cards-title" class="board-section-title">AI별 작업 현황</h2>
+              <div class="board-filter-row">
+                <label for="board-target-select" class="board-filter-label">AI 필터</label>
+                <select id="board-target-select" class="board-target-select">
+                  <option value="all">전체 AI</option>
+                  <option value="muse">✨ 메타 뮤즈</option>
+                  <option value="pickle">🥒 피클AI</option>
+                  <option value="sryan">🌿 서브 피클</option>
+                  <option value="chatgpt">🤖 Codex</option>
+                  <option value="dot">🔵 닷</option>
+                </select>
+                <button type="button" id="board-filter-reset" class="ghost-button" hidden>필터 초기화</button>
+              </div>
+            </header>
+            <p class="board-sort-note">정렬: 주의 필요(읽음 기록 없음 · 오래 미처리 · 조회 오류) 먼저 → 대기 시간 긴 순. 카드를 누르면 그 AI만 필터링합니다.</p>
+            <div id="board-cards" class="board-cards"></div>
+            <p id="board-cards-empty" class="empty" hidden>표시할 AI 카드가 없습니다.</p>
+          </section>
+
+          <section class="board-list-section" aria-labelledby="board-list-title">
+            <header class="board-section-head">
+              <h2 id="board-list-title" class="board-section-title">지시 목록</h2>
+              <span id="board-filter-summary" class="board-filter-summary">전체 지시 · 전체 AI</span>
+            </header>
+            <p class="board-list-note">목록에는 짧은 내용만 표시합니다(민감 내용 최소화). 터치하면 원문 · 메시지 ID · 실제 타임라인을 봅니다.</p>
+            <div id="board-list" class="board-list" role="list"></div>
+            <p id="board-empty" class="empty" hidden>표시할 지시가 없습니다.</p>
+          </section>
+        </div>
+
+        <aside id="board-detail" class="board-detail" role="dialog" aria-modal="false" aria-labelledby="board-detail-title" hidden>
+          <header class="board-detail-head">
+            <h2 id="board-detail-title" class="board-detail-title">지시 상세</h2>
+            <button type="button" id="board-detail-close" class="ghost-button" aria-label="상세 닫기">닫기 ✕</button>
+          </header>
+          <div id="board-detail-body" class="board-detail-body"></div>
+        </aside>
       </section>
 
       <!-- 에이전트 채팅방 -->
@@ -291,11 +393,13 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20270101-10"></script>
-  <script src="assets/chat.js?v=20270101-10"></script>
-  <script src="assets/dashboard.js?v=20270101-10"></script>
-  <script src="assets/agent-chat.js?v=20270101-10"></script>
-  <script src="assets/app.js?v=20270101-10"></script>
-  <script src="assets/webmcp.js?v=20270101-10"></script>
+  <script src="assets/config.js?v=20270101-12"></script>
+  <script src="assets/chat.js?v=20270101-12"></script>
+  <script src="assets/taskevents.js?v=20270101-12"></script>
+  <script src="assets/dashboard.js?v=20270101-12"></script>
+  <script src="assets/taskboard.js?v=20270101-12"></script>
+  <script src="assets/agent-chat.js?v=20270101-12"></script>
+  <script src="assets/app.js?v=20270101-12"></script>
+  <script src="assets/webmcp.js?v=20270101-12"></script>
 </body>
 </html>

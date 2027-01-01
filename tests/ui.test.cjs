@@ -26,7 +26,9 @@ const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const SCRIPTS = [
   "assets/config.js",
   "assets/chat.js",
+  "assets/taskevents.js",
   "assets/dashboard.js",
+  "assets/taskboard.js",
   "assets/agent-chat.js",
   "assets/app.js",
   "assets/webmcp.js"
@@ -6595,6 +6597,1292 @@ async function test(name, fn) {
       assert.ok(doc.getElementById("agent-turn-picker"), "회의 턴 선택 유지");
       assert.ok(doc.querySelector("#view-dashboard #multi-panel"), "다중 패널은 대시보드 전용");
       assert.strictEqual(doc.querySelectorAll("#view-agent #multi-panel, #view-agent #multi-toggle").length, 0, "에이전트 채팅방에는 다중 발송 UI 없음");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  /* ------------------------------------------------ 작업 현황판 (읽기 전용) */
+
+  function boardFeedItem(overrides) {
+    const base = {
+      id: "msg_" + Math.random().toString(16).slice(2, 10) + "000000000000",
+      message: "기본 지시 내용입니다.",
+      reply: null,
+      source: "dot",
+      sender: "muse",
+      authenticated_source: "muse",
+      auth_kind: "muse_key",
+      target: "dot",
+      replied_by: null,
+      reply_auth_kind: null,
+      status: "pending",
+      acked: false,
+      created_at: isoAgo(120),
+      replied_at: null,
+      read_at: null,
+      read_by: null,
+      read_auth_kind: null
+    };
+    return Object.assign(base, overrides || {});
+  }
+
+  function feedCalls(calls) {
+    return callsTo(calls, "/api/agent-chat/feed");
+  }
+
+  function boardRows(doc) {
+    return Array.prototype.slice.call(doc.querySelectorAll("#board-list .board-row"));
+  }
+
+  function boardCards(doc) {
+    return Array.prototype.slice.call(doc.querySelectorAll("#board-cards .board-card"));
+  }
+
+  async function openBoard(env) {
+    env.doc.getElementById("tab-board").click();
+    await waitFor(function () {
+      return env.doc.getElementById("board-scope").textContent.indexOf("이번 조회") !== -1;
+    }, 1500);
+  }
+
+  await test("작업 현황판: 탭 전환 · feed 1회만 읽기(자동 폴링 없음) · 새로고침은 같은 feed 재조회 · 기존 화면 유지", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({ id: "msg_a1b2c3d4e5f60718293a", message: "닷 확인 항목", target: "dot" }),
+        boardFeedItem({ id: "msg_a1b2c3d4e5f60718293b", message: "서브 항목", target: "sryan", source: "sryan" })
+      ];
+      const beforeCalls = env.calls.length;
+      doc.getElementById("tab-board").click();
+      await waitFor(function () {
+        return doc.getElementById("board-scope").textContent.indexOf("이번 조회 2건") !== -1;
+      }, 1500);
+
+      assert.strictEqual(doc.getElementById("view-board").hidden, false, "작업 현황판 뷰가 보여야 합니다");
+      assert.strictEqual(doc.getElementById("view-dashboard").hidden, true, "비서실 뷰는 숨겨야 합니다");
+      assert.strictEqual(doc.getElementById("view-agent").hidden, true, "채팅방 뷰는 숨겨야 합니다");
+      assert.strictEqual(doc.getElementById("tab-board").getAttribute("aria-selected"), "true");
+      assert.strictEqual(doc.getElementById("tab-dashboard").getAttribute("aria-selected"), "false");
+      assert.ok(doc.title.indexOf("작업 현황판") !== -1, "문서 제목이 작업 현황판이어야 합니다: " + doc.title);
+
+      const fetched = feedCalls(env.calls);
+      assert.strictEqual(fetched.length, 1, "탭을 열 때 feed 조회는 1회여야 합니다: " + fetched.length);
+      assert.ok(fetched[0].search.indexOf("limit=200") !== -1, "limit=200 조회여야 합니다: " + fetched[0].search);
+      assert.strictEqual(fetched[0].headers.Authorization, "Bearer session-test-token", "세션 토큰 인증");
+      assert.strictEqual(doc.getElementById("board-scope").textContent.indexOf("GET /api/agent-chat/feed?limit=200") !== -1, true, "조회 범위 표시");
+
+      /* 읽기 전용: send/reply/ack/post 호출 0건 */
+      const writeCalls = env.calls.slice(beforeCalls).filter(function (call) {
+        return ["/api/muse-chat/send", "/api/muse-chat/reply", "/api/muse-chat/ack", "/api/agent-chat/post"].indexOf(call.pathname) !== -1;
+      });
+      assert.strictEqual(writeCalls.length, 0, "작업 현황판은 쓰기 API를 호출하지 않습니다: " + JSON.stringify(writeCalls));
+
+      /* 자동 폴링 없음: 잠시 기다려도 추가 호출이 없어야 합니다. */
+      const totalBefore = env.calls.length;
+      await wait(180);
+      assert.strictEqual(env.calls.length, totalBefore, "자동 폴링/추가 호출이 없어야 합니다");
+      assert.strictEqual(feedCalls(env.calls).length, 1, "feed 추가 호출 없음");
+
+      /* 수동 새로고침 버튼: 같은 feed 1회 재조회 */
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        return feedCalls(env.calls).length === 2 && doc.getElementById("board-refresh").disabled === false;
+      }, 1500);
+      assert.strictEqual(doc.getElementById("board-refresh").textContent, "새로고침");
+      const postRefreshWrites = env.calls.filter(function (call) {
+        return call.method !== "GET";
+      });
+      assert.strictEqual(postRefreshWrites.length, 0, "새로고침도 GET 읽기만 합니다");
+
+      /* 기존 화면 유지: 비서실 · 채팅방 탭으로 돌아가도 동작 */
+      doc.getElementById("tab-dashboard").click();
+      await wait(30);
+      assert.strictEqual(doc.getElementById("view-dashboard").hidden, false, "비서실 탭 복귀");
+      assert.ok(doc.getElementById("dash-composer"), "비서실 입력 폼 유지");
+      doc.getElementById("tab-agent").click();
+      await wait(30);
+      assert.strictEqual(doc.getElementById("view-agent").hidden, false, "채팅방 탭 유지");
+      assert.ok(doc.getElementById("agent-composer"), "채팅방 입력 폼 유지");
+      const beforeReopen = feedCalls(env.calls).length;
+      doc.getElementById("tab-board").click();
+      await waitFor(function () {
+        return feedCalls(env.calls).length === beforeReopen + 1;
+      }, 1500);
+      assert.strictEqual(feedCalls(env.calls).length, beforeReopen + 1, "다시 열면 feed 1회 재조회");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: 상태 분류 요약(답변 완료 / 읽음·답변 대기 / 읽음 기록 없음·대기) · 응답 완료율(조회 범위) · ACK 별도 배지", async function () {
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_done_acked000000000001",
+          message: "완료 + ACK 항목",
+          reply: "처리 완료했습니다",
+          status: "done",
+          target: "dot",
+          sender: "muse",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          acked: true,
+          created_at: isoAgo(120),
+          read_at: isoAgo(90),
+          read_by: "dot",
+          read_auth_kind: "dot_key",
+          replied_at: isoAgo(30)
+        }),
+        boardFeedItem({
+          id: "msg_done_unacked0000000002",
+          message: "완료 + ACK 대기 항목",
+          reply: "답변만 있고 ACK 없음",
+          status: "done",
+          target: "muse",
+          source: "dashboard",
+          sender: "dashboard",
+          auth_kind: "session",
+          replied_by: "muse",
+          reply_auth_kind: "muse_key",
+          acked: false,
+          created_at: isoAgo(80),
+          read_at: isoAgo(50),
+          read_by: "muse",
+          read_auth_kind: "muse_key",
+          replied_at: isoAgo(20)
+        }),
+        boardFeedItem({
+          id: "msg_pending_read0000000003",
+          message: "읽었지만 답변 전 항목",
+          status: "pending",
+          target: "sryan",
+          source: "sryan",
+          sender: "dot",
+          auth_kind: "dot_key",
+          acked: false,
+          created_at: isoAgo(90),
+          read_at: isoAgo(40),
+          read_by: "sryan",
+          read_auth_kind: "sryan_key"
+        }),
+        boardFeedItem({
+          id: "msg_pending_unread00000004",
+          message: "읽음 기록 없는 대기 항목",
+          status: "pending",
+          target: "dot",
+          sender: "muse",
+          acked: false,
+          created_at: isoAgo(5)
+        })
+      ];
+      await openBoard(env);
+
+      assert.strictEqual(doc.getElementById("board-count-total").textContent, "4");
+      assert.strictEqual(doc.getElementById("board-count-done").textContent, "2", "답변 완료 2건(ACK 여부와 무관)");
+      assert.strictEqual(doc.getElementById("board-count-pending-read").textContent, "1");
+      assert.strictEqual(doc.getElementById("board-count-pending-unread").textContent, "1");
+      assert.strictEqual(doc.getElementById("board-count-acked").textContent, "1", "ACK 확인은 답변 완료와 별도 집계");
+      assert.strictEqual(doc.getElementById("board-rate-label").textContent, "응답 완료율(조회 범위)");
+      assert.strictEqual(doc.getElementById("board-rate-value").textContent, "50% (2/4)");
+      assert.ok(doc.getElementById("board-rate-foot").textContent.indexOf("작업 진행률이 아닙니다") !== -1);
+      assert.ok(doc.getElementById("board-summary-tiles").textContent.indexOf("응답 완료율") === -1, "비율 라벨은 별도 영역에 표시");
+
+      const rowDone = doc.querySelector('#board-list .board-row[data-id="msg_done_acked000000000001"]');
+      const rowUnacked = doc.querySelector('#board-list .board-row[data-id="msg_done_unacked0000000002"]');
+      const rowRead = doc.querySelector('#board-list .board-row[data-id="msg_pending_read0000000003"]');
+      const rowUnread = doc.querySelector('#board-list .board-row[data-id="msg_pending_unread00000004"]');
+      assert.ok(rowDone && rowUnacked && rowRead && rowUnread, "4건 모두 목록에 표시");
+
+      /* 답변 완료 분류는 acked 와 무관 */
+      assert.strictEqual(rowDone.getAttribute("data-state"), "done");
+      assert.strictEqual(rowUnacked.getAttribute("data-state"), "done");
+      assert.ok(rowDone.textContent.indexOf("답변 완료") !== -1);
+      assert.ok(rowUnacked.textContent.indexOf("답변 완료") !== -1);
+      /* ACK 는 별도 작은 배지 */
+      assert.ok(rowDone.querySelector(".board-badge--ack-acked").textContent.indexOf("ACK 확인") !== -1);
+      assert.ok(rowUnacked.querySelector(".board-badge--ack-unacked").textContent.indexOf("ACK 대기") !== -1);
+      assert.strictEqual(rowDone.querySelectorAll(".board-badge").length, 2, "상태 배지와 ACK 배지가 별도 요소로 분리");
+      assert.ok(rowDone.querySelector(".board-badge--done") !== rowDone.querySelector(".board-badge--ack-acked"), "ACK 배지는 답변 완료 배지와 다른 요소");
+
+      /* 답변 전 항목은 읽음 여부로만 구분, ACK 배지 없음 */
+      assert.strictEqual(rowRead.getAttribute("data-state"), "pending-read");
+      assert.ok(rowRead.textContent.indexOf("읽음 · 답변 대기") !== -1);
+      assert.ok(rowRead.textContent.indexOf("읽음 · 피클(Sryan) ·") !== -1, "읽음 표시(KST 포함): " + rowRead.textContent);
+      assert.ok(/\d\d:\d\d/.test(rowRead.textContent), "읽음 KST 시각 표시");
+      assert.strictEqual(rowRead.querySelector(".board-badge--ack-acked, .board-badge--ack-unacked"), null, "대기 항목에는 ACK 배지 없음");
+
+      assert.strictEqual(rowUnread.getAttribute("data-state"), "pending-unread");
+      assert.ok(rowUnread.textContent.indexOf("읽음 기록 없음 · 대기") !== -1);
+      assert.ok(rowUnread.textContent.indexOf("읽음 기록 없음") !== -1);
+
+      /* 정렬: 주의 필요(미읽음·오래 대기) 먼저 → 대기 시간 긴 순 */
+      const order = boardRows(doc).map(function (row) { return row.getAttribute("data-id"); });
+      assert.strictEqual(order[0], "msg_pending_read0000000003", "오래 대기(90분)가 먼저: " + order.join(","));
+      assert.strictEqual(order[1], "msg_pending_unread00000004", "미읽음(주의 필요) 다음: " + order.join(","));
+      assert.strictEqual(order[2], "msg_done_unacked0000000002", "답변 완료는 대기 뒤: " + order.join(","));
+      assert.strictEqual(order[3], "msg_done_acked000000000001", "완료는 최근 답변 순: " + order.join(","));
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: AI별 카드(target 기준) · 주의 필요 먼저 → 대기 시간 긴 순 · 발신자/제목/읽음/경과/최근 답변 · 카드 클릭 필터", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      env.server.feed = [
+        /* dot: 미읽음(주의) + 최근 답변 */
+        boardFeedItem({
+          id: "msg_dot_unread00000000001",
+          message: "[발신: 뮤즈 → 수신: 닷] Ryan 지시다. 현황판 문구를 정리해줘.",
+          status: "pending",
+          target: "dot",
+          sender: "muse",
+          auth_kind: "muse_key",
+          created_at: isoAgo(10)
+        }),
+        boardFeedItem({
+          id: "msg_dot_done0000000000002",
+          message: "닷 완료 항목",
+          reply: "닷 답변",
+          status: "done",
+          target: "dot",
+          sender: "muse",
+          auth_kind: "muse_key",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          acked: true,
+          created_at: isoAgo(300),
+          read_at: isoAgo(280),
+          read_by: "dot",
+          read_auth_kind: "dot_key",
+          replied_at: isoAgo(15)
+        }),
+        /* sryan: 200분 대기(오래 미처리, 주의) */
+        boardFeedItem({
+          id: "msg_sryan_old000000000003",
+          message: "서브 오래 대기 항목",
+          status: "pending",
+          target: "sryan",
+          source: "sryan",
+          sender: "dot",
+          auth_kind: "dot_key",
+          created_at: isoAgo(200),
+          read_at: isoAgo(150),
+          read_by: "sryan",
+          read_auth_kind: "sryan_key"
+        }),
+        boardFeedItem({
+          id: "msg_sryan_done00000000004",
+          message: "서브 완료 항목",
+          reply: "서브 답변",
+          status: "done",
+          target: "sryan",
+          source: "sryan",
+          sender: "dot",
+          auth_kind: "dot_key",
+          replied_by: "sryan",
+          reply_auth_kind: "sryan_key",
+          acked: false,
+          created_at: isoAgo(500),
+          read_at: isoAgo(480),
+          read_by: "sryan",
+          read_auth_kind: "sryan_key",
+          replied_at: isoAgo(400)
+        }),
+        /* chatgpt: 3분 대기(주의 아님) */
+        boardFeedItem({
+          id: "msg_codex_wait00000000005",
+          message: "Codex 대기 항목",
+          status: "pending",
+          target: "chatgpt",
+          source: "chatgpt",
+          sender: "dashboard",
+          auth_kind: "session",
+          created_at: isoAgo(3),
+          read_at: isoAgo(2),
+          read_by: "chatgpt",
+          read_auth_kind: "codex_key"
+        }),
+        /* muse: 완료만 */
+        boardFeedItem({
+          id: "msg_muse_done000000000006",
+          message: "뮤즈 완료 항목",
+          reply: "뮤즈 답변",
+          status: "done",
+          target: "dashboard",
+          source: "dashboard",
+          sender: "dashboard",
+          auth_kind: "session",
+          replied_by: "muse",
+          reply_auth_kind: "muse_key",
+          acked: true,
+          created_at: isoAgo(60),
+          read_at: isoAgo(59),
+          read_by: "muse",
+          read_auth_kind: "muse_key",
+          replied_at: isoAgo(5)
+        }),
+        /* 기타 대상(agent-room) 카드 */
+        boardFeedItem({
+          id: "msg_room_done000000000007",
+          message: "회의 항목",
+          reply: "회의 답변",
+          status: "done",
+          target: "agent-room",
+          source: "agent-room",
+          sender: "dashboard",
+          auth_kind: "session",
+          replied_by: "muse",
+          reply_auth_kind: "muse_key",
+          acked: true,
+          created_at: isoAgo(30),
+          read_at: isoAgo(29),
+          read_by: "muse",
+          read_auth_kind: "muse_key",
+          replied_at: isoAgo(25)
+        })
+      ];
+      await openBoard(env);
+
+      const cards = boardCards(doc);
+      const keys = cards.map(function (card) { return card.getAttribute("data-target-key"); });
+      assert.strictEqual(keys.length, 6, "활성 5명 + 데이터에 있는 기타 대상 1 = 6 카드: " + keys.join(","));
+      /* 주의 필요(오래 미처리/미읽음) 먼저 → 대기 시간 긴 순: sryan(200m) → dot(10m, 미읽음) → chatgpt(3m, 주의 아님) → 완료만/빈 카드 */
+      assert.strictEqual(keys[0], "sryan", "가장 오래 대기한 주의 카드가 먼저: " + keys.join(","));
+      assert.strictEqual(keys[1], "dot", "미읽음 주의 카드가 다음: " + keys.join(","));
+      assert.strictEqual(keys[2], "chatgpt", "주의 아닌 대기 카드 다음: " + keys.join(","));
+      assert.strictEqual(keys[3], "muse");
+      assert.strictEqual(keys[4], "pickle");
+      assert.strictEqual(keys[5], "other:agent-room");
+      assert.strictEqual(cards[0].getAttribute("data-attention"), "true");
+      assert.strictEqual(cards[1].getAttribute("data-attention"), "true");
+      assert.strictEqual(cards[2].getAttribute("data-attention"), "false");
+      assert.ok(cards[0].textContent.indexOf("주의 필요") !== -1);
+      assert.ok(cards[2].querySelector(".board-badge--attention") === null, "주의 아닌 카드에는 주의 배지 없음");
+
+      /* 카드 내용: 미처리 수 · 발신자 · 짧은 내용 · 읽음/경과 · 최근 답변 */
+      const sryanCard = cards[0];
+      assert.ok(sryanCard.textContent.indexOf("서브 피클") !== -1);
+      assert.ok(sryanCard.textContent.indexOf("미처리 1 · 완료 1") !== -1, sryanCard.textContent);
+      assert.ok(sryanCard.textContent.indexOf("닷") !== -1, "발신자 표시");
+      assert.ok(sryanCard.textContent.indexOf("서브 오래 대기 항목") !== -1, "요청 내용 표시");
+      assert.ok(sryanCard.textContent.indexOf("읽음 · 피클(Sryan) ·") !== -1, "읽음 시간/주체");
+      assert.ok(sryanCard.textContent.indexOf("대기 3시간 경과") !== -1, "경과 시간: " + sryanCard.textContent);
+      assert.ok(/최근 답변: \d\d:\d\d/.test(sryanCard.textContent), "최근 답변 시각(KST): " + sryanCard.textContent);
+
+      const dotCard = cards[1];
+      assert.ok(dotCard.textContent.indexOf("미읽음") === -1, "미읽음 단정 문구 없음");
+      assert.ok(dotCard.textContent.indexOf("읽음 기록 없음 · 대기") !== -1);
+      assert.ok(dotCard.textContent.indexOf("현황판 문구를 정리해줘") !== -1, "머리말 [..] 제거 후 내용 표시");
+
+      const pickleCard = cards[4];
+      assert.ok(pickleCard.textContent.indexOf("미처리 0 · 완료 0") !== -1);
+      assert.ok(pickleCard.textContent.indexOf("미처리 지시 없음") !== -1);
+      assert.ok(pickleCard.textContent.indexOf("최근 답변: 없음") !== -1);
+      assert.strictEqual(doc.getElementById("board-count-total").textContent, "7");
+
+      /* 카드 클릭 → AI 필터 (aria-pressed · select 동기화 · 목록 필터) */
+      doc.querySelector('#board-cards .board-card[data-target-key="dot"] .board-card-select').click();
+      assert.strictEqual(
+        doc.querySelector('#board-cards .board-card[data-target-key="dot"] .board-card-select').getAttribute("aria-pressed"),
+        "true",
+        "선택한 카드는 aria-pressed=true"
+      );
+      assert.strictEqual(doc.getElementById("board-target-select").value, "dot");
+      let rows = boardRows(doc);
+      assert.strictEqual(rows.length, 2, "닷 대상 2건만 표시");
+      rows.forEach(function (row) {
+        assert.strictEqual(row.getAttribute("data-target-key"), "dot");
+      });
+      assert.ok(doc.getElementById("board-filter-reset").hidden === false, "필터 초기화 버튼 표시");
+      /* 같은 카드 다시 클릭 → 해제 */
+      doc.querySelector('#board-cards .board-card[data-target-key="dot"] .board-card-select').click();
+      assert.strictEqual(boardRows(doc).length, 7, "필터 해제 시 전체 7건");
+      assert.strictEqual(doc.getElementById("board-filter-reset").hidden, true);
+
+      /* select 로 AI 필터 */
+      const select = doc.getElementById("board-target-select");
+      select.value = "sryan";
+      fire(win, select, "change");
+      rows = boardRows(doc);
+      assert.strictEqual(rows.length, 2);
+      rows.forEach(function (row) {
+        assert.strictEqual(row.getAttribute("data-target-key"), "sryan");
+      });
+      /* 기타 대상도 select 로 필터 가능 */
+      select.value = "other:agent-room";
+      fire(win, select, "change");
+      assert.strictEqual(boardRows(doc).length, 1);
+      assert.strictEqual(boardRows(doc)[0].getAttribute("data-id"), "msg_room_done000000000007");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: 상단 타일 필터(답변 완료/읽음·대기/읽음 기록 없음/ACK) · 필터 초기화 · 빈 필터 결과 문구", async function () {
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_f1_done_ack000000000001",
+          message: "완료+ACK",
+          reply: "답",
+          status: "done",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          acked: true,
+          read_at: isoAgo(30),
+          read_by: "dot",
+          read_auth_kind: "dot_key",
+          replied_at: isoAgo(10),
+          created_at: isoAgo(60)
+        }),
+        boardFeedItem({
+          id: "msg_f1_done_unack000000002",
+          message: "완료+ACK대기",
+          reply: "답",
+          status: "done",
+          target: "muse",
+          source: "dashboard",
+          sender: "dashboard",
+          auth_kind: "session",
+          replied_by: "muse",
+          reply_auth_kind: "muse_key",
+          acked: false,
+          read_at: isoAgo(30),
+          read_by: "muse",
+          read_auth_kind: "muse_key",
+          replied_at: isoAgo(20),
+          created_at: isoAgo(60)
+        }),
+        boardFeedItem({
+          id: "msg_f1_pending_read0000003",
+          message: "읽음 대기",
+          status: "pending",
+          target: "sryan",
+          source: "sryan",
+          read_at: isoAgo(20),
+          read_by: "sryan",
+          read_auth_kind: "sryan_key",
+          created_at: isoAgo(60)
+        }),
+        boardFeedItem({
+          id: "msg_f1_pending_unread00004",
+          message: "읽음 기록 없음 대기",
+          status: "pending",
+          target: "pickle",
+          source: "pickle",
+          created_at: isoAgo(1)
+        })
+      ];
+      await openBoard(env);
+
+      function rowsFor() {
+        return boardRows(doc).map(function (row) { return row.getAttribute("data-id"); });
+      }
+
+      /* 답변 완료 필터 */
+      doc.querySelector('.board-tile[data-status-filter="done"]').click();
+      assert.strictEqual(doc.querySelector('.board-tile[data-status-filter="done"]').getAttribute("aria-pressed"), "true");
+      assert.deepStrictEqual(rowsFor().sort(), ["msg_f1_done_ack000000000001", "msg_f1_done_unack000000002"]);
+      assert.ok(doc.getElementById("board-filter-summary").textContent.indexOf("답변 완료") !== -1);
+
+      /* ACK 확인 필터 */
+      doc.querySelector('.board-tile[data-status-filter="acked"]').click();
+      assert.deepStrictEqual(rowsFor(), ["msg_f1_done_ack000000000001"]);
+
+      /* 읽음 · 답변 대기 필터 */
+      doc.querySelector('.board-tile[data-status-filter="pending-read"]').click();
+      assert.deepStrictEqual(rowsFor(), ["msg_f1_pending_read0000003"]);
+
+      /* 읽음 기록 없음 · 대기 필터 */
+      doc.querySelector('.board-tile[data-status-filter="pending-unread"]').click();
+      assert.deepStrictEqual(rowsFor(), ["msg_f1_pending_unread00004"]);
+
+      /* 타일 + AI 필터 조합 → 결과 0건이면 필터 문구 (조회 0건과 구분) */
+      doc.querySelector('.board-tile[data-status-filter="done"]').click();
+      const museCard = doc.querySelector('#board-cards .board-card[data-target-key="dot"] .board-card-select');
+      museCard.click();
+      assert.strictEqual(doc.getElementById("board-target-select").value, "dot");
+      doc.querySelector('.board-tile[data-status-filter="pending-read"]').click();
+      assert.deepStrictEqual(rowsFor(), []);
+      assert.strictEqual(doc.getElementById("board-empty").hidden, false);
+      assert.ok(doc.getElementById("board-empty").textContent.indexOf("선택한 필터에 맞는 지시가 없습니다") !== -1);
+
+      /* 필터 초기화 */
+      doc.getElementById("board-filter-reset").click();
+      assert.strictEqual(rowsFor().length, 4);
+      assert.strictEqual(doc.getElementById("board-target-select").value, "all");
+      assert.strictEqual(doc.getElementById("board-filter-reset").hidden, true);
+      assert.strictEqual(doc.getElementById("board-filter-summary").textContent, "전체 지시 · 전체 AI");
+      assert.strictEqual(doc.querySelector('.board-tile[data-status-filter="all"]').getAttribute("aria-pressed"), "true");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: 상세 보기 — 원문/ID · 작업 계획 vs 실제 진행(지시→읽음→답변) · 진척 미보고 · 명시 ID만 상호참조 · 닫기", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const mainId = "msg_05b9535b32fc4d699ee5";
+      const refA = "msg_5baba1b6c3ef4865b9ff";
+      const refB = "msg_45bbb726e9c04cfab733";
+      const missingRef = "msg_ffffffffffffffffffff";
+      const unrelated = "msg_aaaaaaaaaaaaaaaaaaaa";
+      env.server.feed = [
+        boardFeedItem({
+          id: mainId,
+          message: "[닷→서브 | 비서실 작업 현황판] Ryan 요청 " + refA + " + " + refB + " 및 " + missingRef + ": 지시 원문 전체를 보여줘.",
+          status: "pending",
+          target: "sryan",
+          source: "sryan",
+          sender: "dot",
+          auth_kind: "dot_key",
+          created_at: isoAgo(120),
+          read_at: isoAgo(100),
+          read_by: "sryan",
+          read_auth_kind: "sryan_key"
+        }),
+        boardFeedItem({
+          id: refA,
+          message: "원본 요청 A",
+          reply: "A 답변",
+          status: "done",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          acked: true,
+          created_at: isoAgo(180),
+          read_at: isoAgo(179),
+          read_by: "dot",
+          read_auth_kind: "dot_key",
+          replied_at: isoAgo(170)
+        }),
+        boardFeedItem({
+          id: refB,
+          message: "추가 요청 B",
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(170)
+        }),
+        boardFeedItem({
+          id: unrelated,
+          message: "본문에 언급되지 않은 다른 지시",
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(160)
+        })
+      ];
+      await openBoard(env);
+
+      /* 상세 열기 */
+      const row = doc.querySelector('#board-list .board-row[data-id="' + mainId + '"]');
+      row.click();
+      const detail = doc.getElementById("board-detail");
+      assert.strictEqual(detail.hidden, false, "상세 패널이 열려야 합니다");
+      assert.strictEqual(detail.getAttribute("role"), "dialog");
+      assert.strictEqual(detail.getAttribute("data-id"), mainId);
+      const body = doc.getElementById("board-detail-body");
+      const text = body.textContent;
+
+      assert.ok(text.indexOf("메시지 ID") !== -1 && text.indexOf(mainId) !== -1, "메시지 ID 표시");
+      assert.ok(text.indexOf("지시 시각") !== -1 && /KST/.test(text), "지시 시각 KST 표시");
+      assert.ok(text.indexOf("공용 릴레이") === -1, "dot_key 발신은 공용 릴레이가 아님");
+      assert.ok(text.indexOf("닷") !== -1, "발신자 닷 표시");
+
+      /* 작업 계획 vs 실제 진행 구분 */
+      const plan = body.querySelector('[data-detail-section="plan"]');
+      const progress = body.querySelector('[data-detail-section="progress"]');
+      assert.ok(plan && progress, "작업 계획/실제 진행 섹션 분리");
+      assert.ok(plan.textContent.indexOf("작업 계획") !== -1);
+      assert.ok(plan.textContent.indexOf("지시 원문") !== -1);
+      assert.ok(plan.textContent.indexOf("전체를 보여줘") !== -1, "지시 원문 표시");
+      assert.ok(plan.textContent.indexOf("따로 보고한 작업 계획은 feed에 없습니다") !== -1, "계획 미보고 명시");
+      assert.ok(progress.textContent.indexOf("실제 진행") !== -1);
+
+      const steps = Array.prototype.slice.call(progress.querySelectorAll(".board-timeline-step"));
+      assert.strictEqual(steps.length, 3, "지시 → 읽음 → 답변 3단계");
+      assert.strictEqual(steps[0].getAttribute("data-step"), "created");
+      assert.strictEqual(steps[1].getAttribute("data-step"), "read");
+      assert.strictEqual(steps[2].getAttribute("data-step"), "reply");
+      assert.ok(steps[0].textContent.indexOf("지시") !== -1);
+      assert.ok(steps[1].textContent.indexOf("읽음") !== -1 && steps[1].textContent.indexOf("피클(Sryan)") !== -1, "읽음 read_at/read_by 표시: " + steps[1].textContent);
+      assert.ok(steps[2].textContent.indexOf("답변 대기") !== -1, "답변 전이면 답변 대기");
+      assert.ok(progress.textContent.indexOf("진척 미보고") !== -1, "진척 미보고 명시");
+      assert.ok(/진행률\(%\)은 보고되지 않습니다/.test(progress.textContent));
+      assert.ok(!/\d+\s*%/.test(progress.textContent), "숫자 진행률 % 표시 없음: " + progress.textContent);
+      assert.strictEqual(progress.querySelectorAll("progress, meter, [data-progress-percent]").length, 0, "진행률 UI 요소 없음");
+      assert.strictEqual(progress.querySelector('[data-progress="unreported"]') !== null, true);
+
+      /* 명시 ID 상호참조만: 본문에 적힌 ID 중 조회 범위 내 2건 + 범위 밖 1건, 언급 없는 unrelated 없음 */
+      const refSection = body.querySelector('[data-detail-section="refs"]');
+      assert.ok(refSection, "명시 ID 참조 섹션");
+      assert.ok(refSection.textContent.indexOf("임의 연관 없음") !== -1);
+      const refButtons = Array.prototype.slice.call(refSection.querySelectorAll("button.board-ref"));
+      assert.strictEqual(refButtons.length, 2, "조회 범위 내 명시 ID 2건만 버튼");
+      const refIds = refButtons.map(function (btn) { return btn.getAttribute("data-ref-id"); }).sort();
+      assert.deepStrictEqual(refIds, [refA, refB].sort());
+      assert.ok(refSection.textContent.indexOf(missingRef + " (조회 범위 밖)") !== -1, "조회 범위 밖 명시 ID는 링크 없이 표시");
+      assert.ok(refSection.textContent.indexOf(unrelated) === -1, "언급되지 않은 다른 지시는 연관 짓지 않음");
+
+      /* 참조 ID 클릭 → 해당 지시 상세로 이동(그 지시의 실제 필드만) */
+      const refAButton = refSection.querySelector('button.board-ref[data-ref-id="' + refA + '"]');
+      refAButton.click();
+      assert.strictEqual(detail.getAttribute("data-id"), refA);
+      assert.ok(body.textContent.indexOf("원본 요청 A") !== -1);
+      assert.ok(body.textContent.indexOf("A 답변") !== -1, "답변 내용 표시");
+      const doneSteps = Array.prototype.slice.call(body.querySelectorAll(".board-timeline-step"));
+      assert.ok(doneSteps[2].textContent.indexOf("답변") !== -1 && doneSteps[2].textContent.indexOf("닷") !== -1, "답변 주체/시각");
+      assert.ok(body.textContent.indexOf("ACK 확인") !== -1, "ACK 별도 배지");
+      assert.strictEqual(body.querySelector('[data-detail-section="refs"]'), null, "언급 없으면 참조 섹션 없음");
+
+      /* 언급 없는 지시 상세에는 참조 섹션 없음 */
+      doc.querySelector('#board-list .board-row[data-id="' + unrelated + '"]').click();
+      assert.strictEqual(detail.getAttribute("data-id"), unrelated);
+      assert.strictEqual(body.querySelector('[data-detail-section="refs"]'), null);
+
+      /* 닫기 */
+      doc.getElementById("board-detail-close").click();
+      assert.strictEqual(detail.hidden, true, "닫기 버튼으로 상세 닫힘");
+      diffEmpty(body);
+      function diffEmpty(node) {
+        assert.strictEqual(node.textContent, "", "닫으면 상세 내용 비움");
+      }
+
+      /* ESC 로도 닫힘 */
+      doc.querySelector('#board-list .board-row[data-id="' + mainId + '"]').click();
+      assert.strictEqual(detail.hidden, false);
+      doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      assert.strictEqual(detail.hidden, true, "ESC로 상세 닫힘");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: HTML 안전 이스케이프(textContent만) · 민감 내용 목록 최소 표시(발췌/링크 마스킹) · 상세에서는 원문", async function () {
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      const longSecret = "매우 긴 민감 내용 ".repeat(12) + "https://example.com/secret-token-abc123?x=1 끝";
+      const xss = '<img src=x onerror="window.__boardXss=1"><script>window.__boardXss=2</script><b>굵게</b>';
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_xss_pending000000001",
+          message: "[닷→서브 | 비밀] " + xss + " " + longSecret,
+          status: "pending",
+          target: "dot",
+          sender: "muse",
+          auth_kind: "muse_key",
+          created_at: isoAgo(60),
+          read_at: isoAgo(50),
+          read_by: "dot",
+          read_auth_kind: "dot_key"
+        }),
+        boardFeedItem({
+          id: "msg_xss_done00000000002",
+          message: xss,
+          reply: xss + " 답변",
+          status: "done",
+          target: "muse",
+          source: "dashboard",
+          sender: "dashboard",
+          auth_kind: "session",
+          replied_by: "muse",
+          reply_auth_kind: "muse_key",
+          acked: true,
+          created_at: isoAgo(90),
+          read_at: isoAgo(80),
+          read_by: "muse",
+          read_auth_kind: "muse_key",
+          replied_at: isoAgo(70)
+        })
+      ];
+      await openBoard(env);
+
+      /* 어떤 영역에도 실제 요소가 만들어지지 않음 */
+      ["#board-cards", "#board-list", "#board-detail-body"].forEach(function (sel) {
+        const root = doc.querySelector(sel);
+        assert.strictEqual(root.querySelectorAll("img, script, b, iframe").length, 0, sel + " 에 HTML이 주입되면 안 됩니다");
+      });
+      assert.strictEqual(env.win.__boardXss, undefined, "스크립트 실행 없음");
+
+      /* 목록/카드 발췌: 머리말 제거 · 48자 이하 + … · URL 마스킹 */
+      const row = doc.querySelector('#board-list .board-row[data-id="msg_xss_pending000000001"]');
+      const title = row.querySelector(".board-row-title").textContent;
+      assert.ok(title.length <= 48, "목록 발췌는 48자 이하여야 합니다: " + title.length);
+      assert.ok(title.slice(-1) === "…", "발췌 말줄임: " + title);
+      assert.ok(title.indexOf("[닷→서브") === -1, "머리말 [..] 제거");
+      assert.ok(title.indexOf("secret-token-abc123") === -1, "목록에는 URL 원문을 노출하지 않음");
+      assert.ok(title.indexOf("<img") !== -1, "태그는 텍스트 그대로(이스케이프)");
+      const cardTitle = doc.querySelector('#board-cards .board-card[data-target-key="dot"] .board-item-title').textContent;
+      assert.ok(cardTitle.length <= 48 && cardTitle.slice(-1) === "…", "카드 목록도 짧은 발췌");
+      assert.ok(cardTitle.indexOf("secret-token-abc123") === -1, "카드 목록에는 URL 원문 없음");
+
+      /* URL 만 있는 지시는 '(링크)' 로 최소 표시 */
+      const linkExcerpt = env.win.PM.taskboard.helpers.excerpt("https://example.com/secret-token-abc123 문서를 확인해줘");
+      assert.ok(linkExcerpt.indexOf("secret-token-abc123") === -1, linkExcerpt);
+      assert.ok(linkExcerpt.indexOf("(링크)") !== -1, linkExcerpt);
+
+      /* 상세에서는 원문 전체(텍스트로만) */
+      row.click();
+      const detailBody = doc.getElementById("board-detail-body");
+      assert.strictEqual(detailBody.querySelectorAll("img, script, b").length, 0, "상세에도 HTML 주입 없음");
+      assert.ok(detailBody.querySelector(".board-detail-message").textContent.indexOf("secret-token-abc123") !== -1, "상세는 지시 원문 전체 표시");
+      assert.ok(detailBody.querySelector(".board-detail-message").textContent.indexOf("<script>") !== -1, "원문이 텍스트로 그대로 보임");
+      assert.strictEqual(env.win.__boardXss, undefined);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: 공용 키(api_key/bridge)는 '공용 릴레이'로 표시 · 뮤즈 키는 ✨ 뮤즈로 구분", async function () {
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_shared_bridge000000001",
+          message: "공용 키로 들어온 항목",
+          reply: "공용 키 답변",
+          status: "done",
+          target: "agent-room",
+          source: "agent-room",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
+          acked: true,
+          created_at: isoAgo(40),
+          read_at: isoAgo(39),
+          read_by: "bridge",
+          read_auth_kind: "api_key",
+          replied_at: isoAgo(35)
+        }),
+        boardFeedItem({
+          id: "msg_muse_key0000000000002",
+          message: "뮤즈 키 항목",
+          status: "pending",
+          target: "dot",
+          sender: "muse",
+          authenticated_source: "muse",
+          auth_kind: "muse_key",
+          created_at: isoAgo(5)
+        })
+      ];
+      await openBoard(env);
+
+      const sharedRow = doc.querySelector('#board-list .board-row[data-id="msg_shared_bridge000000001"]');
+      assert.ok(sharedRow.querySelector(".board-row-sender").textContent.indexOf("공용 릴레이") !== -1, "발신자 공용 릴레이: " + sharedRow.textContent);
+      assert.ok(sharedRow.querySelector(".board-badge--shared").textContent.indexOf("공용 릴레이") !== -1, "공용 릴레이 배지");
+      assert.ok(sharedRow.textContent.indexOf("읽음 · 공용 릴레이 ·") !== -1, "읽은 주체도 공용 릴레이: " + sharedRow.textContent);
+      assert.ok(sharedRow.querySelector(".board-row-sender").textContent.indexOf("피클") === -1 && sharedRow.querySelector(".board-row-sender").textContent.indexOf("뮤즈") === -1, "공용 키를 개별 AI로 단정하지 않음");
+      const sharedCard = doc.querySelector('#board-cards .board-card[data-target-key="other:agent-room"]');
+      assert.ok(sharedCard.textContent.indexOf("공용 릴레이") !== -1, "카드 목록에도 공용 릴레이 표시");
+
+      sharedRow.click();
+      const detailText = doc.getElementById("board-detail-body").textContent;
+      assert.ok(detailText.indexOf("공용 키(api_key)") !== -1, "상세에 공용 키 안내");
+      assert.ok(detailText.indexOf("공용 릴레이") !== -1);
+
+      const museRow = doc.querySelector('#board-list .board-row[data-id="msg_muse_key0000000000002"]');
+      assert.ok(museRow.querySelector(".board-row-sender").textContent.indexOf("뮤즈") !== -1, "muse_key 는 ✨ 뮤즈: " + museRow.querySelector(".board-row-sender").textContent);
+      assert.strictEqual(museRow.querySelector(".board-badge--shared"), null, "muse_key 는 공용 릴레이 배지 없음");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: 0건(빈) / 조회 오류 / 오류 후 마지막 데이터 / stale 상태 분리 표시 · 새로고침", async function () {
+    /* 1) 조회 성공 0건 */
+    const emptyEnv = await createEnv();
+    try {
+      const doc = emptyEnv.doc;
+      emptyEnv.server.feed = [];
+      await openBoard(emptyEnv);
+      const state = doc.getElementById("board-state");
+      assert.strictEqual(state.hidden, false, "0건 안내 표시");
+      assert.strictEqual(state.getAttribute("data-tone"), "empty", "오류가 아닌 빈 상태");
+      assert.ok(doc.getElementById("board-state-text").textContent.indexOf("조회 0건") !== -1);
+      assert.strictEqual(doc.getElementById("board-state-text").textContent.indexOf("조회 오류"), -1);
+      assert.strictEqual(doc.getElementById("board-count-total").textContent, "0");
+      assert.strictEqual(doc.getElementById("board-rate-label").textContent, "응답 완료율(조회 범위)");
+      assert.strictEqual(doc.getElementById("board-rate-value").textContent, "— (조회 0건)");
+      assert.strictEqual(doc.getElementById("board-empty").hidden, false);
+      assert.ok(doc.getElementById("board-empty").textContent.indexOf("조회 0건 — 표시할 지시가 없습니다") !== -1);
+      assert.strictEqual(boardCards(doc).length, 5, "활성 5명 카드는 0건이어도 표시");
+      boardCards(doc).forEach(function (card) {
+        assert.ok(card.textContent.indexOf("미처리 0 · 완료 0") !== -1);
+      });
+      assert.strictEqual(doc.getElementById("board-state-text").textContent.indexOf("stale"), -1);
+    } finally {
+      emptyEnv.win.close();
+    }
+
+    /* 2) 첫 조회 오류(데이터 없음) */
+    const errEnv = await createEnv();
+    try {
+      const doc = errEnv.doc;
+      errEnv.server.failNext = {
+        pathname: "/api/agent-chat/feed",
+        status: 500,
+        payload: { ok: false, error: "http_500", detail: "일시적인 서버 오류" }
+      };
+      doc.getElementById("tab-board").click();
+      await waitFor(function () {
+        return doc.getElementById("board-state").getAttribute("data-tone") === "error";
+      }, 1500);
+      const stateText = doc.getElementById("board-state-text").textContent;
+      assert.ok(stateText.indexOf("조회 오류") !== -1, stateText);
+      assert.ok(stateText.indexOf("일시적인 서버 오류") !== -1, stateText);
+      assert.ok(stateText.indexOf("새로고침") !== -1, "오류 안내에 새로고침 방법 포함");
+      assert.strictEqual(doc.getElementById("board-state-text").textContent.indexOf("조회 0건"), -1, "오류를 0건으로 표시하지 않음");
+      assert.strictEqual(doc.getElementById("board-empty").hidden, false);
+      assert.ok(doc.getElementById("board-empty").textContent.indexOf("조회 오류") !== -1);
+      boardCards(doc).forEach(function (card) {
+        assert.ok(card.querySelector(".board-badge--error"), "카드에 조회 오류 배지");
+        assert.strictEqual(card.getAttribute("data-attention"), "true", "조회 오류 카드는 주의 필요");
+      });
+    } finally {
+      errEnv.win.close();
+    }
+
+    /* 3) 성공 후 오류 → 마지막 성공 데이터 유지 + 오류 표시, 4) stale */
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({ id: "msg_err_keep00000000001", message: "마지막 성공 데이터 항목", target: "dot" })
+      ];
+      await openBoard(env);
+      assert.strictEqual(doc.getElementById("board-state").hidden, true, "정상 최신 상태에는 상태 배너 숨김");
+      assert.ok(doc.getElementById("board-scope").textContent.indexOf("이번 조회 1건") !== -1);
+
+      env.server.failNext = {
+        pathname: "/api/agent-chat/feed",
+        status: 503,
+        payload: { ok: false, error: "http_503", detail: "릴레이 서버 점검 중" }
+      };
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        return doc.getElementById("board-state").getAttribute("data-tone") === "error";
+      }, 1500);
+      const errorText = doc.getElementById("board-state-text").textContent;
+      assert.ok(errorText.indexOf("조회 오류") !== -1);
+      assert.ok(errorText.indexOf("릴레이 서버 점검 중") !== -1);
+      assert.ok(errorText.indexOf("마지막 성공 데이터") !== -1, "마지막 성공 데이터 기준임을 명시: " + errorText);
+      assert.strictEqual(boardRows(doc).length, 1, "마지막 성공 데이터는 유지");
+      assert.strictEqual(boardRows(doc)[0].getAttribute("data-id"), "msg_err_keep00000000001");
+      assert.ok(doc.getElementById("board-cards").textContent.indexOf("조회 오류") !== -1, "카드에도 조회 오류 배지");
+      assert.strictEqual(doc.getElementById("board-refresh").disabled, false, "오류 후 새로고침 버튼 복구");
+
+      /* 정상 새로고침 → 오류 해소 */
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        return doc.getElementById("board-state").hidden === true;
+      }, 1500);
+
+      /* stale: 마지막 갱신이 기준 시간을 넘기면 stale 표시(데이터는 유지) */
+      env.win.PM.taskboard.STALE_MS = -1;
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        return (
+          doc.getElementById("board-state").getAttribute("data-tone") === "stale" &&
+          doc.getElementById("board-updated").textContent.indexOf("stale") !== -1 &&
+          doc.getElementById("board-refresh").disabled === false
+        );
+      }, 1500);
+      const staleText = doc.getElementById("board-state-text").textContent;
+      assert.ok(staleText.indexOf("데이터 stale") !== -1, staleText);
+      assert.ok(staleText.indexOf("마지막 갱신") !== -1, staleText);
+      assert.ok(staleText.indexOf("새로고침") !== -1, staleText);
+      assert.ok(doc.getElementById("board-updated").textContent.indexOf("stale") !== -1, "갱신 시각에도 stale 표시");
+      assert.strictEqual(boardRows(doc).length, 1, "stale 이어도 데이터 유지");
+      assert.strictEqual(staleText.indexOf("조회 오류"), -1, "stale 은 조회 오류와 분리");
+
+      env.win.PM.taskboard.STALE_MS = 120000;
+      doc.getElementById("board-refresh").click();
+      await waitFor(function () {
+        return doc.getElementById("board-state").hidden === true;
+      }, 1500);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: 로그아웃/임시 기록 정리 시 초기화 · 구조/모바일 접근성(버튼·역할·텍스트 배지)", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_reset_item0000000001",
+          message: "초기화 확인 항목",
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(70),
+          read_at: isoAgo(60),
+          read_by: "dot",
+          read_auth_kind: "dot_key"
+        })
+      ];
+
+      /* HTML 구조: 탭/뷰/상세 역할 */
+      assert.strictEqual(doc.getElementById("tab-board").getAttribute("role"), "tab");
+      assert.strictEqual(doc.getElementById("view-board").getAttribute("role"), "tabpanel");
+      assert.strictEqual(doc.getElementById("view-board").getAttribute("aria-labelledby"), "tab-board");
+      assert.strictEqual(doc.getElementById("board-detail").getAttribute("role"), "dialog");
+      assert.strictEqual(doc.getElementById("board-state").getAttribute("role"), "status");
+      assert.strictEqual(doc.getElementById("board-list").getAttribute("role"), "list");
+      assert.strictEqual(doc.getElementById("board-refresh").tagName, "BUTTON");
+
+      await openBoard(env);
+      /* 상호작용 요소는 모두 실제 button, 배지는 색과 함께 텍스트를 가짐 */
+      const interactive = doc.querySelectorAll("#board-summary-tiles .board-tile, #board-cards .board-card-select, #board-cards .board-item, #board-list .board-row");
+      assert.strictEqual(interactive.length > 0, true);
+      Array.prototype.forEach.call(interactive, function (node) {
+        assert.strictEqual(node.tagName, "BUTTON", "상호작용 요소는 button 이어야 합니다");
+        assert.strictEqual(node.disabled, false);
+      });
+      const stateBadge = doc.querySelector("#board-list .board-row .board-badge");
+      assert.ok(stateBadge && stateBadge.textContent.trim().length > 0, "배지는 텍스트를 함께 표시");
+      assert.ok(doc.querySelector("#board-list .board-list-item").getAttribute("role") === "listitem");
+
+      /* 상세 열고 임시 기록 정리 → 현황판 초기화 */
+      doc.querySelector("#board-list .board-row").click();
+      assert.strictEqual(doc.getElementById("board-detail").hidden, false);
+      doc.getElementById("settings-clear").click();
+      await wait(20);
+      assert.strictEqual(doc.getElementById("board-detail").hidden, true, "정리 시 상세 닫힘");
+      assert.strictEqual(boardRows(doc).length, 0, "정리 시 목록 비움");
+      assert.strictEqual(doc.getElementById("board-scope").textContent.indexOf("아직 불러오지 않음") !== -1, true);
+      assert.strictEqual(doc.getElementById("board-count-total").textContent, "0");
+
+      /* 다시 열고 로그아웃 → 초기화 */
+      doc.getElementById("tab-board").click();
+      await waitFor(function () {
+        return boardRows(doc).length === 1;
+      }, 1500);
+      doc.querySelector("#board-list .board-row").click();
+      assert.strictEqual(doc.getElementById("board-detail").hidden, false);
+      win.PM.app.signOut({});
+      await wait(20);
+      assert.strictEqual(doc.getElementById("board-detail").hidden, true, "로그아웃 시 상세 닫힘");
+      assert.strictEqual(boardRows(doc).length, 0, "로그아웃 시 목록 비움");
+      assert.strictEqual(doc.getElementById("auth-gate").hidden, false, "로그인 화면으로 이동");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 도우미: 상태 분류·주의 기준·응답 완료율·경과/발췌·명시 ID 추출 경계값", async function () {
+    const env = await createEnv();
+    try {
+      const h = env.win.PM.taskboard.helpers;
+      const now = Date.now();
+
+      const pendingRead = h.normalize({
+        id: "msg_p1",
+        message: "읽음 대기",
+        status: "pending",
+        created_at: new Date(now - 5 * 60000).toISOString(),
+        read_at: new Date(now - 4 * 60000).toISOString(),
+        read_by: "sryan",
+        read_auth_kind: "sryan_key"
+      });
+      const pendingUnread = h.normalize({
+        id: "msg_p2",
+        message: "미읽음 대기",
+        status: "pending",
+        created_at: new Date(now - 5 * 60000).toISOString()
+      });
+      const pendingInvalidRead = h.normalize({
+        id: "msg_p3",
+        message: "잘못된 read_at",
+        status: "pending",
+        created_at: new Date(now - 5 * 60000).toISOString(),
+        read_at: "not-a-date"
+      });
+      const done = h.normalize({
+        id: "msg_p4",
+        message: "완료",
+        status: "done",
+        reply: "답변",
+        acked: false,
+        created_at: new Date(now - 5 * 60000).toISOString(),
+        replied_at: new Date(now - 60000).toISOString()
+      });
+      const doneWithReplyOnly = h.normalize({ id: "msg_p5", message: "완료2", reply: "답변2", created_at: new Date().toISOString() });
+
+      assert.strictEqual(h.classify(pendingRead), "pending-read");
+      assert.strictEqual(h.classify(pendingUnread), "pending-unread");
+      assert.strictEqual(h.classify(pendingInvalidRead), "pending-unread", "파싱 불가 read_at 은 읽음 기록 없음");
+      assert.strictEqual(h.classify(done), "done", "status=done + reply → 답변 완료(acked=false 여도)");
+      assert.strictEqual(h.classify(doneWithReplyOnly), "done", "reply 있으면 done");
+      assert.strictEqual(h.isDone(pendingRead), false);
+      assert.strictEqual(h.isDone(done), true);
+
+      /* 주의 필요: 미읽음은 항상, 읽음은 30분 이상 대기부터 */
+      assert.strictEqual(h.needsAttention(pendingUnread, now), true, "미읽음은 주의 필요");
+      assert.strictEqual(h.needsAttention(pendingRead, now), false, "5분 대기는 주의 아님");
+      const oldRead = h.normalize({
+        id: "msg_p6",
+        message: "오래 대기",
+        status: "pending",
+        read_at: new Date(now - 40 * 60000).toISOString(),
+        read_by: "dot",
+        read_auth_kind: "dot_key",
+        created_at: new Date(now - 60 * 60000).toISOString()
+      });
+      assert.strictEqual(h.needsAttention(oldRead, now), true, "30분 이상 대기는 주의 필요");
+      assert.strictEqual(h.needsAttention(done, now), false, "답변 완료는 주의 필요 아님");
+
+      /* ACK 는 완료 추정 금지: 별도 배지 정보만 */
+      assert.strictEqual(h.ackInfo(pendingRead), null, "대기 항목 ACK 없음");
+      assert.strictEqual(h.ackInfo(done).key, "unacked");
+      assert.strictEqual(h.ackInfo(done).text, "ACK 대기");
+      const doneAcked = h.normalize({ id: "msg_p7", message: "완료", status: "done", reply: "답", acked: true });
+      assert.strictEqual(h.ackInfo(doneAcked).key, "acked");
+      assert.strictEqual(h.ackInfo(doneAcked).text, "ACK 확인");
+      assert.strictEqual(h.classify(doneAcked), "done");
+
+      /* 응답 완료율(조회 범위) */
+      assert.strictEqual(h.rateInfo(42, 36).text, "86% (36/42)");
+      assert.strictEqual(h.rateInfo(42, 36).label, "응답 완료율(조회 범위)");
+      assert.strictEqual(h.rateInfo(0, 0).text, "— (조회 0건)");
+      assert.strictEqual(h.rateInfo(1, 0).text, "0% (0/1)");
+
+      /* 경과 시간 */
+      assert.strictEqual(h.elapsedText(30 * 1000), "방금 전");
+      assert.strictEqual(h.elapsedText(5 * 60000), "5분 경과");
+      assert.strictEqual(h.elapsedText(125 * 60000), "2시간 경과");
+      assert.strictEqual(h.elapsedText(49 * 60 * 60000), "2일 경과");
+
+      /* 발췌: 머리말 제거 · 공백 정리 · URL 마스킹 · 최대 길이 */
+      assert.strictEqual(h.excerpt("[발신: 뮤즈 → 수신: 닷] 짧은 요청"), "짧은 요청");
+      assert.strictEqual(h.excerpt("https://example.com/a/b"), "(링크)");
+      const long = h.excerpt("가".repeat(100));
+      assert.strictEqual(long.length, 48);
+      assert.strictEqual(long.slice(-1), "…");
+      assert.strictEqual(h.excerpt("   "), "(내용 없음)");
+
+      /* 명시 ID 상호참조: 본문에 정확히 적힌 ID만(자기 자신·중복 제외) */
+      const item = h.normalize({
+        id: "msg_self00000000000000001",
+        message: "msg_aaaaaaaaaaaaaaaaaaaa 와 msg_bbbbbbbbbbbbbbbbbbbb, 자기 msg_self00000000000000001",
+        reply: "다시 msg_aaaaaaaaaaaaaaaaaaaa"
+      });
+      assert.strictEqual(JSON.stringify(h.extractRefIds(item)), JSON.stringify(["msg_aaaaaaaaaaaaaaaaaaaa", "msg_bbbbbbbbbbbbbbbbbbbb"]));
+
+      /* target 기준 그룹(대시보드 발신 → 뮤즈, 미기록 → __none__) */
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t1", message: "x", target: "dashboard" })), "muse");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2", message: "x", target: "dashboard-dot" })), "dot");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t3", message: "x", target: "agent-room" })), "other:agent-room");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t4", message: "x", target: null })), "__none__");
+
+      /* 카드 정렬: 주의 필요 먼저 → 대기 시간 긴 순 */
+      const cards = h.buildCards(
+        [
+          { id: "a", message: "x", target: "muse", status: "done", reply: "r", repliedAt: new Date(now - 1000).toISOString(), createdAt: new Date(now - 60000).toISOString() },
+          { id: "b", message: "x", target: "dot", status: "pending", createdAt: new Date(now - 10 * 60000).toISOString(), readAt: new Date(now - 9 * 60000).toISOString(), readBy: "dot" },
+          { id: "c", message: "x", target: "sryan", status: "pending", createdAt: new Date(now - 50 * 60000).toISOString(), readAt: new Date(now - 49 * 60000).toISOString(), readBy: "sryan" }
+        ].map(h.normalize),
+        { now: now, error: false }
+      );
+      const cardKeys = cards.map(function (card) { return card.key; });
+      assert.strictEqual(cardKeys[0], "sryan", "오래 대기 주의 카드 먼저: " + cardKeys.join(","));
+      assert.strictEqual(cardKeys[1], "dot", "그다음 대기 카드: " + cardKeys.join(","));
+      assert.strictEqual(cards.find(function (c) { return c.key === "sryan"; }).attention, true);
+      assert.strictEqual(cards.find(function (c) { return c.key === "muse"; }).attention, false);
+
+      /* 조회 오류 시 모든 카드가 주의 필요(조회 오류 먼저) */
+      const errCards = h.buildCards([], { now: now, error: true });
+      assert.strictEqual(errCards.length, 5);
+      errCards.forEach(function (card) {
+        assert.strictEqual(card.attention, true, "조회 오류 시 카드 주의 필요");
+      });
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 상태 이벤트(합성 mock · 순수 리듀서): 스키마 검증 · 동일 stage 반복/중복/역전 no-op · 재시도/보류 복귀 · 동시 별도 작업 독립 · 전이 시에만 이력/알림", async function () {
+    const env = await createEnv();
+    try {
+      const te = env.win.PM.taskEvents;
+      assert.ok(te && typeof te.applyEvent === "function", "페이지에 PM.taskEvents 순수 리듀서가 로드되어야 합니다");
+      assert.strictEqual(
+        JSON.stringify(te.STAGES),
+        JSON.stringify(["접수", "계획", "진행", "검수", "보류", "완료", "실패"]),
+        "stage 화이트리스트 7종"
+      );
+
+      function mkEvent(overrides) {
+        return Object.assign(
+          {
+            task_id: "task-A",
+            stage: "접수",
+            source_message_id: "msg_05b9535b32fc4d699ee5",
+            updated_at: "2027-01-01T05:00:00.000Z",
+            reason: "지시 접수",
+            idempotency_key: "evt-A-1"
+          },
+          overrides || {}
+        );
+      }
+      const noDoc = te.validateEvent(mkEvent());
+      assert.strictEqual(noDoc.ok, true);
+      assert.strictEqual(noDoc.event.updated_at, "2027-01-01T05:00:00.000Z", "UTC ISO 저장");
+      assert.strictEqual(noDoc.event.updated_kst, "2027-01-01 14:00 KST", "KST 표시(UTC+9)");
+
+      /* 스키마: 허용 외 stage · 필수 필드 누락 · 잘못된 시각 거부 */
+      assert.strictEqual(te.validateEvent(mkEvent({ stage: "시작" })).ok, false, "허용 외 stage 거부");
+      assert.strictEqual(te.validateEvent(mkEvent({ task_id: "" })).ok, false, "task_id 누락 거부");
+      assert.strictEqual(te.validateEvent(mkEvent({ source_message_id: "" })).ok, false, "source_message_id 누락 거부");
+      assert.strictEqual(te.validateEvent(mkEvent({ updated_at: "abc" })).ok, false, "잘못된 updated_at 거부");
+      const rejected = te.applyEvent(te.createState(), mkEvent({ stage: "알수없음" }));
+      assert.strictEqual(rejected.action, "rejected");
+      assert.strictEqual(rejected.applied, false);
+      assert.strictEqual(Object.keys(rejected.state.tasks).length, 0, "거부된 이벤트는 저장 0");
+
+      /* (a) 동일 task_id + 동일 stage 반복 → 저장/알림 0 */
+      const s0 = te.createState();
+      const e1 = te.applyEvent(s0, mkEvent());
+      assert.strictEqual(e1.action, "recorded");
+      assert.strictEqual(e1.state.history.length, 1, "전이 시 이력 1줄");
+      assert.ok(e1.notification && e1.notification.stage === "접수", "전이 시 알림 1건");
+      const e2 = te.applyEvent(e1.state, mkEvent({ updated_at: "2027-01-01T05:01:00.000Z", idempotency_key: "evt-A-2" }));
+      assert.strictEqual(e2.action, "noop-same-stage");
+      assert.strictEqual(e2.state, e1.state, "동일 stage 반복은 상태 객체 변경 0");
+      assert.strictEqual(e2.notification, null, "동일 stage 반복은 알림 0");
+      assert.strictEqual(e2.state.history.length, 1, "동일 stage 반복은 저장 0");
+
+      /* (b) 같은 idempotency_key 중복 무시 */
+      const e3 = te.applyEvent(e1.state, mkEvent({ stage: "계획", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "evt-A-plan" }));
+      const e4 = te.applyEvent(e3.state, mkEvent({ stage: "계획", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "evt-A-plan" }));
+      assert.strictEqual(e3.action, "recorded");
+      assert.strictEqual(e4.action, "noop-duplicate");
+      assert.strictEqual(e4.state, e3.state);
+      assert.strictEqual(e4.notification, null);
+
+      /* (c) 순서 역전: 늦게 도착한 이전 시각 이벤트는 더 최신 stage 가 있으면 무시(이력 0) */
+      const e5 = te.applyEvent(e3.state, mkEvent({ stage: "진행", updated_at: "2027-01-01T05:10:00.000Z", idempotency_key: "evt-A-progress" }));
+      const e6 = te.applyEvent(e5.state, mkEvent({ stage: "검수", updated_at: "2027-01-01T05:05:00.000Z", idempotency_key: "evt-A-late" }));
+      assert.strictEqual(e5.action, "recorded");
+      assert.strictEqual(e6.action, "noop-stale");
+      assert.strictEqual(e6.state, e5.state, "순서 역전은 상태·이력 변경 0");
+      assert.strictEqual(e6.notification, null);
+
+      /* (d) 재시도(실패 → 진행) 허용 · (e) 보류 → 진행 복귀 허용 */
+      const eFail = te.applyEvent(e5.state, mkEvent({ stage: "실패", updated_at: "2027-01-01T05:20:00.000Z", idempotency_key: "evt-A-fail" }));
+      const eRetry = te.applyEvent(eFail.state, mkEvent({ stage: "진행", updated_at: "2027-01-01T05:25:00.000Z", idempotency_key: "evt-A-retry" }));
+      assert.strictEqual(eFail.action, "recorded");
+      assert.strictEqual(eRetry.action, "recorded", "실패 → 진행 재시도 허용");
+      assert.strictEqual(eRetry.state.tasks["task-A"].stage, "진행");
+      const eHold = te.applyEvent(eRetry.state, mkEvent({ stage: "보류", updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "evt-A-hold" }));
+      const eBack = te.applyEvent(eHold.state, mkEvent({ stage: "진행", updated_at: "2027-01-01T05:35:00.000Z", idempotency_key: "evt-A-back" }));
+      assert.strictEqual(eHold.action, "recorded");
+      assert.strictEqual(eBack.action, "recorded", "보류 → 진행 복귀 허용");
+      assert.strictEqual(eBack.historyLine.previous_stage, "보류");
+
+      /* (h) 완료는 종료 상태 */
+      const eDone = te.applyEvent(eBack.state, mkEvent({ stage: "완료", updated_at: "2027-01-01T05:40:00.000Z", idempotency_key: "evt-A-done" }));
+      const eAfter = te.applyEvent(eDone.state, mkEvent({ stage: "진행", updated_at: "2027-01-01T05:45:00.000Z", idempotency_key: "evt-A-after" }));
+      assert.strictEqual(eDone.action, "recorded");
+      assert.strictEqual(eAfter.action, "noop-terminal");
+      assert.strictEqual(eAfter.state, eDone.state);
+
+      /* (f) 동시 별도 task_id 독립 처리 */
+      const taskABefore = eBack.state.tasks["task-A"];
+      const b1 = te.applyEvent(eBack.state, mkEvent({ task_id: "task-B", stage: "계획", source_message_id: "msg_other_1", updated_at: "2027-01-01T05:05:00.000Z", idempotency_key: "evt-B-1" }));
+      const b2 = te.applyEvent(b1.state, mkEvent({ task_id: "task-B", stage: "검수", source_message_id: "msg_other_1", updated_at: "2027-01-01T05:15:00.000Z", idempotency_key: "evt-B-2" }));
+      assert.strictEqual(b1.action, "recorded");
+      assert.strictEqual(b2.action, "recorded");
+      assert.strictEqual(b2.state.tasks["task-A"], taskABefore, "task-B 이벤트가 task-A 상태를 바꾸지 않음(간섭 0)");
+      assert.strictEqual(b2.state.tasks["task-B"].stage, "검수");
+      assert.strictEqual(b2.state.tasks["task-A"].stage, "진행");
+      assert.strictEqual(b1.state.history.length, eBack.state.history.length + 1, "task-B 첫 이력 1줄만 추가");
+      assert.strictEqual(b2.state.history.length, b1.state.history.length + 1);
+
+      /* (g) stage 전이 시에만 이력 1줄: 일괄 적용(반복·중복·역전 포함)에서 실제 전이만 기록 */
+      const batch = te.applyBatch(te.createState(), [
+        mkEvent({ task_id: "task-C", stage: "접수", source_message_id: "msg_c", idempotency_key: "c1" }),
+        mkEvent({ task_id: "task-C", stage: "접수", source_message_id: "msg_c", updated_at: "2027-01-01T05:01:00.000Z", idempotency_key: "c2" }),
+        mkEvent({ task_id: "task-C", stage: "계획", source_message_id: "msg_c", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "c3" }),
+        mkEvent({ task_id: "task-C", stage: "계획", source_message_id: "msg_c", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "c3" }),
+        mkEvent({ task_id: "task-C", stage: "검수", source_message_id: "msg_c", updated_at: "2027-01-01T05:01:30.000Z", idempotency_key: "c4" }),
+        mkEvent({ task_id: "task-C", stage: "완료", source_message_id: "msg_c", updated_at: "2027-01-01T05:03:00.000Z", idempotency_key: "c5" })
+      ]);
+      assert.strictEqual(
+        JSON.stringify(batch.results.map(function (r) { return r.action; })),
+        JSON.stringify(["recorded", "noop-same-stage", "recorded", "noop-duplicate", "noop-stale", "recorded"])
+      );
+      assert.strictEqual(batch.state.history.length, 3, "전이 3건만 이력 1줄씩");
+      assert.strictEqual(batch.state.notifiedCount, 3, "알림도 전이 3건만");
+
+      /* 명시 기록만: 상태 이벤트가 없는 지시는 null, 있는 지시만 명시 stage 반환 */
+      assert.strictEqual(te.explicitProgressFor(batch.state, "msg_없음"), null, "명시 기록 없는 지시는 null(진척 미보고)");
+      const linked = te.explicitProgressFor(batch.state, "msg_c");
+      assert.ok(linked && linked.length === 1 && linked[0].stage === "완료", "명시 기록이 있으면 그 기록만");
+
+      /* 합성 mock 은 메모리 상태일 뿐 — 서버/저장으로 나가지 않음 */
+      const writeCalls = env.calls.filter(function (call) {
+        return call.method !== "GET" && call.pathname !== "/api/auth/google";
+      });
+      assert.strictEqual(writeCalls.length, 0, "상태 이벤트 mock 은 네트워크 호출 0");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 상태 이벤트(명시 기록만): feed 지시/회신 본문에서 stage 를 추정하지 않음 — 이벤트 없는 지시는 '진척 미보고' 유지", async function () {
+    const env = await createEnv();
+    try {
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_no_status_events0001",
+          /* 본문에 단계처럼 보이는 단어가 있어도 명시 상태 이벤트가 아니면 추정하지 않습니다. */
+          message: "진행 중 완료 단계입니다 [계획][진행][완료] stage=done 100%",
+          reply: "검수 완료했습니다",
+          status: "done",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          acked: true,
+          created_at: isoAgo(60),
+          read_at: isoAgo(55),
+          read_by: "dot",
+          read_auth_kind: "dot_key",
+          replied_at: isoAgo(50)
+        })
+      ];
+      await openBoard(env);
+      doc.querySelector("#board-list .board-row").click();
+      const body = doc.getElementById("board-detail-body");
+      const progress = body.querySelector('[data-detail-section="progress"]');
+      assert.ok(progress.textContent.indexOf("진척 미보고") !== -1, "명시 상태 이벤트가 없으면 진척 미보고");
+      assert.strictEqual(progress.querySelector('[data-progress="unreported"]') !== null, true);
+      assert.ok(!/\d+\s*%/.test(progress.textContent), "본문의 % 문자열을 진행률로 표시하지 않음");
+      /* 단계 목록(접수/계획/…)을 HTML 로 확정 표시하지 않음: 상태는 서버 read_at/reply 로만 분류 */
+      assert.strictEqual(body.querySelectorAll("[data-stage-event], .board-stage-event").length, 0, "상태 이벤트 없이 단계 표시 없음");
+      /* 상태 이벤트가 있어도 UI 는 명시 기록만 쓸 수 있도록 순수 조회 함수가 null */
+      const explicit = env.win.PM.taskEvents.explicitProgressFor(env.win.PM.taskEvents.createState(), "msg_no_status_events0001");
+      assert.strictEqual(explicit, null, "이벤트 저장소가 비어 있으면 명시 기록 null");
+      /* taskboard 는 상태 이벤트 저장소를 자체 생성/추정하지 않음 */
+      assert.strictEqual(typeof env.win.PM.taskboard.helpers.normalize({ id: "msg_x", message: "완료 단계 진행 %", stage: "완료" }).stage, "undefined", "feed 항목의 stage 필드를 상태로 채택하지 않음");
     } finally {
       env.win.close();
     }
