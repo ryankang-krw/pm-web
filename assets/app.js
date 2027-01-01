@@ -554,6 +554,7 @@
     if (mountedViews) {
       PM.dashboard.reset();
       PM.agentChat.reset();
+      if (PM.taskboard) PM.taskboard.reset();
     }
     toast("이 탭의 임시 기록을 지웠습니다. 서버 기록은 그대로입니다.");
   }
@@ -712,8 +713,10 @@
     if (mountedViews) {
       PM.dashboard.onHide();
       PM.agentChat.onHide();
+      if (PM.taskboard) PM.taskboard.onHide();
       PM.dashboard.reset();
       PM.agentChat.reset();
+      if (PM.taskboard) PM.taskboard.reset();
     }
     setPendingBadge(0);
     closeSettings();
@@ -762,12 +765,13 @@
   }
 
   function switchView(name, options) {
-    var next = name === "agent" ? "agent" : "dashboard";
+    var next = name === "agent" ? "agent" : name === "board" ? "board" : "dashboard";
     state.view = next;
 
     [
       { key: "dashboard", panel: els.viewDashboard, tab: els.tabDashboard },
-      { key: "agent", panel: els.viewAgent, tab: els.tabAgent }
+      { key: "agent", panel: els.viewAgent, tab: els.tabAgent },
+      { key: "board", panel: els.viewBoard, tab: els.tabBoard }
     ].forEach(function (item) {
       var active = item.key === next;
       if (item.panel) {
@@ -786,15 +790,28 @@
       if (next === "agent") {
         PM.agentChat.onShow();
         PM.dashboard.onHide();
+        if (PM.taskboard) PM.taskboard.onHide();
+      } else if (next === "board") {
+        if (PM.taskboard) PM.taskboard.onShow();
+        PM.dashboard.onHide();
+        PM.agentChat.onHide();
       } else {
         PM.dashboard.onShow();
         PM.agentChat.onHide();
+        if (PM.taskboard) PM.taskboard.onHide();
       }
     }
 
-    document.title = next === "agent" ? "에이전트 채팅방 · 비서실" : "비서실 · 피클AI × 메타 뮤즈";
+    document.title =
+      next === "agent"
+        ? "에이전트 채팅방 · 비서실"
+        : next === "board"
+          ? "작업 현황판 · 비서실"
+          : "비서실 · 피클AI × 메타 뮤즈";
     if (!options || !options.silent) {
-      announce(next === "agent" ? "에이전트 채팅방" : "비서실");
+      announce(
+        next === "agent" ? "에이전트 채팅방" : next === "board" ? "작업 현황판" : "비서실"
+      );
     }
   }
 
@@ -811,6 +828,7 @@
     if (!mountedViews) {
       PM.dashboard.init(ctx);
       PM.agentChat.init(ctx);
+      if (PM.taskboard) PM.taskboard.init(ctx);
       mountedViews = true;
     }
     startHealth();
@@ -874,13 +892,20 @@
         switchView("agent");
       });
     }
+    if (els.tabBoard) {
+      els.tabBoard.addEventListener("click", function () {
+        switchView("board");
+      });
+    }
 
     document.addEventListener("visibilitychange", function () {
       if (document.hidden || !state.session) return;
       checkHealth();
       if (!mountedViews) return;
       if (state.view === "agent") PM.agentChat.refresh();
-      else PM.dashboard.refresh();
+      else if (state.view === "board") {
+        if (PM.taskboard) PM.taskboard.refresh();
+      } else PM.dashboard.refresh();
     });
   }
 
@@ -900,8 +925,10 @@
     els.settingsButton = byId("settings-button");
     els.tabDashboard = byId("tab-dashboard");
     els.tabAgent = byId("tab-agent");
+    els.tabBoard = byId("tab-board");
     els.viewDashboard = byId("view-dashboard");
     els.viewAgent = byId("view-agent");
+    els.viewBoard = byId("view-board");
     els.badge = byId("badge-replies");
     els.dashDate = byId("dash-date");
 

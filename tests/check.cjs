@@ -16,7 +16,9 @@ const ROOT = path.resolve(__dirname, "..");
 const SCRIPTS = [
   "assets/config.js",
   "assets/chat.js",
+  "assets/taskevents.js",
   "assets/dashboard.js",
+  "assets/taskboard.js",
   "assets/agent-chat.js",
   "assets/app.js",
   "assets/webmcp.js"
@@ -79,7 +81,13 @@ else fail("중복 id: " + duplicates.join(", "));
 const REQUIRED_IDS = [
   "auth-gate", "auth-title", "google-signin", "auth-note", "banner-slot-gate",
   "app", "relay-pill", "relay-pill-text", "account-button", "account-label", "settings-button",
-  "tab-dashboard", "tab-agent", "badge-replies", "view-dashboard", "view-agent",
+  "tab-dashboard", "tab-agent", "tab-board", "badge-replies", "view-dashboard", "view-agent", "view-board",
+  "board-updated", "board-refresh", "board-scope", "board-state", "board-state-text",
+  "board-summary-tiles", "board-count-total", "board-count-done", "board-count-done-no-reply", "board-count-pending-read",
+  "board-count-pending-unread", "board-count-acked", "board-rate-label", "board-rate-value", "board-rate-foot",
+  "board-target-select", "board-filter-reset", "board-cards", "board-cards-empty",
+  "board-list", "board-empty", "board-filter-summary", "board-detail", "board-detail-title",
+  "board-detail-body", "board-detail-close",
   "dash-date", "stat-relay", "stat-relay-foot", "stat-pending", "stat-replies", "stat-updated",
   "dash-feed", "dash-empty", "dash-refresh", "dash-composer", "target-select", "dash-input",
   "dash-send", "dash-count", "dash-hint", "dash-status", "banner-slot-app",
@@ -202,10 +210,117 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-10") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-10 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-13") {
+  pass("캐시 무효화 값이 9곳 모두 20270101-13 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
+}
+if (versions.length === 9) pass("로컬 스타일/스크립트 9곳 모두 ?v= 캐시 무효화 적용");
+else fail("로컬 스타일/스크립트 개수가 9곳이 아닙니다: " + versions.length);
+
+/* 상태 이벤트 모듈(순수 함수 · front-only mock): DOM/네트워크/모델 호출 없음 · 화이트리스트 stage */
+const taskEventsSource = fs.readFileSync(path.join(ROOT, "assets/taskevents.js"), "utf8");
+if (
+  taskEventsSource.indexOf('var STAGES = ["접수", "계획", "진행", "검수", "보류", "완료", "실패"]') !== -1 &&
+  taskEventsSource.indexOf("document.") === -1 &&
+  taskEventsSource.indexOf("window.document") === -1 &&
+  taskEventsSource.indexOf("fetch(") === -1 &&
+  taskEventsSource.indexOf("XMLHttpRequest") === -1 &&
+  taskEventsSource.indexOf("/api/") === -1 &&
+  taskEventsSource.indexOf("setInterval") === -1 &&
+  taskEventsSource.indexOf("setTimeout") === -1 &&
+  taskEventsSource.indexOf("localStorage") === -1 &&
+  taskEventsSource.indexOf("sessionStorage") === -1
+) {
+  pass("taskevents.js: DOM·네트워크·저장·타이머 의존 없는 순수 리듀서 · stage 화이트리스트(접수/계획/진행/검수/보류/완료/실패)");
+} else {
+  fail("taskevents.js 가 순수 함수 모듈이 아니거나 stage 화이트리스트가 다릅니다");
+}
+if (
+  taskEventsSource.indexOf("function validateEvent") !== -1 &&
+  taskEventsSource.indexOf("function applyEvent") !== -1 &&
+  taskEventsSource.indexOf("noop-same-stage") !== -1 &&
+  taskEventsSource.indexOf("noop-duplicate") !== -1 &&
+  taskEventsSource.indexOf("noop-stale") !== -1 &&
+  taskEventsSource.indexOf("noop-terminal") !== -1 &&
+  taskEventsSource.indexOf("function explicitProgressFor") !== -1 &&
+  taskEventsSource.indexOf("kstLabel") !== -1
+) {
+  pass("taskevents.js: 스키마 검증 · 동일 stage 반복 no-op · idempotency 중복 · 순서 역전 · 완료 종료 · 명시 기록 조회 정의");
+} else {
+  fail("taskevents.js 리듀서 규칙이 빠졌습니다");
+}
+if (
+  taskEventsSource.indexOf("Object.create(null)") !== -1 &&
+  taskEventsSource.indexOf("meta: { watermarks:") !== -1 &&
+  taskEventsSource.indexOf("function watermarkFor") !== -1 &&
+  taskEventsSource.indexOf("TASK_ID_PATTERN") !== -1 &&
+  taskEventsSource.indexOf("MESSAGE_ID_PATTERN") !== -1 &&
+  taskEventsSource.indexOf("TIMESTAMP_PATTERN") !== -1 &&
+  taskEventsSource.indexOf("source_message_id does not match existing task") !== -1
+) {
+  pass("taskevents.js: watermark meta · 엄격 string/ID 형식 · 타임존 필수 시각 · task별 source_message_id 불일치 reject · Object.create(null) 프로토타입 안전 정의");
+} else {
+  fail("taskevents.js 보완 규칙(watermark/ID/타임존/source 불일치/proto 안전)이 빠졌습니다");
+}
+
+/* 작업 현황판: 읽기 전용 · 기존 feed 1회 재사용 · 새 API/폴링/모델 호출/진행률 % 없음 */
+const taskboardSource = fs.readFileSync(path.join(ROOT, "assets/taskboard.js"), "utf8");
+if (
+  doc.getElementById("tab-board") &&
+  doc.getElementById("view-board") &&
+  taskboardSource.indexOf("ctx.api.feed(board.FEED_LIMIT)") !== -1 &&
+  taskboardSource.indexOf("/api/agent-chat/feed") !== -1 &&
+  taskboardSource.indexOf("GET /api/agent-chat/feed?limit=") !== -1 &&
+  taskboardSource.indexOf("/api/muse-chat/send") === -1 &&
+  taskboardSource.indexOf("/api/muse-chat/reply") === -1 &&
+  taskboardSource.indexOf("/api/muse-chat/ack") === -1 &&
+  taskboardSource.indexOf("/api/muse-chat/replies") === -1 &&
+  taskboardSource.indexOf("createPoller") === -1 &&
+  taskboardSource.indexOf("innerHTML") === -1 &&
+  taskboardSource.indexOf("outerHTML") === -1 &&
+  taskboardSource.indexOf("insertAdjacentHTML") === -1 &&
+  taskboardSource.indexOf("document.write") === -1
+) {
+  pass("taskboard.js: 기존 feed 1회 읽기만 사용(새 send/reply/ack/폴링 없음 · setInterval 은 UI-only 표시 시계만) · innerHTML 미사용(textContent만)");
+} else {
+  fail("taskboard.js 가 읽기 전용/안전 렌더링 규칙을 벗어났습니다");
+}
+if (
+  taskboardSource.indexOf('"답변 완료"') !== -1 &&
+  taskboardSource.indexOf('"종료 기록만 있음(답변 없음)"') !== -1 &&
+  taskboardSource.indexOf('"읽음 · 답변 대기"') !== -1 &&
+  taskboardSource.indexOf('"읽음 기록 없음 · 대기"') !== -1 &&
+  taskboardSource.indexOf('"응답 완료율(답변 대상 "') !== -1 &&
+  taskboardSource.indexOf("\"건 중 \"") !== -1 &&
+  taskboardSource.indexOf('"진척 미보고') !== -1 &&
+  taskboardSource.indexOf('"작업 계획"') !== -1 &&
+  taskboardSource.indexOf('"실제 진행"') !== -1 &&
+  taskboardSource.indexOf('"수신 확인"') === -1 &&
+  /ACK 확인/.test(taskboardSource) &&
+  taskboardSource.indexOf('"공용 릴레이"') !== -1 &&
+  /state === "pending-read"|cls === "pending-read"/.test(taskboardSource) &&
+  taskboardSource.indexOf("needsAttention") !== -1 &&
+  taskboardSource.indexOf("extractRefIds") !== -1 &&
+  taskboardSource.indexOf("function isDoneNoReply") !== -1 &&
+  taskboardSource.indexOf("function isAnswerTarget") !== -1 &&
+  taskboardSource.indexOf("function parseFeedData") !== -1 &&
+  taskboardSource.indexOf("function startClock") !== -1 &&
+  taskboardSource.indexOf("visibilitychange") !== -1 &&
+  taskboardSource.indexOf("function onVisibilityChange") !== -1
+) {
+  pass("taskboard.js: 상태 분류(답변 완료=reply 존재/종료 기록만 있음(답변 없음)/읽음·답변 대기/읽음 기록 없음·대기) · 응답 완료율(답변 대상·조회 전체 별도) · ACK 별도 배지 · malformed feed 오류 · UI-only clock · 진척 미보고 · 공용 릴레이 · 명시 ID 상호참조 정의");
+} else {
+  fail("taskboard.js 상태 분류/라벨 정의가 빠졌습니다");
+}
+if (
+  !/진행률\s*[:=]?\s*%|%\s*[)（]?\s*(진행|완료)/.test(taskboardSource) &&
+  taskboardSource.indexOf('title="') === -1 &&
+  taskboardSource.indexOf("추정 %") === -1
+) {
+  pass("taskboard.js: 작업 진행률 % · 완료 추정 표기 없음(응답 완료율만 사용)");
+} else {
+  fail("taskboard.js 에 진행률 % 추정 표현이 있습니다");
 }
 
 /* 다중 수신 fan-out: 활성 5명 체크박스 + ALL 전체 선택 버튼 + 미연결 2명 disabled + 발송 전 대상/개수 요약 */
@@ -277,6 +392,20 @@ if (chatSource.indexOf('bridge: { key: "bridge", name: "공용 릴레이"') !== 
   fail("공용 릴레이 배지가 사라졌습니다");
 }
 const cssSource = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
+if (
+  /\.board-card\s*\{/.test(cssSource) &&
+  /\.board-detail\s*\{/.test(cssSource) &&
+  /\.board-badge--attention\s*\{/.test(cssSource) &&
+  /\.board-state--stale\s*\{/.test(cssSource) &&
+  /\.board-state--error\s*\{/.test(cssSource) &&
+  /\.board-state--empty\s*\{/.test(cssSource) &&
+  /@media \(max-width: 720px\)[\s\S]*?\.board-cards\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/.test(cssSource) &&
+  /@media \(max-width: 720px\)[\s\S]*?\.board-item,\s*[\s\S]*?min-height:\s*48px/.test(cssSource)
+) {
+  pass("styles.css: 작업 현황판 카드/배지/상태(오류·빈·stale) 스타일 · 모바일 1열·터치 영역 48px");
+} else {
+  fail("styles.css 에 작업 현황판 스타일/모바일 규칙이 없습니다");
+}
 if (
   /\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--muse-soft\)/.test(cssSource) &&
   /\.msg-name--muse_key\s*\{/.test(cssSource) &&
@@ -592,6 +721,195 @@ if (
 } else {
   fail("sessionStorage 쓰기 실패 경고 UI/감지가 없습니다");
 }
+
+/* ------------------------------------------- 4. 상태 이벤트 리듀서 단위 검증 (순수 함수) */
+section("[4] 상태 이벤트 리듀서 단위 검증 (합성 이벤트 · front-only mock)");
+
+const taskEvents = require(path.join(ROOT, "assets/taskevents.js"));
+function check(bool, message) {
+  if (bool) pass(message);
+  else fail(message);
+}
+function ev(overrides) {
+  return Object.assign(
+    {
+      task_id: "task-1",
+      stage: "접수",
+      source_message_id: "msg_source_1",
+      updated_at: "2027-01-01T05:00:00.000Z",
+      reason: "지시 접수",
+      idempotency_key: "evt-1"
+    },
+    overrides || {}
+  );
+}
+
+/* 스키마 검증: 허용 stage 7종 · 허용 외 stage/필수 필드 누락/잘못된 시각 거부 */
+check(
+  JSON.stringify(taskEvents.STAGES) === JSON.stringify(["접수", "계획", "진행", "검수", "보류", "완료", "실패"]),
+  "stage 화이트리스트 7종(접수/계획/진행/검수/보류/완료/실패)"
+);
+check(taskEvents.STAGES.every(function (stage) { return taskEvents.validateEvent(ev({ stage: stage })).ok; }), "허용된 7개 stage 모두 검증 통과");
+check(taskEvents.validateEvent(ev({ stage: "완료됨" })).ok === false, "허용 외 stage('완료됨') 거부");
+check(taskEvents.validateEvent(ev({ stage: "" })).ok === false, "빈 stage 거부");
+check(taskEvents.validateEvent(ev({ task_id: "" })).ok === false, "필수 필드 누락(task_id) 거부");
+check(taskEvents.validateEvent(ev({ source_message_id: "" })).ok === false, "필수 필드 누락(source_message_id) 거부");
+check(taskEvents.validateEvent(ev({ updated_at: "" })).ok === false, "필수 필드 누락(updated_at) 거부");
+check(taskEvents.validateEvent(ev({ updated_at: "not-a-date" })).ok === false, "파싱 불가 updated_at 거부");
+check(taskEvents.validateEvent(ev({ reason: "가".repeat(201) })).ok === false, "reason 길이 상한(200자) 초과 거부");
+check(taskEvents.validateEvent(null).ok === false, "이벤트가 객체가 아니면 거부");
+const normalized = taskEvents.validateEvent(ev({ updated_at: "2027-01-01T14:00:00+09:00", reason: "  근거   정리  " }));
+check(
+  normalized.ok &&
+    normalized.event.updated_at === "2027-01-01T05:00:00.000Z" &&
+    normalized.event.updated_kst === "2027-01-01 14:00 KST" &&
+    normalized.event.reason === "근거 정리",
+  "저장은 UTC ISO 정규화 · 표시는 KST(UTC+9) · reason 공백 정리"
+);
+check(taskEvents.kstLabel("2027-01-01T16:30:00.000Z") === "2027-01-02 01:30 KST", "KST 날짜 경계 표시");
+check(taskEvents.validateEvent(ev({ idempotency_key: "" })).event.idempotency_key === "task-1|접수|2027-01-01T05:00:00.000Z", "idempotency_key 없으면 task_id|stage|updated_at 파생");
+
+/* (g) stage 전이 시에만 이력 1줄 + 알림 1건 · (f) 다른 task_id 독립 */
+const s0 = taskEvents.createState();
+const r1 = taskEvents.applyEvent(s0, ev());
+check(r1.ok && r1.applied && r1.action === "recorded", "(g) 첫 이벤트는 기록됨");
+check(r1.state.history.length === 1 && r1.historyLine && r1.historyLine.stage === "접수", "(g) stage 전이 시 이력 1줄 기록");
+check(r1.notification && r1.notification.task_id === "task-1" && r1.notification.stage === "접수", "(g) stage 전이 시 알림 1건");
+check(s0.history.length === 0 && Object.keys(s0.tasks).length === 0, "리듀서는 입력 상태를 변형하지 않음(순수)");
+check(r1.state.history[0].updated_kst === "2027-01-01 14:00 KST" && r1.state.history[0].previous_stage === null, "이력 줄에 KST 시각·이전 stage 기록");
+
+/* (a) 같은 task_id + 같은 stage 반복 → 저장/알림 0 (상태 객체 동일) */
+const r2 = taskEvents.applyEvent(r1.state, ev({ updated_at: "2027-01-01T05:05:00.000Z", idempotency_key: "evt-2", reason: "다시 접수" }));
+check(r2.ok && !r2.applied && r2.action === "noop-same-stage", "(a) 같은 task_id + 같은 stage 반복은 no-op");
+check(
+  r2.state.tasks === r1.state.tasks &&
+    r2.state.history === r1.state.history &&
+    r2.state.appliedCount === 1 &&
+    r2.state.notifiedCount === 1,
+  "(a) 같은 stage 반복은 이력/기록/알림 0 (tasks·history 동일)"
+);
+check(
+  r2.state.meta.watermarks["task-1"] === "2027-01-01T05:05:00.000Z" &&
+    taskEvents.watermarkFor(r2.state, "task-1") === "2027-01-01T05:05:00.000Z",
+  "(a) 같은 stage 반복은 별도 watermark meta 만 전진(최대 관측 updated_at)"
+);
+check(r2.historyLine === null && r2.notification === null, "(a) 같은 stage 반복은 이력/알림 0");
+check(r2.state.history.length === 1 && r2.state.appliedCount === 1, "(a) 저장 건수 증가 0");
+
+/* (a-2) watermark 기반 순서 역전 거부: 진행 10:00 → 진행 10:10 no-op → 검수 10:05 거부 */
+const w1 = taskEvents.applyEvent(taskEvents.createState(), ev({ task_id: "task-w", stage: "진행", source_message_id: "msg_w", updated_at: "2027-01-01T10:00:00+09:00", idempotency_key: "w1" }));
+const w2 = taskEvents.applyEvent(w1.state, ev({ task_id: "task-w", stage: "진행", source_message_id: "msg_w", updated_at: "2027-01-01T10:10:00+09:00", idempotency_key: "w2" }));
+const w3 = taskEvents.applyEvent(w2.state, ev({ task_id: "task-w", stage: "검수", source_message_id: "msg_w", updated_at: "2027-01-01T10:05:00+09:00", idempotency_key: "w3" }));
+check(w1.action === "recorded" && w2.action === "noop-same-stage", "(a-2) 진행 10:00 수용 → 진행 10:10 no-op");
+check(w2.state.history.length === 1 && w2.notification === null, "(a-2) no-op 은 이력/알림 0");
+check(w3.action === "noop-stale" && !w3.applied && w3.state === w2.state, "(a-2) 사이에 끼어든 이전 stage(검수 10:05) 는 watermark 로 거부");
+check(w3.notification === null && w3.historyLine === null && w2.state.tasks["task-w"].stage === "진행", "(a-2) 거부된 이벤트는 이력/알림 0, stage 유지");
+const w4 = taskEvents.applyEvent(w2.state, ev({ task_id: "task-w", stage: "검수", source_message_id: "msg_w", updated_at: "2027-01-01T10:15:00+09:00", idempotency_key: "w4" }));
+check(w4.action === "recorded" && w4.state.tasks["task-w"].stage === "검수", "(a-2) watermark 보다 최신 stage 는 정상 기록");
+
+/* (b) 같은 idempotency_key 중복 → 무시 */
+const sB1 = taskEvents.applyEvent(r1.state, ev({ stage: "계획", updated_at: "2027-01-01T05:10:00.000Z", idempotency_key: "evt-plan" }));
+const sB2 = taskEvents.applyEvent(sB1.state, ev({ stage: "계획", updated_at: "2027-01-01T05:10:00.000Z", idempotency_key: "evt-plan" }));
+check(sB1.applied && !sB2.applied && sB2.action === "noop-duplicate", "(b) 같은 idempotency_key 재수신은 무시");
+check(sB2.state === sB1.state && sB2.historyLine === null && sB2.notification === null, "(b) 중복 이벤트는 저장/알림 0");
+/* 같은 키로 다른 stage/시각을 보내도 같은 이벤트로 간주해 무시(watermark 도 변경 0) */
+const sB3 = taskEvents.applyEvent(sB1.state, ev({ stage: "검수", updated_at: "2027-01-01T05:20:00.000Z", idempotency_key: "evt-plan" }));
+check(!sB3.applied && sB3.action === "noop-duplicate", "(b) 중복 idempotency_key 는 다른 stage·다른 시각이어도 무시");
+check(sB3.state === sB1.state && taskEvents.watermarkFor(sB3.state, "task-1") === "2027-01-01T05:10:00.000Z", "(b) 중복 key 는 상태·watermark 변경 0");
+/* 같은 key 라도 다른 task_id 여도 중복으로 무시 */
+const sB4 = taskEvents.applyEvent(sB1.state, ev({ task_id: "task-9", source_message_id: "msg_other", stage: "접수", updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "evt-plan" }));
+check(!sB4.applied && sB4.action === "noop-duplicate" && sB4.state === sB1.state, "(b) 이미 기록된 key 는 다른 task 여도 무시");
+/* no-op 이었던 key 는 기록된 key 집합에 넣지 않음(같은 key 로 새 전이 허용) */
+const sB5 = taskEvents.applyEvent(sB1.state, ev({ stage: "접수", updated_at: "2027-01-01T05:00:00.000Z", idempotency_key: "evt-never-recorded" }));
+const sB6 = taskEvents.applyEvent(sB5.state, ev({ stage: "검수", updated_at: "2027-01-01T05:40:00.000Z", idempotency_key: "evt-never-recorded" }));
+check(sB5.action === "noop-stale" && sB6.action === "recorded", "(b) no-op/rejected 로 끝난 key 는 기록된 key 집합에 넣지 않음(규칙 문서화)");
+
+/* (c) 순서 역전: 늦게 도착한 이전 updated_at → 이미 더 최신 stage 가 있으면 무시(이력 0) */
+const sC1 = taskEvents.applyEvent(sB1.state, ev({ stage: "진행", updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "evt-progress" }));
+const sC2 = taskEvents.applyEvent(sC1.state, ev({ stage: "검수", updated_at: "2027-01-01T05:20:00.000Z", idempotency_key: "evt-review-old" }));
+check(sC1.applied && sC1.state.tasks["task-1"].stage === "진행", "(c) 최신 단계 진행이 기록됨");
+check(!sC2.applied && sC2.action === "noop-stale", "(c) 더 이전 updated_at 의 다른 stage 는 순서 역전으로 무시");
+check(sC2.state === sC1.state && sC2.state.tasks["task-1"].stage === "진행" && sC2.state.history.length === sC1.state.history.length, "(c) 순서 역전 이벤트는 상태·이력 변경 0");
+const sC3 = taskEvents.applyEvent(sC1.state, ev({ stage: "검수", updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "evt-tie" }));
+check(!sC3.applied && sC3.action === "noop-stale", "(c) 같은 updated_at 의 다른 stage 도 무시(결정적)");
+
+/* (d) 재시도: 실패 → 진행 허용 */
+const sD1 = taskEvents.applyEvent(sC1.state, ev({ stage: "실패", updated_at: "2027-01-01T05:40:00.000Z", reason: "일시 오류", idempotency_key: "evt-fail" }));
+const sD2 = taskEvents.applyEvent(sD1.state, ev({ stage: "진행", updated_at: "2027-01-01T05:45:00.000Z", reason: "재시도", idempotency_key: "evt-retry" }));
+check(sD1.applied && sD1.state.tasks["task-1"].stage === "실패", "(d) 실패 기록");
+check(sD2.applied && sD2.action === "recorded" && sD2.state.tasks["task-1"].stage === "진행", "(d) 실패 → 진행 재시도 전이 허용");
+check(sD2.historyLine.previous_stage === "실패" && sD2.state.history.length === sD1.state.history.length + 1, "(d) 재시도도 이력 1줄");
+
+/* (e) 보류 → 진행 복귀 허용 */
+const sE1 = taskEvents.applyEvent(sD2.state, ev({ stage: "보류", updated_at: "2027-01-01T05:50:00.000Z", reason: "검수 대기", idempotency_key: "evt-hold" }));
+const sE2 = taskEvents.applyEvent(sE1.state, ev({ stage: "진행", updated_at: "2027-01-01T05:55:00.000Z", reason: "복귀", idempotency_key: "evt-resume" }));
+check(sE1.applied && sE2.applied && sE2.state.tasks["task-1"].stage === "진행", "(e) 보류 → 진행 복귀 허용");
+/* (h) 완료는 종료 상태 */
+const sH1 = taskEvents.applyEvent(sE2.state, ev({ stage: "완료", updated_at: "2027-01-01T06:00:00.000Z", idempotency_key: "evt-done" }));
+const sH2 = taskEvents.applyEvent(sH1.state, ev({ stage: "진행", updated_at: "2027-01-01T06:05:00.000Z", idempotency_key: "evt-after-done" }));
+check(sH1.applied && sH1.state.tasks["task-1"].stage === "완료", "(h) 완료 전이 기록");
+check(!sH2.applied && sH2.action === "noop-terminal" && sH2.state === sH1.state, "(h) 완료 이후 다른 stage 는 기록하지 않음(종료 상태)");
+
+/* (f) 동시 별도 task_id 독립 처리 — task-2 이벤트가 task-1 상태를 바꾸지 않음 */
+const beforeTask1 = sE2.state.tasks["task-1"];
+const sF1 = taskEvents.applyEvent(sE2.state, ev({ task_id: "task-2", stage: "계획", source_message_id: "msg_source_2", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "evt-t2-plan" }));
+const sF2 = taskEvents.applyEvent(sF1.state, ev({ task_id: "task-2", stage: "진행", source_message_id: "msg_source_2", updated_at: "2027-01-01T05:12:00.000Z", idempotency_key: "evt-t2-progress" }));
+check(sF1.applied && sF2.applied, "(f) 별도 task_id 이벤트가 독립적으로 기록됨");
+check(sF2.state.tasks["task-1"] === beforeTask1, "(f) task-2 처리 후에도 task-1 상태 객체 불변(간섭 0)");
+check(sF2.state.tasks["task-1"].stage === "진행" && sF2.state.tasks["task-2"].stage === "진행", "(f) 두 작업이 각자 자기 stage 유지");
+check(sF2.state.history.length === sE2.state.history.length + 2, "(f) 두 작업 이력이 각각 1줄씩만 추가");
+/* 다른 task_id 에서 같은 stage 이름은 서로 독립 */
+check(sF2.state.tasks["task-2"].history.length === 2 && sF2.state.tasks["task-1"].history.length === 7, "(f) 작업별 이력 분리");
+
+/* 일괄 적용: 중복·역전이 섞여도 전이 시에만 기록 */
+const batch = taskEvents.applyBatch(taskEvents.createState(), [
+  ev({ stage: "접수", idempotency_key: "b1" }),
+  ev({ stage: "접수", updated_at: "2027-01-01T05:01:00.000Z", idempotency_key: "b2" }),
+  ev({ stage: "계획", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "b3" }),
+  ev({ stage: "계획", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "b3" }),
+  ev({ stage: "검수", updated_at: "2027-01-01T05:01:30.000Z", idempotency_key: "b4" }),
+  ev({ stage: "진행", updated_at: "2027-01-01T05:03:00.000Z", idempotency_key: "b5" })
+]);
+check(
+  JSON.stringify(batch.results.map(function (r) { return r.action; })) ===
+    JSON.stringify(["recorded", "noop-same-stage", "recorded", "noop-duplicate", "noop-stale", "recorded"]),
+  "일괄 적용: stage 전이 시에만 기록(반복·중복·역전은 저장/알림 0)"
+);
+check(batch.state.history.length === 3 && batch.state.appliedCount === 3 && batch.state.notifiedCount === 3, "일괄 적용 후 이력/알림은 실제 전이 3건만");
+
+/* (j) 엄격 string·ID 형식 검증 · 타임존 없는 ISO 거부 */
+check(taskEvents.validateEvent(ev({ task_id: 123 })).ok === false, "task_id 가 string 이 아니면 거부(숫자 강제 변환 금지)");
+check(taskEvents.validateEvent(ev({ task_id: "task 1" })).ok === false, "task_id 공백/잘못된 형식 거부");
+check(taskEvents.validateEvent(ev({ task_id: "__proto__" })).ok === false, "task_id __proto__ 거부");
+check(taskEvents.validateEvent(ev({ source_message_id: 123 })).ok === false, "source_message_id 가 string 이 아니면 거부");
+check(taskEvents.validateEvent(ev({ source_message_id: "msg" })).ok === false, "source_message_id 가 msg_ 형식이 아니면 거부");
+check(taskEvents.validateEvent(ev({ source_message_id: "msg_a b" })).ok === false, "source_message_id 에 공백이 있으면 거부");
+check(taskEvents.validateEvent(ev({ updated_at: "2027-01-01T05:00:00" })).ok === false, "타임존 없는 updated_at 거부");
+check(taskEvents.validateEvent(ev({ updated_at: "2027-01-01" })).ok === false, "날짜만 있는 updated_at 거부");
+check(taskEvents.validateEvent(ev({ updated_at: "2027-01-01T05:00:00+09:00" })).ok === true, "타임존(+09:00) 포함 ISO 허용");
+
+/* (j) 기존 task 에 다른 source_message_id → reject(명시적 연관 왜곡 방지) */
+const mismatch = taskEvents.applyEvent(r1.state, ev({ task_id: "task-1", source_message_id: "msg_source_2", stage: "진행", updated_at: "2027-01-01T06:00:00.000Z", idempotency_key: "evt-mismatch" }));
+check(mismatch.action === "rejected" && !mismatch.ok && mismatch.applied === false, "(j) 기존 task 에 다른 source_message_id 는 reject");
+check(mismatch.state === r1.state && r1.state.history.length === 1, "(j) source 불일치 reject 는 상태·이력 변경 0");
+
+/* 프로토타입 안전: 내부 맵은 Object.create(null), constructor/toString 같은 키도 안전하게 기록 */
+const protoState = taskEvents.applyEvent(
+  taskEvents.createState(),
+  ev({ task_id: "constructor", source_message_id: "msg_proto", stage: "접수", updated_at: "2027-01-01T07:00:00.000Z", idempotency_key: "__proto__" })
+);
+check(protoState.action === "recorded", "constructor/__proto__ 같은 key 도 프로토타입 오염 없이 기록");
+check(Object.getPrototypeOf(protoState.state.tasks) === null, "tasks 맵은 Object.create(null)");
+check(Object.getPrototypeOf(protoState.state.seenKeys) === null, "seenKeys 맵은 Object.create(null)");
+check(Object.getPrototypeOf(protoState.state.meta.watermarks) === null, "watermarks 맵은 Object.create(null)");
+check(Object.prototype.hasOwnProperty.call(protoState.state.tasks, "constructor") && protoState.state.tasks.constructor.stage === "접수", "constructor 는 own property 로만 기록");
+check(({}).stage === undefined && Object.prototype.hasOwnProperty.call({}, "constructor") === false, "전역 Object.prototype 오염 없음");
+
+/* 명시 기록만 사용: 연결된 명시 이벤트가 없으면 null(UI 는 '진척 미보고'), 있으면 그 기록만 반환 */
+check(taskEvents.explicitProgressFor(batch.state, "msg_unrelated") === null, "명시 상태 기록이 없는 지시는 null(진척 미보고)");
+const linkedNo = taskEvents.explicitProgressFor(batch.state, "msg_source_1");
+check(linkedNo && linkedNo.length === 1 && linkedNo[0].stage === "진행", "명시 상태 기록이 있는 지시만 해당 작업 상태 반환(본문 추정 없음)");
+check(taskEvents.explicitProgressFor(taskEvents.createState(), "msg_source_1") === null, "이벤트가 하나도 없으면 null");
 
 console.log("");
 if (failures) {
