@@ -555,6 +555,7 @@
       PM.dashboard.reset();
       PM.agentChat.reset();
       if (PM.taskboard) PM.taskboard.reset();
+      if (PM.authEvents) PM.authEvents.reset();
     }
     toast("이 탭의 임시 기록을 지웠습니다. 서버 기록은 그대로입니다.");
   }
@@ -714,9 +715,11 @@
       PM.dashboard.onHide();
       PM.agentChat.onHide();
       if (PM.taskboard) PM.taskboard.onHide();
+      if (PM.authEvents) PM.authEvents.onHide();
       PM.dashboard.reset();
       PM.agentChat.reset();
       if (PM.taskboard) PM.taskboard.reset();
+      if (PM.authEvents) PM.authEvents.reset();
     }
     setPendingBadge(0);
     closeSettings();
@@ -793,12 +796,14 @@
         if (PM.taskboard) PM.taskboard.onHide();
       } else if (next === "board") {
         if (PM.taskboard) PM.taskboard.onShow();
+        if (PM.authEvents) PM.authEvents.onShow();
         PM.dashboard.onHide();
         PM.agentChat.onHide();
       } else {
         PM.dashboard.onShow();
         PM.agentChat.onHide();
         if (PM.taskboard) PM.taskboard.onHide();
+        if (PM.authEvents) PM.authEvents.onHide();
       }
     }
 
@@ -829,6 +834,7 @@
       PM.dashboard.init(ctx);
       PM.agentChat.init(ctx);
       if (PM.taskboard) PM.taskboard.init(ctx);
+      if (PM.authEvents) PM.authEvents.init(ctx);
       mountedViews = true;
     }
     startHealth();
@@ -859,6 +865,12 @@
     setPendingBadge: setPendingBadge,
     getRelayStatus: function () {
       return state.relay;
+    },
+    relayUrl: function () {
+      return state.settings.relayUrl;
+    },
+    sessionToken: function () {
+      return state.session && state.session.token ? state.session.token : "";
     },
     openSettings: openSettings
   };
@@ -905,6 +917,7 @@
       if (state.view === "agent") PM.agentChat.refresh();
       else if (state.view === "board") {
         if (PM.taskboard) PM.taskboard.refresh();
+        if (PM.authEvents) PM.authEvents.refresh({ auto: true });
       } else PM.dashboard.refresh();
     });
   }

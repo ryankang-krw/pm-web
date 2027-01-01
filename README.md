@@ -9,6 +9,7 @@
 - **비서실 탭** — 하단 "지시 대상"(✨ 메타 뮤즈 / 🥒 피클AI / 🌿 서브 피클 / 🤖 Codex / 🔵 닷)을 골라 지시를 보내고, 25초마다 답변을 확인합니다. 🛸 안티그래비티 · ♊ Gemini 는 선택지에 `미연결 · 수동 지원`(disabled)으로만 보이고 전송되지 않습니다.
 - **에이전트 채팅방 탭** — 릴레이 서버가 보관한 대화를 카카오톡 스타일로 28초마다 새로 불러옵니다. 화면에서 직접 메시지를 보낼 수도 있습니다.
 - **작업 현황판 탭(읽기 전용 · UX 2차)** — 기존 `GET /api/agent-chat/feed?limit=200` 응답만 사용합니다(탭 열 때 1회 · `새로고침` 1회 · 자동 폴링 없음). 첫 화면은 **한 작업 1카드**의 간결한 리스트(짧은 제목 1줄 말줄임 · 담당 AI · 상태 배지 · 경과/최근 갱신 KST · 주의/대기 긴 순 정렬)이고, 상단 핵심 수치(전체·완료·대기·주의·보류/미실행)는 작은 한 줄 요약이며 AI/상태 필터는 접힌 토글입니다. 카드를 누르면(터치/클릭/Enter/Space) 모바일 하단 시트·PC 우측 패널의 **작업 flow**가 열립니다 — 주 내용은 `assets/taskflow.js` 의 실제 업무 단계(계획 단계 순서·label·담당 + 명시 단계 이벤트의 상태/변경 KST/근거)이며, 운영 feed에 보고가 없으면 `계획/작업 단계 미보고`로 명시하고 추정·가짜 stage·임의 %를 표시하지 않습니다(`상태 이벤트 도식`은 placeholder). 단계 이벤트(`step_order` 숫자)는 `task.steps` 맵에 단계별로 따로 유지하고 task 전체 상태(`step_order` 없음)와 분리해, 단계 완료만으로 전체 작업 완료로 표시하지 않습니다(전체 작업 완료는 task-level 완료 이벤트 이후에만). 지시→읽음→답변 타임라인·원문·명시 ID 상호참조는 접힌 **보조 기록**으로 분리했습니다. 정확도 보완: AI `reply` 텍스트가 정확히 `[보류/미실행]` 접두사로 시작할 때만(앞 공백만 허용) 업무 상태 `보류/미실행` 주의 배지를 카드·상세에 표시하고 리스트 상단에 올리며 상단에 별도 카운트를 보여 줍니다(요청 원문 `message` 에만 접두사가 있거나 `reply` 에 없으면 판정하지 않음; 답변 완료 통계는 reply 존재 기준 그대로 유지, 일반 키워드·본문 중간·변형은 추정하지 않음; 명시 단계 이벤트가 있으면 배지·상단 held 카운트·정렬 모두 명시 상태가 우선). 실제 `reply` 있는 항목만 답변 완료 / `status=done` + `reply` 없음은 `종료 기록만 있음(답변 없음)` / 읽음·답변 대기 / 읽음 기록 없음·대기로 분류하고, 응답 완료율 분모는 답변 대상만이며 ACK는 별도 작은 배지입니다. feed 항목에 `taskflow` 투영(pm PR #7 계약 `pm-web/taskflow/1` — `plan`·`events`)이 있으면 `PM.taskflow.registerPlan` → 이벤트별 `PM.taskflow.recordStageEvent` 순서로 실제 reducer 상태를 재구성해 단계별 상태·KST·근거·도식을 채웁니다(새로고침 시 투영으로부터 재구성하며, 한 항목의 투영은 격리된 후보 상태에서 항목 단위로 먼저 전부 검증해(잘못된 plan/event · 비배열 steps/events · 다른 항목과의 source/task collision 이면) 그 항목 전체를 폐기(부분 적용 없음)해 `계획/작업 단계 미보고`로 남깁니다(정상 planless · noop · late plan 투영은 유지); 투영이 없거나 계약·`source_message_id` 불일치인 항목도 합성하지 않고 건너뜁니다. backend `4fa7f158` 실제 `_taskflow_projection` fixture(`tests/fixtures/taskflow-projection-4fa7f158.json`)로 단계·terminal 상태를 검증하며, 읽기 전용·서버 호출 없음). malformed feed 응답은 조회 오류로 표시하고 이전 성공 데이터를 보존하며(정확한 `[]` 만 0건), 경과·stale 은 UI 전용 시계로만 갱신합니다.
+- **권위 상태 이벤트 UI (작업 현황판 안 · 읽기 전용 · 격리 후보)** — pm `candidate/auth-cutover-rehearsal` `2dba447` 계약(`pm-web/authoritative-events/1`)의 4종 이벤트(`completed` 완료 / `blocked` 차단 / `approval_required` 승인 필요 / `due_overdue` 기한 초과)를 `assets/auth-events.js` 가 `GET /api/authoritative-events/events?subscriber_id=api:dashboard&limit=…[&cursor_token=…]` 로 읽어 작업 현황판 탭 안 패널에 표시합니다(작업 현황판을 열 때 1회 · `이벤트 새로고침`/`새로고침` 1회 · 자동 폴링 없음). 서버 발급 불변 `event_ref`(`evt_` 24hex 에서 파생된 `e_` 20hex)·`task_ref`(`t_` 20hex)를 안정 key 로 써서 같은 이벤트는 같은 DOM 노드를 재사용하고 서버 순서(seq 순)를 유지합니다. **최소 공개 projection 5키(`event_ref`·`task_ref`·`state`·`registered_at`·`link`)만 사용·표시**하며, `dashboard_internal` 응답에 내부 필드(`event_id`·`seq`·`task_id`·`source_message_id`·`reason_code`·`actor`·`deadline_at`·`idempotency_key` 등)가 섞여 와도 버리고, `telegram_summary` 토큰/역할 응답은 거부해 아무 데이터도 표시하지 않습니다. 누락·불일치·모르는 `state` 항목은 건별로 건너뛰어(skip) `미보고`로 표시하고 추정·합성하지 않습니다. `history_status` 로 **현재 상태(current_state — task 별 최신 이벤트)** 와 **보관 이력(retained_history — 보관된 이벤트 순서)** 을 구분하고, `display.banner`(예: `이력 정리됨(30일 경과)`)를 배너로 띄우며 `display.allow_completion_claim !== true` 면 완료 단정을 보류합니다(완료 이벤트 배지 `완료(단정 보류)`, 요약 `완료 단정 보류…`, 이력 신호가 없으면 보수적으로 단정 금지). cursor 페이지네이션은 `has_more` 일 때 `next_cursor` 로 이어 읽되 최대 `maxPages`(기본 10)에서 멈추고 같은 커서가 반복되면 정지합니다. **409 `cursor_gap`/`subscriber_off` 는 `구독 OFF` 표시 후 재조회·자동 backfill 없이 정지**(명시 `reset` 후에만 재개), **403 권한 오류는 상태·DOM 변경 없음**. 실제 HTTP(loopback `127.0.0.1` 합성 fixture 서버) + jsdom DOM e2e 는 `tests/auth-events.e2e.test.cjs`. 서버 쪽 실제 연결(`candidate/auth-cutover-integration`)은 아직 미검증이며 이 화면은 합성 fixture 기준입니다.
 
 ## 구성
 
@@ -19,6 +20,7 @@ assets/app.js         설정 · Google 로그인 · 세션 토큰 · 릴레이 A
 assets/dashboard.js   비서실: 지시 대상 선택, 전송, 25초 답변 폴링, ack
 assets/taskboard.js   작업 현황판 UX 2차: 기존 feed 1회 읽기(읽기 전용), feed item.taskflow 투영을 registerPlan/recordStageEvent 로 재구성, 간결 작업 리스트·접힌 필터·작업 flow 상세·접힌 보조 기록
 assets/taskflow.js    실제 업무 작업 단계(flow) 모델+뷰: 계획 단계·명시 단계 이벤트 연결·미보고 표기·상태 이벤트 도식 자리(네트워크/저장 없음)
+assets/auth-events.js 권위 4종 상태 이벤트 UI(계약 pm-web/authoritative-events/1): 5키 공개 투영만 사용·event_ref keyed 렌더·이력 배너·cursor 페이지네이션/OFF/403 경계(textContent 전용, 자동 폴링 없음)
 assets/taskevents.js  작업 상태 이벤트 순수 리듀서(front-only mock, DOM/네트워크 없음) — 단계 전이 시에만 기록 검증(선택 step_order)
 assets/agent-chat.js  에이전트 채팅방: 28초 피드 갱신, 직접 입력, 화면 정리, 서버 기록 삭제
 assets/chat.js        말풍선 · 날짜 구분선 · 시간/상태 표시 공용 렌더러
@@ -26,6 +28,7 @@ assets/webmcp.js      WebMCP 사이트 도구 read_feed(읽기) · post_reply(�
 assets/styles.css     스타일 (대시보드 + 카카오톡 스타일 채팅)
 tests/check.cjs       문법 · HTML 구조 · 비밀값/개인정보 스캔
 tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
+tests/auth-events.e2e.test.cjs  loopback(127.0.0.1) 실제 HTTP 서버 + jsdom DOM 으로 권위 상태 이벤트 UI e2e 검증(합성 fixture: tests/fixtures/authoritative-events-ui-synthetic.json)
 ```
 
 ## 릴레이 API 사용 부분
@@ -40,6 +43,7 @@ tests/ui.test.cjs     jsdom으로 실제 화면 동작 검증
 | 완료된 서버 기록 삭제 | `DELETE /api/agent-chat/feed?include_pending=false` (채팅방 `서버 기록 삭제`) | 세션 토큰 |
 | Codex 보고 게시 | `POST /api/agent-chat/post` `{ message, source: "chatgpt", meeting_id?, turn_index? }` (WebMCP `post_reply`) | 세션 토큰 |
 | Codex 대기 항목 답변 | `POST /api/muse-chat/reply` `{ id, reply }` (WebMCP `post_reply` · Codex 앞 항목만) | 세션 토큰 |
+| 권위 상태 이벤트(격리 후보 · 읽기 전용) | `GET /api/authoritative-events/events?subscriber_id=api:dashboard&limit=50[&cursor_token=…]` (작업 현황판 열 때/새로고침 1회) | 세션 토큰 |
 | 서버 상태 | `GET /health` (60초) | 없음 |
 
 ## WebMCP (ChatGPT 데스크톱 앱 내장 브라우저)

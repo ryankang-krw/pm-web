@@ -18,6 +18,7 @@ const SCRIPTS = [
   "assets/chat.js",
   "assets/taskevents.js",
   "assets/taskflow.js",
+  "assets/auth-events.js",
   "assets/dashboard.js",
   "assets/taskboard.js",
   "assets/agent-chat.js",
@@ -91,6 +92,9 @@ const REQUIRED_IDS = [
   "board-target-select", "board-filter-reset",
   "board-list", "board-empty", "board-filter-summary", "board-detail", "board-detail-title",
   "board-detail-body", "board-detail-close",
+  "auth-events-panel", "auth-events-title", "auth-events-status", "auth-events-refresh",
+  "auth-events-banner", "auth-events-off", "auth-events-summary", "auth-events-current",
+  "auth-events-history", "auth-events-skipped",
   "dash-date", "stat-relay", "stat-relay-foot", "stat-pending", "stat-replies", "stat-updated",
   "dash-feed", "dash-empty", "dash-refresh", "dash-composer", "target-select", "dash-input",
   "dash-send", "dash-count", "dash-hint", "dash-status", "banner-slot-app",
@@ -213,13 +217,13 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-17") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-17 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-18") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-18 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
-if (versions.length === 10) pass("로컬 스타일/스크립트 10곳 모두 ?v= 캐시 무효화 적용(신규 taskflow.js 포함)");
-else fail("로컬 스타일/스크립트 개수가 10곳이 아닙니다: " + versions.length);
+if (versions.length === 11) pass("로컬 스타일/스크립트 11곳 모두 ?v= 캐시 무효화 적용(신규 auth-events.js 포함)");
+else fail("로컬 스타일/스크립트 개수가 11곳이 아닙니다: " + versions.length);
 
 /* 상태 이벤트 모듈(순수 함수 · front-only mock): DOM/네트워크/모델 호출 없음 · 화이트리스트 stage */
 const taskEventsSource = fs.readFileSync(path.join(ROOT, "assets/taskevents.js"), "utf8");
@@ -386,6 +390,42 @@ if (
 } else {
   fail("taskboard.js 에 buildFlowStateFromFeed 항목 단위 atomic 검증이 없습니다");
 }
+/* 권위 4종 상태 이벤트 UI(계약 pm-web/authoritative-events/1) — 최소 5키 public projection 만 사용 */
+const authEventsSource = fs.readFileSync(path.join(ROOT, "assets/auth-events.js"), "utf8");
+if (
+  authEventsSource.indexOf('CONTRACT = "pm-web/authoritative-events/1"') !== -1 &&
+  authEventsSource.indexOf('var EVENT_KEYS = ["event_ref", "task_ref", "state", "registered_at", "link"]') !== -1 &&
+  authEventsSource.indexOf('completed: "완료"') !== -1 &&
+  authEventsSource.indexOf('blocked: "차단"') !== -1 &&
+  authEventsSource.indexOf('approval_required: "승인 필요"') !== -1 &&
+  authEventsSource.indexOf('due_overdue: "기한 초과"') !== -1 &&
+  authEventsSource.indexOf("allow_completion_claim") !== -1 &&
+  authEventsSource.indexOf("이력 정리됨(30일 경과)") !== -1 &&
+  authEventsSource.indexOf("cursor_gap") !== -1 &&
+  authEventsSource.indexOf("subscriber_off") !== -1 &&
+  authEventsSource.indexOf("telegram_summary") !== -1 &&
+  authEventsSource.indexOf("미보고") !== -1 &&
+  authEventsSource.indexOf("계획/작업 단계 미보고") !== -1
+) {
+  pass("auth-events.js: 권위 4종 이벤트(완료/차단/승인 필요/기한 초과) · 5키 public projection · 이력 배너 · cursor gap/403/telegram 경계 정의");
+} else {
+  fail("auth-events.js 의 권위 이벤트 계약 정의가 빠졌습니다");
+}
+if (
+  authEventsSource.indexOf("innerHTML") === -1 &&
+  authEventsSource.indexOf("outerHTML") === -1 &&
+  authEventsSource.indexOf("insertAdjacentHTML") === -1 &&
+  authEventsSource.indexOf("eval(") === -1 &&
+  authEventsSource.indexOf("setInterval") === -1 &&
+  !/fetch\(\s*["'`]https?:/.test(authEventsSource) &&
+  authEventsSource.indexOf("/api/muse-chat/") === -1 &&
+  authEventsSource.indexOf("/api/agent-chat/") === -1
+) {
+  pass("auth-events.js: innerHTML 미사용(textContent만) · 자동 폴링 없음 · 외부 절대 URL 직접 fetch 없음 · 기존 send/feed API 미사용");
+} else {
+  fail("auth-events.js 가 안전 렌더/읽기 전용 규칙을 벗어났습니다");
+}
+
 /* backend 4fa7f158 실제 _taskflow_projection fixture(로컬 TestClient 합성 데이터) 검증 자산 */
 const projectionFixturePath = path.join(ROOT, "tests/fixtures/taskflow-projection-4fa7f158.json");
 if (fs.existsSync(projectionFixturePath)) {

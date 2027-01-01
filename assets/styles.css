@@ -3213,3 +3213,134 @@ p {
     min-height: 48px;
   }
 }
+
+/* ---------------------------------------------------------------- 권위 상태 이벤트 UI (읽기 전용) */
+.board-auth-events {
+  margin: 14px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+}
+.board-auth-events .board-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.auth-events-status {
+  font-size: 12px;
+  color: #475569;
+}
+.auth-events-note {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.45;
+}
+.auth-events-banner,
+.auth-events-off {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.auth-events-banner {
+  border: 1px solid rgba(180, 83, 9, 0.28);
+  background: rgba(254, 243, 199, 0.75);
+  color: #92400e;
+}
+.auth-events-off {
+  border: 1px solid rgba(190, 18, 60, 0.28);
+  background: rgba(254, 226, 226, 0.8);
+  color: #9f1239;
+  font-weight: 600;
+}
+.auth-events-summary {
+  margin: 8px 0;
+  font-size: 13px;
+  color: #1e293b;
+}
+.auth-events-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.auth-events-column-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #334155;
+}
+.auth-events-list,
+.auth-events-skipped {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.auth-events-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 8px;
+  font-size: 12px;
+  background: #fff;
+}
+.auth-events-badge {
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  color: #0f172a;
+}
+.auth-events-item[data-event-state="completed"] .auth-events-badge {
+  background: rgba(22, 163, 74, 0.14);
+  color: #166534;
+}
+.auth-events-item[data-event-state="blocked"] .auth-events-badge {
+  background: rgba(220, 38, 38, 0.14);
+  color: #991b1b;
+}
+.auth-events-item[data-event-state="approval_required"] .auth-events-badge {
+  background: rgba(217, 119, 6, 0.16);
+  color: #92400e;
+}
+.auth-events-item[data-event-state="due_overdue"] .auth-events-badge {
+  background: rgba(124, 58, 237, 0.14);
+  color: #5b21b6;
+}
+.auth-events-task,
+.auth-events-time {
+  color: #475569;
+  word-break: break-all;
+}
+.auth-events-link {
+  margin-left: auto;
+  color: #2563eb;
+  font-size: 12px;
+}
+.auth-events-unreported,
+.auth-events-skipped-li,
+.auth-events-skipped-item,
+.auth-events-skipped-head {
+  font-size: 12px;
+  color: #64748b;
+}
+.auth-events-skipped {
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .auth-events-columns {
+    grid-template-columns: 1fr;
+  }
+  .board-auth-events {
+    padding: 12px;
+  }
+}

@@ -4,7 +4,7 @@
   "private": true,
   "description": "비서실 웹 대시보드 — 피클AI × 메타 뮤즈 (GitHub Pages 정적 사이트)",
   "scripts": {
-    "test": "node tests/check.cjs && node tests/ui.test.cjs"
+    "test": "node tests/check.cjs && node tests/ui.test.cjs && node tests/auth-events.e2e.test.cjs"
   },
   "devDependencies": {
     "jsdom": "^24.1.3"

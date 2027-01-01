@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20270101-17" />
+  <link rel="stylesheet" href="assets/styles.css?v=20270101-18" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -200,6 +200,29 @@
             <span id="board-state-text"></span>
           </div>
 
+          <section id="auth-events-panel" class="board-auth-events" aria-labelledby="auth-events-title" data-contract="pm-web/authoritative-events/1">
+            <header class="board-section-head">
+              <h2 id="auth-events-title" class="board-section-title">권위 상태 이벤트</h2>
+              <span id="auth-events-status" class="auth-events-status" role="status" aria-live="polite">아직 불러오지 않음</span>
+              <button type="button" id="auth-events-refresh" class="ghost-button">이벤트 새로고침</button>
+            </header>
+            <p class="auth-events-note">계약 pm-web/authoritative-events/1 · 공개 5키 투영(event_ref · task_ref · state · registered_at · link)만 표시 · 원문·추정·합성 없음</p>
+            <div id="auth-events-banner" class="auth-events-banner" role="status" hidden></div>
+            <div id="auth-events-off" class="auth-events-off" role="alert" hidden></div>
+            <p id="auth-events-summary" class="auth-events-summary">아직 불러오지 않음 — 계획/작업 단계 미보고</p>
+            <div class="auth-events-columns">
+              <section class="auth-events-column" aria-labelledby="auth-events-current-title">
+                <h3 id="auth-events-current-title" class="auth-events-column-title">현재 상태 (current_state)</h3>
+                <ul id="auth-events-current" class="auth-events-list"></ul>
+              </section>
+              <section class="auth-events-column" aria-labelledby="auth-events-history-title">
+                <h3 id="auth-events-history-title" class="auth-events-column-title">보관 이력 (retained_history)</h3>
+                <ul id="auth-events-history" class="auth-events-list"></ul>
+              </section>
+            </div>
+            <ul id="auth-events-skipped" class="auth-events-skipped" hidden></ul>
+          </section>
+
           <section class="board-overview" aria-label="핵심 수치 한 줄 요약">
             <p id="board-summary-line" class="board-summary-line">
               전체 <strong id="board-count-total">0</strong> ·
@@ -388,14 +411,15 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20270101-17"></script>
-  <script src="assets/chat.js?v=20270101-17"></script>
-  <script src="assets/taskevents.js?v=20270101-17"></script>
-  <script src="assets/taskflow.js?v=20270101-17"></script>
-  <script src="assets/dashboard.js?v=20270101-17"></script>
-  <script src="assets/taskboard.js?v=20270101-17"></script>
-  <script src="assets/agent-chat.js?v=20270101-17"></script>
-  <script src="assets/app.js?v=20270101-17"></script>
-  <script src="assets/webmcp.js?v=20270101-17"></script>
+  <script src="assets/config.js?v=20270101-18"></script>
+  <script src="assets/chat.js?v=20270101-18"></script>
+  <script src="assets/taskevents.js?v=20270101-18"></script>
+  <script src="assets/taskflow.js?v=20270101-18"></script>
+  <script src="assets/auth-events.js?v=20270101-18"></script>
+  <script src="assets/dashboard.js?v=20270101-18"></script>
+  <script src="assets/taskboard.js?v=20270101-18"></script>
+  <script src="assets/agent-chat.js?v=20270101-18"></script>
+  <script src="assets/app.js?v=20270101-18"></script>
+  <script src="assets/webmcp.js?v=20270101-18"></script>
 </body>
 </html>

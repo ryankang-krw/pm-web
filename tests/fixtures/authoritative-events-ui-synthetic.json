@@ -1,0 +1,165 @@
+{
+  "note": "합성 fixture — pm candidate/auth-cutover-rehearsal 2dba447 계약(pm-web/authoritative-events/1)의 최소 5키 공개 투영 모양만 사용. 실데이터·실토큰 아님. loopback(127.0.0.1) e2e 테스트 전용.",
+  "contract": "pm-web/authoritative-events/1",
+  "canonical_link": "https://ryankang-krw.github.io/pm-web/index.html",
+  "tokens": {
+    "dashboard": "synth_ui_dash_token",
+    "public": "synth_ui_pub_token",
+    "telegram": "synth_ui_tg_token"
+  },
+  "events": [
+    {
+      "event_ref": "e_11111111111111111111",
+      "task_ref": "t_aaaaaaaaaaaaaaaaaaaa",
+      "state": "approval_required",
+      "registered_at": "2027-01-01T15:00:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    {
+      "event_ref": "e_22222222222222222222",
+      "task_ref": "t_bbbbbbbbbbbbbbbbbbbb",
+      "state": "blocked",
+      "registered_at": "2027-01-01T15:05:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    {
+      "event_ref": "e_33333333333333333333",
+      "task_ref": "t_cccccccccccccccccccc",
+      "state": "completed",
+      "registered_at": "2027-01-01T15:10:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    {
+      "event_ref": "e_44444444444444444444",
+      "task_ref": "t_aaaaaaaaaaaaaaaaaaaa",
+      "state": "blocked",
+      "registered_at": "2027-01-01T15:15:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    {
+      "event_ref": "e_55555555555555555555",
+      "task_ref": "t_dddddddddddddddddddd",
+      "state": "due_overdue",
+      "registered_at": "2027-01-01T15:20:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    }
+  ],
+  "extra_event": {
+    "event_ref": "e_66666666666666666666",
+    "task_ref": "t_bbbbbbbbbbbbbbbbbbbb",
+    "state": "approval_required",
+    "registered_at": "2027-01-01T15:25:00.000Z",
+    "link": "https://ryankang-krw.github.io/pm-web/index.html"
+  },
+  "internal_extras": {
+    "event_id": "evt_0123456789abcdef01234567",
+    "seq": 1,
+    "task_id": "task_synthetic_internal_value",
+    "source_message_id": "msg_synthetic_internal_source",
+    "owner_scope": "scope_synthetic_internal_owner",
+    "actor_id": "actor_synthetic_internal_actor",
+    "actor_namespace": "namespace_synthetic_internal",
+    "occurred_at": "2027-01-01T14:59:59.000Z",
+    "reason_code": "dependency_waiting",
+    "approval_state": "required_synth_secret",
+    "waiting_on": "reviewer_synth_secret",
+    "deadline_at": "2027-01-01T15:30:00.000Z",
+    "payload_digest": "digest_synthetic_internal_payload",
+    "idempotency_key": "ik_synthetic_internal_idempotency"
+  },
+  "history_complete": {
+    "state": "complete",
+    "retained_events": 5,
+    "trimmed_events": 0,
+    "floor_seq": 1,
+    "highwater_seq": 5,
+    "last_cutoff": null,
+    "last_trim_at": null
+  },
+  "display_complete": {
+    "headline_mode": "normal",
+    "allow_completion_claim": true,
+    "allow_progress_claim": true,
+    "banner": null
+  },
+  "history_trimmed_all": {
+    "state": "trimmed_all",
+    "retained_events": 0,
+    "trimmed_events": 5,
+    "floor_seq": 6,
+    "highwater_seq": 5,
+    "last_cutoff": "2027-01-01T16:00:00.000Z",
+    "last_trim_at": "2027-01-01T16:00:00.000Z"
+  },
+  "display_trimmed_all": {
+    "headline_mode": "trimmed_all_history",
+    "allow_completion_claim": false,
+    "allow_progress_claim": false,
+    "banner": "이력 정리됨(30일 경과)"
+  },
+  "history_partial": {
+    "state": "partial",
+    "retained_events": 1,
+    "trimmed_events": 4,
+    "floor_seq": 5,
+    "highwater_seq": 5,
+    "last_cutoff": "2027-01-01T16:00:00.000Z",
+    "last_trim_at": "2027-01-01T16:00:00.000Z"
+  },
+  "display_partial": {
+    "headline_mode": "partial_history",
+    "allow_completion_claim": false,
+    "allow_progress_claim": false,
+    "banner": "부분 이력 · 최근 1건만 보관, 이전 4건 정리됨"
+  },
+  "gap_409": {
+    "ok": false,
+    "error": "cursor_gap",
+    "off": true,
+    "subscriber_id": "api:dashboard",
+    "cursor_seq": 0,
+    "floor_seq": 4,
+    "highwater_seq": 3,
+    "missed_undelivered_events": 3,
+    "undelivered_before_floor": true,
+    "last_cutoff": "2027-01-01T16:00:00.000Z",
+    "synthetic_backfill": false
+  },
+  "skip_items": [
+    {
+      "event_ref": "e_11111111111111111111",
+      "task_ref": "t_aaaaaaaaaaaaaaaaaaaa",
+      "state": "approval_required",
+      "registered_at": "2027-01-01T15:00:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    {
+      "event_ref": "e_77777777777777777777",
+      "task_ref": "t_aaaaaaaaaaaaaaaaaaaa",
+      "state": "secret_unknown_state",
+      "registered_at": "2027-01-01T15:00:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    {
+      "event_ref": "e_88888888888888888888",
+      "task_ref": "t_aaaaaaaaaaaaaaaaaaaa",
+      "state": "blocked",
+      "registered_at": "2027-01-01T15:00:00.000Z"
+    },
+    {
+      "event_ref": "e_bad_ref_secret_mismatch",
+      "task_ref": "t_aaaaaaaaaaaaaaaaaaaa",
+      "state": "blocked",
+      "registered_at": "2027-01-01T15:00:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    },
+    "not-a-card-secret-value",
+    {
+      "event_ref": "e_11111111111111111111",
+      "task_ref": "t_dddddddddddddddddddd",
+      "state": "completed",
+      "registered_at": "2027-01-01T15:00:00.000Z",
+      "link": "https://ryankang-krw.github.io/pm-web/index.html"
+    }
+  ]
+}

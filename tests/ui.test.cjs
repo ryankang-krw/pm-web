@@ -28,6 +28,7 @@ const SCRIPTS = [
   "assets/chat.js",
   "assets/taskevents.js",
   "assets/taskflow.js",
+  "assets/auth-events.js",
   "assets/dashboard.js",
   "assets/taskboard.js",
   "assets/agent-chat.js",
@@ -380,6 +381,35 @@ async function createEnv(config) {
           count: server.feed.length,
           generated_at: futureIso(0),
           items: server.feed
+        });
+      case "/api/authoritative-events/events":
+        return reply(200, {
+          ok: true,
+          subscriber_id: "api:dashboard",
+          role: "dashboard_internal",
+          items: [],
+          count: 0,
+          next_cursor: "cur_0-0.00000000000000000000000000000000",
+          has_more: false,
+          cursor_seq: 0,
+          floor_seq: 1,
+          highwater_seq: 0,
+          history_status: {
+            state: "complete",
+            retained_events: 0,
+            trimmed_events: 0,
+            floor_seq: 1,
+            highwater_seq: 0,
+            last_cutoff: null,
+            last_trim_at: null
+          },
+          display: {
+            headline_mode: "normal",
+            allow_completion_claim: true,
+            allow_progress_claim: true,
+            banner: null
+          },
+          source: "single_authoritative_record"
         });
       default:
         return reply(404, { ok: false, error: "not_found" });
