@@ -15,9 +15,12 @@
  *                         저장은 UTC ISO(canonical) · 표시는 KST(UTC+9)
  *   - reason            : 짧은 근거(선택, 최대 200자)
  *   - idempotency_key   : 중복 방지 키(선택, 최대 128자). 없으면 task_id|stage|updated_at 로 대체
+ *   - step_order        : 작업 계획 단계 번호(선택, 1 이상 정수). 있으면 그 계획 단계의 실제 상태·근거로만 쓰입니다.
+ *                         (계획 단계 정의는 assets/taskflow.js — 여기서는 명시 값 통과·기록만)
  *
  * 리듀서 규칙 (applyEvent — 입력 상태를 변형하지 않고 새 상태를 반환)
  *   (a) 같은 task_id + 같은 stage 반복 수신 → 이력/알림/기록 0 (noop-same-stage).
+ *       단, step_order 가 다르면 다른 계획 단계의 전이이므로 기록합니다(step_order 없는 기존 호출은 그대로 no-op).
  *       단, 별도 watermark meta(state.meta.watermarks[task_id] = 최대 관측 updated_at)만 전진시킵니다.
  *       예: 진행 10:00 수용 → 진행 10:10 no-op(watermark 10:10) → 검수 10:05 도착 시 더 오래된
  *       이벤트로 거부(noop-stale, 이력/알림 0).
@@ -162,6 +165,22 @@
       if (key.length > MAX_ID_LENGTH) errors.push("idempotency_key is too long");
     }
 
+    var rawStepOrder = raw.step_order;
+    var stepOrder = null;
+    if (rawStepOrder !== undefined && rawStepOrder !== null) {
+      if (
+        typeof rawStepOrder !== "number" ||
+        !isFinite(rawStepOrder) ||
+        Math.floor(rawStepOrder) !== rawStepOrder ||
+        rawStepOrder < 1 ||
+        rawStepOrder > 999
+      ) {
+        errors.push("step_order must be a positive integer (1-999)");
+      } else {
+        stepOrder = rawStepOrder;
+      }
+    }
+
     if (errors.length) return { ok: false, errors: errors };
     return {
       ok: true,
@@ -172,7 +191,15 @@
         updated_at: updatedAt,
         updated_kst: kstLabel(updatedAt),
         reason: reason,
-        idempotency_key: key || taskId + "|" + stage + "|" + updatedAt
+        step_order: stepOrder,
+        idempotency_key:
+          key ||
+          taskId +
+            "|" +
+            stage +
+            "|" +
+            (stepOrder === null ? "" : "step" + stepOrder + "|") +
+            updatedAt
       }
     };
   }
@@ -267,8 +294,11 @@
         ]);
       }
 
-      /* (a) 같은 task_id + 같은 stage 반복 → 이력/알림 0. watermark(최대 관측 시각)만 전진. */
-      if (existing.stage === ev.stage) {
+      /* (a) 같은 task_id + 같은 stage 반복 → 이력/알림 0. watermark(최대 관측 시각)만 전진.
+       *     단 step_order 가 다르면 다른 계획 단계의 전이이므로 기록합니다. */
+      var existingStep = existing.last_step_order === undefined ? null : existing.last_step_order;
+      var evStep = ev.step_order === undefined ? null : ev.step_order;
+      if (existing.stage === ev.stage && existingStep === evStep) {
         if (isFinite(nextMs) && (!isFinite(wmMs) || nextMs > wmMs)) {
           var advanced = copyMap(watermarksOf(base));
           advanced[ev.task_id] = ev.updated_at;
@@ -313,6 +343,7 @@
       updated_at: ev.updated_at,
       updated_kst: ev.updated_kst,
       reason: ev.reason,
+      step_order: ev.step_order === undefined ? null : ev.step_order,
       idempotency_key: key
     };
     var history = existing ? existing.history.concat([line]) : [line];
@@ -323,6 +354,7 @@
       reason: ev.reason,
       updated_at: ev.updated_at,
       updated_kst: ev.updated_kst,
+      last_step_order: ev.step_order === undefined ? null : ev.step_order,
       first_recorded_at: existing ? existing.first_recorded_at : ev.updated_at,
       history: history
     };
@@ -349,6 +381,7 @@
       updated_at: ev.updated_at,
       updated_kst: ev.updated_kst,
       reason: ev.reason,
+      step_order: ev.step_order === undefined ? null : ev.step_order,
       source_message_id: line.source_message_id
     };
     return {

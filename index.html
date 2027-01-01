@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20270101-13" />
+  <link rel="stylesheet" href="assets/styles.css?v=20270101-14" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -186,7 +186,7 @@
             <div class="board-head-text">
               <p class="eyebrow">읽기 전용 · 기존 feed 재사용 · 새 모델 호출 없음</p>
               <h1 class="dash-title">비서실 작업 현황판</h1>
-              <p class="dash-sub">누가 어떤 지시를 받아 어디까지 왔는지 — 서버 feed에 기록된 지시 · 읽음 · 답변만 표시합니다. 실제 작업 진행률(%)은 표시하지 않습니다.</p>
+              <p class="dash-sub">작업을 누르면 실제 작업 단계(flow)를 봅니다. 서버 feed에 기록된 지시·읽음·답변만 표시하고 작업 단계는 추정하지 않습니다.</p>
             </div>
             <div class="board-head-actions">
               <span id="board-updated" class="board-updated">—</span>
@@ -200,52 +200,46 @@
             <span id="board-state-text"></span>
           </div>
 
-          <section class="board-summary" aria-labelledby="board-summary-title">
-            <h2 id="board-summary-title" class="board-section-title">상태 요약</h2>
-            <div id="board-summary-tiles" class="board-summary-tiles">
-              <button type="button" class="board-tile" data-status-filter="all" aria-pressed="true">
-                <span class="board-tile-label">조회 전체</span>
-                <strong class="board-tile-value" id="board-count-total">0</strong>
-                <span class="board-tile-foot">조회 범위 N건</span>
-              </button>
-              <button type="button" class="board-tile" data-status-filter="done" aria-pressed="false">
-                <span class="board-tile-label">답변 완료</span>
-                <strong class="board-tile-value" id="board-count-done">0</strong>
-                <span class="board-tile-foot">서버에 답변(reply) 기록 있음</span>
-              </button>
-              <button type="button" class="board-tile" data-status-filter="done-no-reply" aria-pressed="false">
-                <span class="board-tile-label">종료 기록만 있음(답변 없음)</span>
-                <strong class="board-tile-value" id="board-count-done-no-reply">0</strong>
-                <span class="board-tile-foot">status=done · reply 없음 (feed-only)</span>
-              </button>
-              <button type="button" class="board-tile" data-status-filter="pending-read" aria-pressed="false">
-                <span class="board-tile-label">읽음 · 답변 대기</span>
-                <strong class="board-tile-value" id="board-count-pending-read">0</strong>
-                <span class="board-tile-foot">read_at 있음 · 답변 전</span>
-              </button>
-              <button type="button" class="board-tile" data-status-filter="pending-unread" aria-pressed="false">
-                <span class="board-tile-label">읽음 기록 없음 · 대기</span>
-                <strong class="board-tile-value" id="board-count-pending-unread">0</strong>
-                <span class="board-tile-foot">read_at 없음 · 답변 전</span>
-              </button>
-              <button type="button" class="board-tile" data-status-filter="acked" aria-pressed="false">
-                <span class="board-tile-label">ACK 확인</span>
-                <strong class="board-tile-value" id="board-count-acked">0</strong>
-                <span class="board-tile-foot">답변 완료 중 수신 확인(완료 추정 아님)</span>
-              </button>
-            </div>
+          <section class="board-overview" aria-label="핵심 수치 한 줄 요약">
+            <p id="board-summary-line" class="board-summary-line">
+              전체 <strong id="board-count-total">0</strong> ·
+              완료 <strong id="board-count-done">0</strong> ·
+              대기 <strong id="board-count-pending">0</strong> ·
+              주의 <strong id="board-count-attention">0</strong> ·
+              <span id="board-held-summary" class="board-held-summary">보류/미실행 <strong id="board-count-held">0</strong></span>
+            </p>
+            <p class="board-summary-more">
+              읽음·대기 <span id="board-count-pending-read">0</span> ·
+              읽음 기록 없음 <span id="board-count-pending-unread">0</span> ·
+              종료 기록만 <span id="board-count-done-no-reply">0</span> ·
+              ACK <span id="board-count-acked">0</span>
+            </p>
             <p class="board-rate">
-              <strong id="board-rate-label">응답 완료율(답변 대상 N건 중 M건, 조회 전체 K건)</strong>
+              <strong id="board-rate-label">응답 완료율(답변 대상 0건 중 0건, 조회 전체 0건)</strong>
               <span id="board-rate-value" class="board-rate-value">—</span>
-              <span id="board-rate-foot" class="board-rate-foot">답변 완료(reply 존재) ÷ 답변 대상(target 있는 지시) · 조회 전체 N건 별도 · 작업 진행률이 아닙니다</span>
+              <span id="board-rate-foot" class="board-rate-foot">답변 완료(reply 존재) ÷ 답변 대상(target 있는 지시) · 작업 진행률이 아닙니다</span>
             </p>
           </section>
 
-          <section class="board-cards-section" aria-labelledby="board-cards-title">
-            <header class="board-section-head">
-              <h2 id="board-cards-title" class="board-section-title">AI별 작업 현황</h2>
-              <div class="board-filter-row">
-                <label for="board-target-select" class="board-filter-label">AI 필터</label>
+          <section class="board-filter" aria-label="필터">
+            <button type="button" id="board-filter-toggle" class="board-filter-toggle ghost-button"
+                    aria-expanded="false" aria-controls="board-filter-panel">필터 · 전체 작업 · 전체 AI ▾</button>
+            <span id="board-filter-summary" class="board-filter-summary">전체 작업 · 전체 AI</span>
+            <div id="board-filter-panel" class="board-filter-panel" hidden>
+              <div class="board-filter-field">
+                <label for="board-status-select" class="board-filter-label">상태</label>
+                <select id="board-status-select" class="board-target-select">
+                  <option value="all">전체 작업</option>
+                  <option value="pending">대기 전체</option>
+                  <option value="pending-read">읽음 · 답변 대기</option>
+                  <option value="pending-unread">읽음 기록 없음 · 대기</option>
+                  <option value="done">답변 완료</option>
+                  <option value="done-no-reply">종료 기록만 있음(답변 없음)</option>
+                  <option value="acked">ACK 확인</option>
+                </select>
+              </div>
+              <div class="board-filter-field">
+                <label for="board-target-select" class="board-filter-label">AI</label>
                 <select id="board-target-select" class="board-target-select">
                   <option value="all">전체 AI</option>
                   <option value="muse">✨ 메타 뮤즈</option>
@@ -254,29 +248,25 @@
                   <option value="chatgpt">🤖 Codex</option>
                   <option value="dot">🔵 닷</option>
                 </select>
-                <button type="button" id="board-filter-reset" class="ghost-button" hidden>필터 초기화</button>
               </div>
-            </header>
-            <p class="board-sort-note">정렬: 주의 필요(읽음 기록 없음 · 오래 미처리 · 조회 오류) 먼저 → 대기 시간 긴 순. 카드를 누르면 그 AI만 필터링합니다.</p>
-            <div id="board-cards" class="board-cards"></div>
-            <p id="board-cards-empty" class="empty" hidden>표시할 AI 카드가 없습니다.</p>
+              <button type="button" id="board-filter-reset" class="ghost-button" hidden>필터 초기화</button>
+            </div>
           </section>
 
-          <section class="board-list-section" aria-labelledby="board-list-title">
+          <section class="board-tasks-section" aria-labelledby="board-list-title">
             <header class="board-section-head">
-              <h2 id="board-list-title" class="board-section-title">지시 목록</h2>
-              <span id="board-filter-summary" class="board-filter-summary">전체 지시 · 전체 AI</span>
+              <h2 id="board-list-title" class="board-section-title">작업 목록</h2>
+              <span class="board-sort-note">주의 필요 · 대기 긴 순 → 답변 완료</span>
             </header>
-            <p class="board-list-note">목록에는 짧은 내용만 표시합니다(민감 내용 최소화). 터치하면 원문 · 메시지 ID · 실제 타임라인을 봅니다.</p>
-            <div id="board-list" class="board-list" role="list"></div>
-            <p id="board-empty" class="empty" hidden>표시할 지시가 없습니다.</p>
+            <div id="board-list" class="task-list" role="list"></div>
+            <p id="board-empty" class="empty" hidden>표시할 작업이 없습니다.</p>
           </section>
         </div>
 
         <aside id="board-detail" class="board-detail" role="dialog" aria-modal="false" aria-labelledby="board-detail-title" hidden>
           <header class="board-detail-head">
-            <h2 id="board-detail-title" class="board-detail-title">지시 상세</h2>
-            <button type="button" id="board-detail-close" class="ghost-button" aria-label="상세 닫기">닫기 ✕</button>
+            <h2 id="board-detail-title" class="board-detail-title">작업 flow</h2>
+            <button type="button" id="board-detail-close" class="ghost-button" aria-label="작업 flow 닫기">닫기 ✕</button>
           </header>
           <div id="board-detail-body" class="board-detail-body"></div>
         </aside>
@@ -398,13 +388,14 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20270101-13"></script>
-  <script src="assets/chat.js?v=20270101-13"></script>
-  <script src="assets/taskevents.js?v=20270101-13"></script>
-  <script src="assets/dashboard.js?v=20270101-13"></script>
-  <script src="assets/taskboard.js?v=20270101-13"></script>
-  <script src="assets/agent-chat.js?v=20270101-13"></script>
-  <script src="assets/app.js?v=20270101-13"></script>
-  <script src="assets/webmcp.js?v=20270101-13"></script>
+  <script src="assets/config.js?v=20270101-14"></script>
+  <script src="assets/chat.js?v=20270101-14"></script>
+  <script src="assets/taskevents.js?v=20270101-14"></script>
+  <script src="assets/taskflow.js?v=20270101-14"></script>
+  <script src="assets/dashboard.js?v=20270101-14"></script>
+  <script src="assets/taskboard.js?v=20270101-14"></script>
+  <script src="assets/agent-chat.js?v=20270101-14"></script>
+  <script src="assets/app.js?v=20270101-14"></script>
+  <script src="assets/webmcp.js?v=20270101-14"></script>
 </body>
 </html>
