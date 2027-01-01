@@ -202,10 +202,63 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-6") {
-  pass("캐시 무효화 값이 7곳 모두 20270101-6 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-7") {
+  pass("캐시 무효화 값이 7곳 모두 20270101-7 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
+}
+
+/* 다중 수신 fan-out: 활성 5명 체크박스 + ALL 전체 선택 버튼 + 미연결 2명 disabled + 발송 전 대상/개수 요약 */
+const multiBoxes = Array.prototype.map.call(
+  doc.querySelectorAll('#multi-targets input[type="checkbox"]'),
+  function (box) {
+    const label = box.closest("label");
+    return {
+      id: box.id,
+      value: box.value,
+      disabled: box.disabled === true,
+      label: label ? label.textContent.trim() : ""
+    };
+  }
+);
+const activeMultiValues = multiBoxes.filter(function (b) { return !b.disabled; }).map(function (b) { return b.value; });
+const disabledMulti = multiBoxes.filter(function (b) { return b.disabled; });
+if (
+  JSON.stringify(activeMultiValues) === JSON.stringify(["muse", "pickle", "sryan", "chatgpt", "dot"]) &&
+  disabledMulti.length === 2 &&
+  disabledMulti.every(function (b) {
+    return (b.value === "antigravity" || b.value === "gemini") && b.label.indexOf("미연결 · 수동 지원") !== -1;
+  })
+) {
+  pass("다중 발송 대상 체크박스 7개(활성 5명 + 미연결 안티그래비티·Gemini disabled · '미연결 · 수동 지원')");
+} else {
+  fail("다중 발송 대상 체크박스가 잘못되었습니다: " + JSON.stringify(multiBoxes));
+}
+const multiAllButton = doc.getElementById("multi-all");
+const multiSummaryEl = doc.getElementById("multi-summary");
+if (
+  multiAllButton &&
+  multiAllButton.getAttribute("aria-pressed") === "false" &&
+  /\bALL\b/.test(multiAllButton.textContent) &&
+  multiSummaryEl &&
+  /발송 대상 0명/.test(multiSummaryEl.textContent) &&
+  doc.getElementById("multi-toggle") &&
+  doc.getElementById("multi-panel").hidden === true
+) {
+  pass("ALL 전체 선택 버튼과 전송 전 발송 대상/개수 요약 요소 확인(기본 단일 발송 모드)");
+} else {
+  fail("ALL 버튼 또는 발송 대상 요약이 없습니다");
+}
+if (
+  doc.getElementById("multi-result") &&
+  doc.getElementById("multi-result-summary") &&
+  doc.getElementById("multi-result-list") &&
+  doc.getElementById("multi-retry") &&
+  doc.getElementById("multi-retry").hidden === true
+) {
+  pass("다중 발송 결과(성공/실패) · '실패 대상만 재시도' 요소 확인");
+} else {
+  fail("다중 발송 결과/재시도 요소가 없습니다");
 }
 
 /* 뮤즈 인증 키(MUSE_API_KEY) 전용 배지: 서버 인증 뮤즈만 ✨ 뮤즈, 공용 키는 계속 공용 릴레이 */
@@ -415,6 +468,24 @@ if (
   pass("agent-chat.js: 최신 말풍선 자동 스크롤(80px 추종·강제 이동 플래그·rAF 보정) 정의");
 } else {
   fail("agent-chat.js 에 최신 말풍선 자동 스크롤 로직이 없습니다");
+}
+
+/* 다중 수신 · ALL fan-out: 대상별 독립 send + idempotency_key + 실패 대상만 재시도 + 가짜 source=all 금지 */
+if (
+  dashboardSource.indexOf('var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"]') !== -1 &&
+  dashboardSource.indexOf("function sendMulti") !== -1 &&
+  dashboardSource.indexOf("function retryFailed") !== -1 &&
+  dashboardSource.indexOf("function toggleMultiAll") !== -1 &&
+  dashboardSource.indexOf("source: chosen.source") !== -1 &&
+  dashboardSource.indexOf("idemKey: batchId + \"-\" + key") !== -1 &&
+  dashboardSource.indexOf("ctx.api.send(batch.text, item.source, undefined, undefined, item.idemKey)") !== -1 &&
+  !/source:\s*["']all["']/.test(dashboardSource) &&
+  /function retryFailed\(\)[\s\S]*?return it\.status === "failed";[\s\S]*?runBatchItems\(multiBatch, failedItems\)/.test(dashboardSource) &&
+  appSource.indexOf("payload.idempotency_key = dedupe") !== -1
+) {
+  pass("dashboard.js/app.js: 다중 수신 대상별 독립 fan-out + 대상별 idempotency_key + 실패 대상만 재시도(가짜 source=all 없음)");
+} else {
+  fail("다중 수신 fan-out/재시도/idempotency 규칙이 없습니다");
 }
 
 console.log("");

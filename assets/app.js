@@ -247,7 +247,7 @@
     authGoogle: function (idToken) {
       return apiFetch("/api/auth/google", { method: "POST", auth: false, body: { id_token: idToken } });
     },
-    send: function (message, source, meetingTurns, participants) {
+    send: function (message, source, meetingTurns, participants, idempotencyKey) {
       var payload = { message: message, source: source };
       var turns = Number(meetingTurns || 0);
       if (isFinite(turns) && turns > 1) {
@@ -256,6 +256,10 @@
           payload.meeting_participants = participants;
         }
       }
+      /* 릴레이 서버(pm)는 sender+send 범위로 네임스페이스된 idempotency_key 를 지원합니다.
+       * 같은 키로 다시 보내면 새 큐 항목을 만들지 않고 기존 항목(id)을 duplicate=true 로 돌려줍니다. */
+      var dedupe = typeof idempotencyKey === "string" ? idempotencyKey.trim().slice(0, 128) : "";
+      if (dedupe) payload.idempotency_key = dedupe;
       return apiFetch("/api/muse-chat/send", { method: "POST", body: payload });
     },
     replies: function () {
