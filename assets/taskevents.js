@@ -6,25 +6,38 @@
  *  - 이 파일은 화면을 그리지 않고, 서버 호출·모델 호출·저장을 하지 않습니다(메모리 상태만 반환).
  *  - 실제 운영 backend/Render/키/권한/기존 기록은 이 PR에서 변경하지 않습니다.
  *
- * 이벤트 스키마 (validateEvent)
+ * 이벤트 스키마 (validateEvent — 엄격 검증)
  *   { task_id, stage, source_message_id, updated_at, reason?, idempotency_key? }
- *   - task_id           : 명시적 작업 ID (비어 있지 않은 문자열, 최대 128자)
+ *   - task_id           : string 필수(숫자·객체 등 타입 강제 변환 금지). 형식 ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$
  *   - stage             : 화이트리스트 중 하나 — STAGES = 접수 | 계획 | 진행 | 검수 | 보류 | 완료 | 실패
- *   - source_message_id : 원래 지시 메시지 ID (예: msg_..., 비어 있지 않은 문자열)
- *   - updated_at        : 갱신 시각(ISO 8601). 저장은 UTC ISO(canonical) · 표시는 KST(UTC+9)
+ *   - source_message_id : string 필수. 메시지 ID 형식 ^msg_[A-Za-z0-9_-]{1,124}$ (최대 128자)
+ *   - updated_at        : ISO 8601 + 타임존 필수(Z 또는 ±HH:MM). 타임존 없는 문자열은 거부.
+ *                         저장은 UTC ISO(canonical) · 표시는 KST(UTC+9)
  *   - reason            : 짧은 근거(선택, 최대 200자)
  *   - idempotency_key   : 중복 방지 키(선택, 최대 128자). 없으면 task_id|stage|updated_at 로 대체
  *
  * 리듀서 규칙 (applyEvent — 입력 상태를 변형하지 않고 새 상태를 반환)
- *   (a) 같은 task_id + 같은 stage 반복 수신 → 저장/알림 0 (noop-same-stage, 상태 객체 동일)
- *   (b) 이미 처리한 idempotency_key(또는 파생 키) 재수신 → 무시 (noop-duplicate, 저장 0)
- *   (c) 순서 역전: 이미 기록된 updated_at 보다 같거나 이전 시각의 다른 stage 이벤트 → 무시 (noop-stale, 이력에도 남기지 않음)
+ *   (a) 같은 task_id + 같은 stage 반복 수신 → 이력/알림/기록 0 (noop-same-stage).
+ *       단, 별도 watermark meta(state.meta.watermarks[task_id] = 최대 관측 updated_at)만 전진시킵니다.
+ *       예: 진행 10:00 수용 → 진행 10:10 no-op(watermark 10:10) → 검수 10:05 도착 시 더 오래된
+ *       이벤트로 거부(noop-stale, 이력/알림 0).
+ *   (b) 이미 기록된(recorded) 이벤트의 idempotency_key 와 같은 key 가 오면 내용(task_id/stage/시각)이
+ *       달라도 무시합니다(noop-duplicate, 저장·watermark 변경 0).
+ *       중복 판정은 "기록된 이벤트의 key 집합" 기준입니다. no-op 또는 rejected 로 끝난 이벤트의 key 는
+ *       집합에 넣지 않으므로, 같은 key 라도 기록된 적이 없으면 이후 조건에서 다시 평가됩니다.
+ *   (c) 순서 역전: watermark(최대 관측 updated_at) 와 같거나 이전 시각의 다른 stage 이벤트 →
+ *       무시(noop-stale, 이력에도 남기지 않음)
  *   (d) 재시도 허용: 실패 → 진행/계획/접수/검수 등 다른 stage 는 정상 전이로 기록
  *   (e) 보류 → 진행 등 복귀 전이 허용
  *   (f) 서로 다른 task_id 는 완전히 독립(한 작업의 이벤트가 다른 작업 상태를 바꾸지 않음)
- *   (g) stage 가 실제로 바뀐 전이에서만 이력 1줄 + 알림 1건 기록
+ *   (g) stage 가 실제로 바뀐 전이에서만 이력 1줄 + 알림 1건 기록(recorded)
  *   (h) 완료는 종료 상태 — 완료 이후의 다른 stage 이벤트는 기록하지 않음(noop-terminal)
- *   (i) 허용 외 stage·필수 필드 누락·잘못된 시각은 거부(rejected, 상태 변경 없음)
+ *   (i) 허용 외 stage·필수 필드 누락·형식 오류·타임존 없는 시각은 거부(rejected, 상태 변경 없음)
+ *   (j) 기존 task 에 다른 source_message_id 가 오면 rejected(명시적 연관 왜곡 방지, 상태 변경 없음)
+ *
+ * 프로토타입 오염 안전
+ *  - tasks / seenKeys / meta.watermarks 는 모두 Object.create(null) 맵으로만 만들고
+ *    모든 조회는 Object.prototype.hasOwnProperty.call 로 합니다. "__proto__" 같은 키는 ID 형식에서도 거부됩니다.
  *
  * 명시 기록만 사용
  *  - 이 모듈은 지시/회신 본문(text)에서 stage 를 추정하지 않습니다.
@@ -39,12 +52,34 @@
   var MAX_REASON_LENGTH = 200;
   var KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
+  /* 엄격한 ID 형식: task_id 는 영숫자로 시작, 영숫자/._:- 만 허용(공백·__proto__ 등 거부) */
+  var TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+  /* 지시 메시지 ID 형식: msg_ + 영숫자/_/- (최대 128자) */
+  var MESSAGE_ID_PATTERN = /^msg_[A-Za-z0-9_-]{1,124}$/;
+  /* ISO 8601 시각 + 타임존(Z 또는 ±HH:MM) 필수 */
+  var TIMESTAMP_PATTERN =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+
   function isNonEmptyString(value) {
     return typeof value === "string" && value.trim().length > 0;
   }
 
-  function normalizeId(value) {
-    return String(value == null ? "" : value).trim();
+  function hasOwn(map, key) {
+    return !!map && Object.prototype.hasOwnProperty.call(map, key);
+  }
+
+  function createMap() {
+    return Object.create(null);
+  }
+
+  function copyMap(map) {
+    var next = createMap();
+    if (map) {
+      Object.keys(map).forEach(function (key) {
+        next[key] = map[key];
+      });
+    }
+    return next;
   }
 
   function pad(value) {
@@ -72,33 +107,44 @@
     );
   }
 
-  /* UTC ISO 정규화. 파싱 불가·비문자열은 null. */
+  /* UTC ISO 정규화. 타임존이 포함된 ISO 8601 문자열만 허용, 그 외는 null. */
   function canonicalUtc(value) {
-    if (typeof value !== "string" || !value.trim()) return null;
-    var ms = Date.parse(value.trim());
+    if (typeof value !== "string") return null;
+    if (!TIMESTAMP_PATTERN.test(value)) return null;
+    var ms = Date.parse(value);
     if (!isFinite(ms)) return null;
     return new Date(ms).toISOString();
   }
 
   function validateEvent(raw) {
     var errors = [];
-    if (!raw || typeof raw !== "object") {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       return { ok: false, errors: ["event must be an object"] };
     }
-    var taskId = normalizeId(raw.task_id);
-    if (!taskId) errors.push("task_id is required");
-    else if (taskId.length > MAX_ID_LENGTH) errors.push("task_id is too long");
 
-    var stage = typeof raw.stage === "string" ? raw.stage.trim() : "";
-    if (!stage) errors.push("stage is required");
+    var taskId = raw.task_id;
+    if (typeof taskId !== "string") errors.push("task_id must be a string");
+    else if (taskId.length > MAX_ID_LENGTH) errors.push("task_id is too long");
+    else if (!TASK_ID_PATTERN.test(taskId)) errors.push("task_id has invalid format");
+
+    var stage = typeof raw.stage === "string" ? raw.stage : "";
+    if (!stage.trim()) errors.push("stage is required");
+    else if (stage !== stage.trim()) errors.push("stage has leading/trailing whitespace");
     else if (STAGES.indexOf(stage) === -1) errors.push("stage is not allowed: " + stage);
 
-    var sourceMessageId = normalizeId(raw.source_message_id);
-    if (!sourceMessageId) errors.push("source_message_id is required");
-    else if (sourceMessageId.length > MAX_ID_LENGTH) errors.push("source_message_id is too long");
+    var sourceMessageId = raw.source_message_id;
+    if (typeof sourceMessageId !== "string") {
+      errors.push("source_message_id must be a string");
+    } else if (sourceMessageId.length > MAX_ID_LENGTH) {
+      errors.push("source_message_id is too long");
+    } else if (!MESSAGE_ID_PATTERN.test(sourceMessageId)) {
+      errors.push("source_message_id has invalid format (must be msg_...)");
+    }
 
     var updatedAt = canonicalUtc(raw.updated_at);
-    if (!updatedAt) errors.push("updated_at must be a valid ISO 8601 datetime");
+    if (!updatedAt) {
+      errors.push("updated_at must be ISO 8601 with timezone (Z or ±HH:MM)");
+    }
 
     var reason = raw.reason === undefined || raw.reason === null ? "" : raw.reason;
     if (typeof reason !== "string") errors.push("reason must be a string");
@@ -132,7 +178,29 @@
   }
 
   function createState() {
-    return { tasks: {}, seenKeys: {}, appliedCount: 0, notifiedCount: 0, history: [] };
+    return {
+      /* 프로토타입 없는 맵(__proto__ 등 오염 안전) */
+      tasks: createMap(),
+      seenKeys: createMap(),
+      meta: { watermarks: createMap() },
+      appliedCount: 0,
+      notifiedCount: 0,
+      history: []
+    };
+  }
+
+  function watermarksOf(state) {
+    if (!state || !state.meta || !state.meta.watermarks) return createMap();
+    return state.meta.watermarks;
+  }
+
+  /* task 별 최대 관측 updated_at(watermark). 없으면 null. */
+  function watermarkFor(state, taskId) {
+    if (!state || typeof taskId !== "string") return null;
+    var watermarks = watermarksOf(state);
+    if (!hasOwn(watermarks, taskId)) return null;
+    var value = watermarks[taskId];
+    return typeof value === "string" ? value : null;
   }
 
   function noopResult(state, action, checked, extra) {
@@ -153,46 +221,81 @@
     return out;
   }
 
+  function rejectedResult(state, errors) {
+    return {
+      ok: false,
+      applied: false,
+      action: "rejected",
+      errors: errors,
+      state: state,
+      historyLine: null,
+      notification: null
+    };
+  }
+
   /* 이벤트 1건 적용 — 순수 함수. state 는 절대 변형하지 않습니다. */
   function applyEvent(state, rawEvent) {
     var base = state && state.tasks ? state : createState();
     var checked = validateEvent(rawEvent);
     if (!checked.ok) {
-      return {
-        ok: false,
-        applied: false,
-        action: "rejected",
-        errors: checked.errors,
-        state: base,
-        historyLine: null,
-        notification: null
-      };
+      return rejectedResult(base, checked.errors);
     }
     var ev = checked.event;
     var key = ev.idempotency_key;
+    var nextMs = Date.parse(ev.updated_at);
 
-    /* (b) 같은 idempotency_key 중복 → 무시 */
-    if (Object.prototype.hasOwnProperty.call(base.seenKeys, key)) {
-      return noopResult(base, "noop-duplicate", checked, { duplicateOf: base.seenKeys[key] });
+    /* (b) 이미 기록된 idempotency_key 와 같은 key → 내용이 달라도 무시(상태 변경 0) */
+    var seenKeys = base.seenKeys || createMap();
+    if (hasOwn(seenKeys, key)) {
+      return noopResult(base, "noop-duplicate", checked, { duplicateOf: seenKeys[key] });
     }
 
-    var existing = Object.prototype.hasOwnProperty.call(base.tasks, ev.task_id)
-      ? base.tasks[ev.task_id]
-      : null;
+    var tasks = base.tasks || createMap();
+    var existing = hasOwn(tasks, ev.task_id) ? tasks[ev.task_id] : null;
+    var previousWatermark = watermarkFor(base, ev.task_id);
+    var wmMs = previousWatermark
+      ? Date.parse(previousWatermark)
+      : existing
+        ? Date.parse(existing.updated_at)
+        : NaN;
 
     if (existing) {
-      /* (a) 같은 task_id + 같은 stage 반복 → 저장/알림 0 */
-      if (existing.stage === ev.stage) {
-        return noopResult(base, "noop-same-stage", checked);
+      /* (j) 기존 task 에 다른 source_message_id → 명시적 연관 왜곡 방지: reject(상태 변경 0) */
+      if (existing.source_message_id !== ev.source_message_id) {
+        return rejectedResult(base, [
+          "source_message_id does not match existing task " + ev.task_id
+        ]);
       }
+
+      /* (a) 같은 task_id + 같은 stage 반복 → 이력/알림 0. watermark(최대 관측 시각)만 전진. */
+      if (existing.stage === ev.stage) {
+        if (isFinite(nextMs) && (!isFinite(wmMs) || nextMs > wmMs)) {
+          var advanced = copyMap(watermarksOf(base));
+          advanced[ev.task_id] = ev.updated_at;
+          var watermarkState = {
+            tasks: base.tasks,
+            seenKeys: base.seenKeys,
+            meta: { watermarks: advanced },
+            appliedCount: base.appliedCount,
+            notifiedCount: base.notifiedCount,
+            history: base.history
+          };
+          return noopResult(watermarkState, "noop-same-stage", checked, {
+            watermark: ev.updated_at
+          });
+        }
+        return noopResult(base, "noop-same-stage", checked, {
+          watermark: previousWatermark || existing.updated_at
+        });
+      }
+
       /* (h) 완료(종료 상태) 이후 다른 stage → 무시 */
       if (TERMINAL_STAGES[existing.stage] === true) {
         return noopResult(base, "noop-terminal", checked);
       }
-      /* (c) 순서 역전: 이미 더 최신(또는 같은) 시각의 기록이 있으면 이력 없이 무시 */
-      var prevMs = Date.parse(existing.updated_at);
-      var nextMs = Date.parse(ev.updated_at);
-      if (isFinite(prevMs) && nextMs <= prevMs) {
+
+      /* (c) 순서 역전: watermark(최대 관측 시각)와 같거나 이전이면 이력 없이 무시 */
+      if (isFinite(wmMs) && nextMs <= wmMs) {
         return noopResult(base, "noop-stale", checked);
       }
     }
@@ -223,19 +326,18 @@
       first_recorded_at: existing ? existing.first_recorded_at : ev.updated_at,
       history: history
     };
-    var nextTasks = {};
-    Object.keys(base.tasks).forEach(function (taskId) {
-      nextTasks[taskId] = base.tasks[taskId];
-    });
+    var nextTasks = copyMap(tasks);
     nextTasks[ev.task_id] = task;
-    var nextSeen = {};
-    Object.keys(base.seenKeys).forEach(function (seenKey) {
-      nextSeen[seenKey] = base.seenKeys[seenKey];
-    });
+    var nextSeen = copyMap(seenKeys);
     nextSeen[key] = ev.task_id;
+    var nextWatermarks = copyMap(watermarksOf(base));
+    if (!isFinite(wmMs) || nextMs > wmMs) {
+      nextWatermarks[ev.task_id] = ev.updated_at;
+    }
     var nextState = {
       tasks: nextTasks,
       seenKeys: nextSeen,
+      meta: { watermarks: nextWatermarks },
       appliedCount: base.appliedCount + 1,
       notifiedCount: base.notifiedCount + 1,
       history: base.history.concat([line])
@@ -278,7 +380,7 @@
    */
   function explicitProgressFor(state, sourceMessageId) {
     if (!state || !state.tasks || !isNonEmptyString(sourceMessageId)) return null;
-    var wanted = normalizeId(sourceMessageId);
+    var wanted = sourceMessageId.trim();
     var matches = [];
     Object.keys(state.tasks).forEach(function (taskId) {
       var task = state.tasks[taskId];
@@ -309,6 +411,7 @@
     applyEvent: applyEvent,
     applyBatch: applyBatch,
     explicitProgressFor: explicitProgressFor,
+    watermarkFor: watermarkFor,
     kstLabel: kstLabel,
     canonicalUtc: canonicalUtc
   };

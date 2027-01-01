@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20270101-12" />
+  <link rel="stylesheet" href="assets/styles.css?v=20270101-13" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -213,6 +213,11 @@
                 <strong class="board-tile-value" id="board-count-done">0</strong>
                 <span class="board-tile-foot">서버에 답변(reply) 기록 있음</span>
               </button>
+              <button type="button" class="board-tile" data-status-filter="done-no-reply" aria-pressed="false">
+                <span class="board-tile-label">종료 기록만 있음(답변 없음)</span>
+                <strong class="board-tile-value" id="board-count-done-no-reply">0</strong>
+                <span class="board-tile-foot">status=done · reply 없음 (feed-only)</span>
+              </button>
               <button type="button" class="board-tile" data-status-filter="pending-read" aria-pressed="false">
                 <span class="board-tile-label">읽음 · 답변 대기</span>
                 <strong class="board-tile-value" id="board-count-pending-read">0</strong>
@@ -230,9 +235,9 @@
               </button>
             </div>
             <p class="board-rate">
-              <strong id="board-rate-label">응답 완료율(조회 범위)</strong>
+              <strong id="board-rate-label">응답 완료율(답변 대상 N건 중 M건, 조회 전체 K건)</strong>
               <span id="board-rate-value" class="board-rate-value">—</span>
-              <span id="board-rate-foot" class="board-rate-foot">답변 완료 ÷ 조회 N건 · 작업 진행률이 아닙니다</span>
+              <span id="board-rate-foot" class="board-rate-foot">답변 완료(reply 존재) ÷ 답변 대상(target 있는 지시) · 조회 전체 N건 별도 · 작업 진행률이 아닙니다</span>
             </p>
           </section>
 
@@ -393,13 +398,13 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20270101-12"></script>
-  <script src="assets/chat.js?v=20270101-12"></script>
-  <script src="assets/taskevents.js?v=20270101-12"></script>
-  <script src="assets/dashboard.js?v=20270101-12"></script>
-  <script src="assets/taskboard.js?v=20270101-12"></script>
-  <script src="assets/agent-chat.js?v=20270101-12"></script>
-  <script src="assets/app.js?v=20270101-12"></script>
-  <script src="assets/webmcp.js?v=20270101-12"></script>
+  <script src="assets/config.js?v=20270101-13"></script>
+  <script src="assets/chat.js?v=20270101-13"></script>
+  <script src="assets/taskevents.js?v=20270101-13"></script>
+  <script src="assets/dashboard.js?v=20270101-13"></script>
+  <script src="assets/taskboard.js?v=20270101-13"></script>
+  <script src="assets/agent-chat.js?v=20270101-13"></script>
+  <script src="assets/app.js?v=20270101-13"></script>
+  <script src="assets/webmcp.js?v=20270101-13"></script>
 </body>
 </html>

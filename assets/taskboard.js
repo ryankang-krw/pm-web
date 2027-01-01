@@ -3,12 +3,20 @@
  *
  * - 데이터: GET /api/agent-chat/feed?limit=200 한 번의 읽기 응답만 사용합니다.
  *   · 탭을 열 때(onShow) 한 번, '새로고침' 버튼을 누를 때 한 번만 다시 읽습니다.
- *   · 자동 폴링(타이머) 없음 · 새 API 없음 · 서버/Render/키/기록 변경 없음 · 모델 호출 없음.
+ *   · 자동 데이터 폴링 없음(경과·stale 표시용 UI 전용 시계만) · 새 API 없음 · 서버/Render/키/기록 변경 없음 · 모델 호출 없음.
  * - 표시 원칙 (서버 feed에 실제로 기록된 필드만 사용)
+ *   · '답변 완료'는 실제 reply(공백 아닌 문자열)가 있는 항목만입니다.
+ *   · status=done 이지만 reply 가 없는 항목(feed-only /agent-chat/post 사례, acked=true·target=null 포함)은
+ *     '종료 기록만 있음(답변 없음)'으로 별도 분류하며 '답변 완료'로 세지 않습니다.
  *   · 답변 전(pending) 항목은 read_at 유무로만 '읽음 · 답변 대기' / '읽음 기록 없음 · 대기'로 나눕니다.
- *   · reply/status=done 항목은 '답변 완료'. ACK(acked)는 별도 작은 배지이며 완료 추정에 쓰지 않습니다.
+ *   · ACK(acked)는 별도 작은 배지이며 완료 추정에 쓰지 않습니다.
  *   · 실제 작업 진행률(%)·완료 추정·단계 추정은 하지 않습니다. 중간 단계는 '진척 미보고'로 명시합니다.
- *   · 완료 비율은 '응답 완료율(조회 범위)' = 답변 완료 ÷ 조회 N건 이며 작업 진행률이 아닙니다.
+ *   · 응답 완료율의 분모는 명확한 답변 대상(target 이 있는 지시)만이며, 조회 전체 건수는 별도 표기합니다.
+ *   · malformed feed 응답(items 없음/비배열/잘못된 행)은 0건이 아니라 조회 오류로 표시하고 이전 성공 데이터를 보존합니다.
+ *     정확히 빈 배열 [] 인 성공 응답만 0건으로 표시합니다.
+ *   · stale/경과 표시는 네트워크 호출 없는 UI 전용 시계(30초)로 갱신하며, 탭이 숨겨지면 정지하고
+ *     다시 보일 때 즉시 1회 갱신 후 재개합니다(빈 데이터에서도 stale 표기).
+ *   · 완료 비율은 '응답 완료율(답변 대상 N건 중 M건, 조회 전체 K건)'이며 작업 진행률이 아닙니다.
  *   · AI 카드는 서버 target 기준(활성 5명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 + 데이터에 있는 기타 대상).
  *   · 공용 키(api_key/bridge) 발신은 chat.js 규칙대로 '공용 릴레이'로 표시합니다(개별 발신자 단정 금지).
  *   · 상세는 '작업 계획'(지시 원문)과 '실제 진행'(지시 → 읽음 → 답변 타임라인)을 구분해 표시합니다.
@@ -24,6 +32,7 @@
   var FEED_LIMIT = 200;
   var ATTENTION_MS = 30 * 60 * 1000;
   var STALE_DEFAULT_MS = 2 * 60 * 1000;
+  var CLOCK_DEFAULT_MS = 30 * 1000;
   var EXCERPT_MAX = 48;
 
   var ACTIVE_TARGETS = [
@@ -40,10 +49,11 @@
     "__none__": { icon: "❔", label: "대상 미기록" }
   };
 
-  var STATUS_FILTERS = ["all", "done", "pending-read", "pending-unread", "acked"];
+  var STATUS_FILTERS = ["all", "done", "done-no-reply", "pending-read", "pending-unread", "acked"];
   var STATUS_FILTER_LABELS = {
     all: "전체 지시",
     done: "답변 완료",
+    "done-no-reply": "종료 기록만 있음(답변 없음)",
     "pending-read": "읽음 · 답변 대기",
     "pending-unread": "읽음 기록 없음 · 대기",
     acked: "ACK 확인"
@@ -65,8 +75,67 @@
   var selectedId = null;
   var requestSeq = 0;
 
+  /* UI 전용 시계 — 네트워크·AI 호출 없이 경과/stale 표시만 다시 그립니다. 테스트에서 소스 주입 가능. */
+  var shown = false;
+  var clockRunning = false;
+  var clockTimerId = null;
+  var visibilityListenerAttached = false;
+  var clockSource = {
+    now: function () { return Date.now(); },
+    setInterval: function (fn, ms) { return window.setInterval(fn, ms); },
+    clearInterval: function (id) { return window.clearInterval(id); }
+  };
+
   function nowMs() {
-    return Date.now();
+    return clockSource.now();
+  }
+
+  function pageHidden() {
+    return typeof document !== "undefined" && document.hidden === true;
+  }
+
+  function clockIntervalMs() {
+    var value = Number(board.CLOCK_MS);
+    return isFinite(value) && value > 0 ? value : CLOCK_DEFAULT_MS;
+  }
+
+  function stopClock() {
+    if (clockTimerId !== null) {
+      clockSource.clearInterval(clockTimerId);
+      clockTimerId = null;
+    }
+    clockRunning = false;
+  }
+
+  function tickClock() {
+    if (!mounted) return;
+    renderUpdated();
+    renderScope();
+    renderState();
+  }
+
+  function startClock() {
+    if (!mounted || !shown || pageHidden()) return;
+    if (clockRunning) return;
+    clockRunning = true;
+    clockTimerId = clockSource.setInterval(function () {
+      if (!mounted || !shown || pageHidden()) {
+        stopClock();
+        return;
+      }
+      tickClock();
+    }, clockIntervalMs());
+  }
+
+  function onVisibilityChange() {
+    if (!shown) return;
+    if (pageHidden()) {
+      stopClock();
+      return;
+    }
+    /* 재진입 시 즉시 1회 UI 갱신 후 시계 재개 (feed 추가 호출 없음). */
+    tickClock();
+    startClock();
   }
 
   function staleMs() {
@@ -89,8 +158,10 @@
   }
 
   function normalize(raw) {
-    var reply = typeof raw.reply === "string" && raw.reply ? raw.reply : null;
-    var status = raw.status === "done" || reply ? "done" : "pending";
+    /* 실제 답변은 공백 아닌 reply 문자열이 있을 때만 존재합니다. */
+    var reply = typeof raw.reply === "string" && raw.reply.trim() ? raw.reply : null;
+    /* status 는 서버가 준 값 그대로(답변 유무로 upgrading 하지 않음) — done+reply 없음은 별도 분류. */
+    var status = raw.status === "done" ? "done" : "pending";
     var turnIndex = Number(raw.turn_index || raw.turnIndex || 1);
     if (!isFinite(turnIndex) || turnIndex < 1) turnIndex = 1;
     var maxTurns = Number(raw.max_turns || raw.maxTurns || 1);
@@ -121,28 +192,51 @@
   }
 
   function isValidRaw(raw) {
-    return !!raw && typeof raw === "object" && typeof raw.id === "string" && raw.id;
+    return (
+      !!raw &&
+      typeof raw === "object" &&
+      !Array.isArray(raw) &&
+      typeof raw.id === "string" &&
+      raw.id.trim().length > 0
+    );
   }
 
   /* ------------------------------------------------------------ 상태 분류 */
 
+  /* '답변 완료' = 실제 reply 존재만. status=done 만으로는 답변 완료가 아닙니다. */
   function isDone(item) {
-    return !!item && (item.status === "done" || !!item.reply);
+    return !!item && typeof item.reply === "string" && item.reply.trim().length > 0;
+  }
+
+  /* status=done 이지만 reply 가 없는 종료 기록(feed-only 게시 등, 답변 없음). */
+  function isDoneNoReply(item) {
+    return !!item && !isDone(item) && item.status === "done";
+  }
+
+  /* 답변 대상 여부(응답 완료율 분모): target 이 있는 지시만 명확한 답변 대상으로 봅니다. */
+  function isAnswerTarget(item) {
+    return !!item && typeof item.target === "string" && item.target.trim().length > 0;
+  }
+
+  /* 답변 완료 또는 답변 없는 종료 기록 — 더 이상 대기 항목이 아닙니다. */
+  function isClosed(item) {
+    return isDone(item) || isDoneNoReply(item);
   }
 
   function hasRead(item) {
     return !!item && parseTime(item.readAt) !== null;
   }
 
-  /* "done" | "pending-read" | "pending-unread" — 서버 필드만으로 분류 */
+  /* "done" | "done-no-reply" | "pending-read" | "pending-unread" — 서버 필드만으로 분류 */
   function classify(item) {
     if (isDone(item)) return "done";
+    if (isDoneNoReply(item)) return "done-no-reply";
     if (hasRead(item)) return "pending-read";
     return "pending-unread";
   }
 
   function waitMs(item, now) {
-    if (!item || isDone(item)) return 0;
+    if (!item || isClosed(item)) return 0;
     var created = parseTime(item.createdAt);
     if (created === null) return 0;
     return Math.max(0, (now === undefined ? nowMs() : now) - created);
@@ -150,7 +244,7 @@
 
   /* 주의 필요: 답변 전 + (읽음 기록 없음 또는 기준(30분) 이상 대기) */
   function needsAttention(item, now) {
-    if (!item || isDone(item)) return false;
+    if (!item || isClosed(item)) return false;
     if (classify(item) === "pending-unread") return true;
     return waitMs(item, now) >= attentionMs();
   }
@@ -169,6 +263,13 @@
   function stateInfo(item) {
     var key = classify(item);
     if (key === "done") return { key: "done", label: "답변 완료", tone: "done" };
+    if (key === "done-no-reply") {
+      return {
+        key: "done-no-reply",
+        label: "종료 기록만 있음(답변 없음)",
+        tone: "closed"
+      };
+    }
     if (key === "pending-read") {
       return { key: "pending-read", label: "읽음 · 답변 대기", tone: "waiting" };
     }
@@ -223,17 +324,30 @@
     return label || "—";
   }
 
-  function rateInfo(total, done) {
-    var n = Number(total) || 0;
-    var m = Number(done) || 0;
+  /* 응답 완료율: 분모는 답변 대상(target 있는 지시)만. 조회 전체 건수는 별도 표기. */
+  function rateInfo(answerTargets, answered, total) {
+    var n = Number(answerTargets) || 0;
+    var m = Number(answered) || 0;
+    var k = Number(total) || 0;
+    var label =
+      "응답 완료율(답변 대상 " + n + "건 중 " + m + "건, 조회 전체 " + k + "건)";
+    var foot =
+      "답변 완료(reply 존재) ÷ 답변 대상(target 있는 지시) · 조회 전체 " + k +
+      "건 별도 · 작업 진행률이 아닙니다";
     if (n <= 0) {
-      return { label: "응답 완료율(조회 범위)", percent: null, text: "— (조회 0건)" };
+      return {
+        label: label,
+        percent: null,
+        text: "— (답변 대상 0건 · 조회 전체 " + k + "건)",
+        foot: foot
+      };
     }
     var percent = Math.round((m / n) * 100);
     return {
-      label: "응답 완료율(조회 범위)",
+      label: label,
       percent: percent,
-      text: percent + "% (" + m + "/" + n + ")"
+      text: percent + "% (" + m + "/" + n + ")",
+      foot: foot
     };
   }
 
@@ -315,21 +429,32 @@
     return (ac === null ? Infinity : ac) - (bc === null ? Infinity : bc);
   }
 
+  function listRank(item) {
+    if (isDone(item)) return 1;
+    if (isDoneNoReply(item)) return 2;
+    return 0;
+  }
+
   function compareListItems(a, b, now) {
     var aa = needsAttention(a, now) ? 0 : 1;
     var ba = needsAttention(b, now) ? 0 : 1;
     if (aa !== ba) return aa - ba;
-    var ad = isDone(a);
-    var bd = isDone(b);
-    if (ad !== bd) return ad ? 1 : -1;
-    if (!ad) {
+    var ar = listRank(a);
+    var br = listRank(b);
+    if (ar !== br) return ar - br;
+    if (ar === 0) {
       var ac = parseTime(a.createdAt);
       var bc = parseTime(b.createdAt);
       return (ac === null ? Infinity : ac) - (bc === null ? Infinity : bc);
     }
-    var ar = parseTime(a.repliedAt);
-    var br = parseTime(b.repliedAt);
-    return (br === null ? -1 : br) - (ar === null ? -1 : ar);
+    if (ar === 1) {
+      var ap = parseTime(a.repliedAt);
+      var bp = parseTime(b.repliedAt);
+      return (bp === null ? -1 : bp) - (ap === null ? -1 : ap);
+    }
+    var an = parseTime(a.createdAt);
+    var bn = parseTime(b.createdAt);
+    return (bn === null ? -1 : bn) - (an === null ? -1 : an);
   }
 
   function compareCards(a, b) {
@@ -380,10 +505,13 @@
     cards.forEach(function (card, index) {
       if (card.items.length && card.order === 0 && !map[card.key]) card.order = 100 + index;
       card.pending = card.items.filter(function (item) {
-        return !isDone(item);
+        return !isClosed(item);
       });
       card.done = card.items.filter(function (item) {
         return isDone(item);
+      });
+      card.doneNoReply = card.items.filter(function (item) {
+        return isDoneNoReply(item);
       });
       card.pending.sort(function (a, b) {
         return comparePending(a, b, now);
@@ -479,6 +607,14 @@
       return { tone: "loading", text: "불러오는 중…" };
     }
     if (lastFetchedAt && items.length === 0) {
+      if (isStale()) {
+        return {
+          tone: "stale",
+          text:
+            "조회 0건 · 데이터 stale — 마지막 갱신 " + kstLabel(lastFetchedAt, now) +
+            " (" + elapsedText(now - lastFetchedAt) + "). 새로고침을 눌러 최신 feed를 받아오세요."
+        };
+      }
       return {
         tone: "empty",
         text: "조회 0건 — 조회 범위(GET /api/agent-chat/feed?limit=" + board.FEED_LIMIT + ")에서 받은 지시가 없습니다."
@@ -502,8 +638,10 @@
       return;
     }
     var now = nowMs();
+    var elapsed = elapsedText(now - lastFetchedAt);
     els.updated.textContent =
-      "갱신 " + kstLabel(lastFetchedAt, now) + (isStale() ? " · stale" : "");
+      "갱신 " + kstLabel(lastFetchedAt, now) + (elapsed ? " · " + elapsed : "") +
+      (isStale() ? " · stale" : "");
   }
 
   function renderScope() {
@@ -540,29 +678,39 @@
   function renderSummary() {
     var total = items.length;
     var done = 0;
+    var doneNoReply = 0;
     var pendingRead = 0;
     var pendingUnread = 0;
     var acked = 0;
+    var answerTargets = 0;
+    var answeredTargets = 0;
     items.forEach(function (item) {
       var cls = classify(item);
       if (cls === "done") {
         done += 1;
         if (item.acked) acked += 1;
+      } else if (cls === "done-no-reply") {
+        doneNoReply += 1;
       } else if (cls === "pending-read") {
         pendingRead += 1;
       } else {
         pendingUnread += 1;
       }
+      if (isAnswerTarget(item)) {
+        answerTargets += 1;
+        if (cls === "done") answeredTargets += 1;
+      }
     });
     if (els.countTotal) els.countTotal.textContent = String(total);
     if (els.countDone) els.countDone.textContent = String(done);
+    if (els.countDoneNoReply) els.countDoneNoReply.textContent = String(doneNoReply);
     if (els.countPendingRead) els.countPendingRead.textContent = String(pendingRead);
     if (els.countPendingUnread) els.countPendingUnread.textContent = String(pendingUnread);
     if (els.countAcked) els.countAcked.textContent = String(acked);
-    var rate = rateInfo(total, done);
+    var rate = rateInfo(answerTargets, answeredTargets, total);
     if (els.rateLabel) els.rateLabel.textContent = rate.label;
     if (els.rateValue) els.rateValue.textContent = rate.text;
-    if (els.rateFoot) els.rateFoot.textContent = "답변 완료 ÷ 조회 " + total + "건 · 작업 진행률이 아닙니다";
+    if (els.rateFoot) els.rateFoot.textContent = rate.foot;
     (els.tiles || []).forEach(function (tile) {
       var key = tile.getAttribute("data-status-filter");
       var active = key === statusFilter;
@@ -617,7 +765,12 @@
     select.appendChild(make("span", "board-card-icon", card.icon));
     select.appendChild(make("span", "board-card-name", card.label));
     select.appendChild(
-      make("span", "board-card-counts", "미처리 " + card.pending.length + " · 완료 " + card.done.length)
+      make(
+        "span",
+        "board-card-counts",
+        "미처리 " + card.pending.length + " · 완료 " + card.done.length +
+          " · 답변 없음 " + card.doneNoReply.length
+      )
     );
     if (loadError) {
       select.appendChild(badge("board-badge--error", "조회 오류"));
@@ -652,7 +805,8 @@
     var foot = make(
       "p",
       "board-card-foot",
-      "답변 완료 " + card.done.length + "건 · ACK 확인 " + card.ackedCount + "건" +
+      "답변 완료 " + card.done.length + "건 · 종료 기록(답변 없음) " + card.doneNoReply.length +
+        "건 · ACK 확인 " + card.ackedCount + "건" +
         (card.sharedCount ? " · 공용 릴레이 " + card.sharedCount + "건" : "")
     );
     article.appendChild(foot);
@@ -731,6 +885,8 @@
           "답변 " + kstLabel(item.repliedAt, now) + " KST"
         )
       );
+    } else if (isDoneNoReply(item)) {
+      button.appendChild(make("span", "board-row-time", "답변 없음 · 종료 기록"));
     } else {
       button.appendChild(make("span", "board-row-time", "대기 " + elapsedText(waitMs(item, now))));
     }
@@ -837,7 +993,9 @@
       isDone(item)
         ? kstLabel(item.repliedAt, now) + " KST · " +
           (replyActor ? replyActor.label : "답변 주체 미기록")
-        : "답변 대기"
+        : isDoneNoReply(item)
+          ? "답변 기록 없음(종료 기록만 있음)"
+          : "답변 대기"
     );
     if (item.acked) {
       addMeta(
@@ -913,7 +1071,9 @@
         isDone(item)
           ? kstLabel(item.repliedAt, now) + " KST · " +
             (replyActor ? replyActor.label : "답변 주체 미기록")
-          : "답변 대기"
+          : isDoneNoReply(item)
+            ? "답변 기록 없음(종료 기록만 있음)"
+            : "답변 대기"
       )
     );
     timeline.appendChild(stepReply);
@@ -1026,6 +1186,36 @@
     renderDetail();
   }
 
+  /* malformed feed 응답 검증: items 배열이 없거나 비배열이거나 잘못된 행이 있으면 오류.
+   * 정확히 빈 배열 [] 인 유효한 응답만 0건으로 봅니다. */
+  function parseFeedData(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return { ok: false, error: "feed 응답 형식이 올바르지 않습니다 (객체가 아님)" };
+    }
+    if (!Array.isArray(data.items)) {
+      return {
+        ok: false,
+        error:
+          data.items === undefined
+            ? "feed 응답에 items 배열이 없습니다"
+            : "feed 응답의 items 가 배열이 아닙니다"
+      };
+    }
+    for (var i = 0; i < data.items.length; i += 1) {
+      if (!isValidRaw(data.items[i])) {
+        return {
+          ok: false,
+          error: "feed 항목 " + (i + 1) + "번째 형식이 올바르지 않습니다 (id 없음 등)"
+        };
+      }
+    }
+    return {
+      ok: true,
+      items: data.items.map(normalize),
+      generatedAt: data.generated_at ? data.generated_at : null
+    };
+  }
+
   async function refresh(options) {
     if (!ctx || !ctx.isSignedIn()) return;
     var manual = !!(options && options.manual);
@@ -1039,10 +1229,21 @@
     try {
       var data = await ctx.api.feed(board.FEED_LIMIT);
       if (seq !== requestSeq) return;
-      var list = data && Array.isArray(data.items) ? data.items : [];
-      items = list.filter(isValidRaw).map(normalize);
+      var parsed = parseFeedData(data);
+      if (!parsed.ok) {
+        /* 잘못된 스키마/행: 0건으로 표시하지 않고 조회 오류로 두며 이전 성공 데이터를 보존합니다. */
+        loading = false;
+        loadError = parsed.error;
+        try {
+          render();
+        } catch (ignored) {
+          /* 페이지가 닫히는 중에는 다시 그리지 않습니다. */
+        }
+        return;
+      }
+      items = parsed.items;
       lastFetchedAt = nowMs();
-      serverGeneratedAt = data && data.generated_at ? data.generated_at : null;
+      serverGeneratedAt = parsed.generatedAt;
       loadError = null;
       loading = false;
       if (selectedId && !findItem(selectedId)) selectedId = null;
@@ -1069,16 +1270,21 @@
 
   function onShow() {
     if (!mounted) return;
+    shown = true;
     render();
+    /* UI 전용 시계: 경과/stale 표시만 갱신하며 feed 호출은 하지 않습니다. */
+    startClock();
     /* 탭을 열 때 한 번만 읽습니다 — 자동 폴링 없음. */
     refresh();
   }
 
   function onHide() {
-    /* 폴링 타이머가 없으므로 멈출 것도 없습니다. */
+    shown = false;
+    stopClock();
   }
 
   function reset() {
+    stopClock();
     items = [];
     lastFetchedAt = null;
     serverGeneratedAt = null;
@@ -1094,6 +1300,7 @@
     }
     if (els.targetSelect) els.targetSelect.value = "all";
     if (mounted) render();
+    if (mounted && shown && ctx && ctx.isSignedIn()) startClock();
   }
 
   function init(context) {
@@ -1107,6 +1314,7 @@
     els.tileWrap = document.getElementById("board-summary-tiles");
     els.countTotal = document.getElementById("board-count-total");
     els.countDone = document.getElementById("board-count-done");
+    els.countDoneNoReply = document.getElementById("board-count-done-no-reply");
     els.countPendingRead = document.getElementById("board-count-pending-read");
     els.countPendingUnread = document.getElementById("board-count-pending-unread");
     els.countAcked = document.getElementById("board-count-acked");
@@ -1158,6 +1366,10 @@
         if (event.key === "Escape" && selectedId) closeDetail();
       });
     }
+    if (!visibilityListenerAttached) {
+      visibilityListenerAttached = true;
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
 
     mounted = true;
     render();
@@ -1168,11 +1380,26 @@
   board.FEED_LIMIT = FEED_LIMIT;
   board.ATTENTION_MS = ATTENTION_MS;
   board.STALE_MS = STALE_DEFAULT_MS;
+  board.CLOCK_MS = CLOCK_DEFAULT_MS;
   board.EXCERPT_MAX = EXCERPT_MAX;
+  board.setClock = function (partial) {
+    if (!partial || typeof partial !== "object") return;
+    ["now", "setInterval", "clearInterval"].forEach(function (key) {
+      if (typeof partial[key] === "function") clockSource[key] = partial[key];
+    });
+  };
+  board.tickClock = tickClock;
+  board.isClockRunning = function () {
+    return clockRunning;
+  };
   board.helpers = {
     normalize: normalize,
     classify: classify,
     isDone: isDone,
+    isDoneNoReply: isDoneNoReply,
+    isClosed: isClosed,
+    isAnswerTarget: isAnswerTarget,
+    parseFeedData: parseFeedData,
     hasRead: hasRead,
     needsAttention: needsAttention,
     waitMs: waitMs,

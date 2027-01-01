@@ -2722,6 +2722,12 @@ p {
   color: var(--pickle-ink);
 }
 
+.board-badge--done-no-reply {
+  background: var(--system-soft);
+  border-color: var(--system-strong);
+  color: var(--system-ink);
+}
+
 .board-badge--waiting {
   background: var(--dot-soft);
   border-color: var(--dot-strong);
