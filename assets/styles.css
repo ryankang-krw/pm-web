@@ -997,7 +997,7 @@ p {
   background: #f2f5f3;
 }
 
-/* 읽음 표시 배지(pending 항목) — 상태 3종: 완료(배지 없음) · 읽음 · {표시명} · {KST 시각} (처리 대기) · 읽음 기록 없음 */
+/* 읽음 표시 배지(모든 상태의 메시지) — 원 지시: 읽음 · {표시명} · {KST 시각} [(처리 대기)] · 읽음 기록 없음 / 답변: 답변 읽음 기록 없음 / 회의 중계: 중계 읽음 · … */
 .msg-read-receipt {
   font-size: 10.4px;
   font-weight: 800;
@@ -1287,6 +1287,7 @@ p {
 /* 2턴 이후 중계문: 노란 말풍선 대신 가운데 한 줄 배지 */
 .relay-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px;
