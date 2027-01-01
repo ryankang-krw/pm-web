@@ -7890,12 +7890,14 @@ async function test(name, fn) {
       assert.strictEqual(h.hasExactHeldPrefix(null), false);
       const heldReply = h.normalize({ id: "msg_h1", message: "x", reply: "[보류/미실행] 세션 없음", status: "done" });
       const heldMessage = h.normalize({ id: "msg_h2", message: "[보류/미실행] 지시 접두사", status: "pending" });
+      const heldMessageWithReply = h.normalize({ id: "msg_h2b", message: "[보류/미실행] 지시 접두사", reply: "[보류/미실행] 답변", status: "done" });
       const heldMid = h.normalize({ id: "msg_h3", message: "x", reply: "본문 [보류/미실행] 아님", status: "done" });
       const heldReplyOverMessage = h.normalize({ id: "msg_h4", message: "[보류/미실행] 지시", reply: "일반 답변", status: "done" });
-      assert.strictEqual(h.isHeldNotRun(heldReply), true, "답변 텍스트 접두사");
-      assert.strictEqual(h.isHeldNotRun(heldMessage), true, "답변 없으면 지시 원문 접두사");
+      assert.strictEqual(h.isHeldNotRun(heldReply), true, "AI reply 텍스트 정확 접두사");
+      assert.strictEqual(h.isHeldNotRun(heldMessage), false, "요청 원문에만 있는 접두사는 미매칭(답변 없음)");
+      assert.strictEqual(h.isHeldNotRun(heldReplyOverMessage), false, "요청 원문에만 접두사가 있고 reply 에 없으면 미매칭");
       assert.strictEqual(h.isHeldNotRun(heldMid), false, "본문 중간 키워드 미매칭");
-      assert.strictEqual(h.isHeldNotRun(heldReplyOverMessage), false, "답변이 있으면 답변 텍스트만 본다");
+      assert.strictEqual(h.isHeldNotRun(heldMessageWithReply), true, "reply 에 정확 접두사가 있으면 매칭");
       assert.strictEqual(h.classify(heldReply), "done", "보류/미실행이어도 reply 존재 → 답변 완료 통계 유지");
       assert.strictEqual(h.isDone(heldReply), true, "답변 완료 통계 불변");
     } finally {
@@ -8114,13 +8116,14 @@ async function test(name, fn) {
       ];
       await openBoard(env);
 
-      /* 정확 접두사 3건만 보류/미실행 주의 배지 */
+      /* 정확 접두사(reply) 2건만 보류/미실행 주의 배지 — 요청 원문(message)만의 접두사는 미매칭 */
       const heldCard = taskCard(doc, heldId);
       assert.ok(heldCard.querySelector(".board-badge--held"), "카드 보류/미실행 배지");
       assert.strictEqual(heldCard.querySelector(".board-badge--held").textContent, "보류/미실행");
       assert.strictEqual(heldCard.getAttribute("data-work-state"), "held");
       assert.ok(taskCard(doc, heldLeadId).querySelector(".board-badge--held"), "앞 공백 허용");
-      assert.ok(taskCard(doc, heldMsgId).querySelector(".board-badge--held"), "답변 없으면 지시 원문 접두사");
+      assert.strictEqual(taskCard(doc, heldMsgId).querySelector(".board-badge--held"), null, "요청 원문에만 접두사가 있고 reply 가 없으면 미매칭");
+      assert.strictEqual(taskCard(doc, heldMsgId).getAttribute("data-work-state"), null);
       ["msg_near_mid00000000000004", "msg_near_nobracket000000005", "msg_near_fullwidth000000006", "msg_near_other000000000007", "msg_normal_pending00000008"].forEach(function (id) {
         const card = taskCard(doc, id);
         assert.strictEqual(card.querySelector(".board-badge--held"), null, "유사 문구·일반 키워드는 미매칭: " + id);
@@ -8134,16 +8137,17 @@ async function test(name, fn) {
       assert.strictEqual(doc.getElementById("board-count-total").textContent, "8");
       assert.strictEqual(doc.getElementById("board-count-done").textContent, "6", "보류/미실행 답변도 답변 완료 통계에 그대로 집계");
       assert.strictEqual(doc.getElementById("board-count-pending").textContent, "2");
-      assert.strictEqual(doc.getElementById("board-count-held").textContent, "3", "보류/미실행 3건 별도 카운트");
+      assert.strictEqual(doc.getElementById("board-count-held").textContent, "2", "hold reply 접두사 2건 별도 카운트");
       assert.strictEqual(doc.getElementById("board-held-summary").classList.contains("is-active"), true, "상단 강조");
       assert.ok(doc.getElementById("board-summary-line").textContent.indexOf("보류/미실행") !== -1);
       assert.strictEqual(heldCard.getAttribute("data-state"), "done", "상태 분류는 답변 완료 유지");
       assert.ok(heldCard.querySelector(".board-badge--done"), "답변 완료 배지 유지");
 
-      /* 정렬: 보류/미실행 항목이 리스트 상단 */
+      /* 정렬: 보류/미실행(reply 접두사) 항목이 리스트 상단 · 요청 원문 접두사 항목은 held 우선 아님 */
       const order = cardIds(doc);
-      const top3 = order.slice(0, 3).sort();
-      assert.deepStrictEqual(top3, [heldId, heldLeadId, heldMsgId].sort(), "보류/미실행 3건이 상단: " + order.join(","));
+      const top2 = order.slice(0, 2).sort();
+      assert.deepStrictEqual(top2, [heldId, heldLeadId].sort(), "보류/미실행 2건이 상단: " + order.join(","));
+      assert.strictEqual(order[2], heldMsgId, "요청 원문 접두사 항목은 held 우선이 아닌 주의 필요 대기 순: " + order.join(","));
       assert.strictEqual(order[3], "msg_normal_pending00000008", "일반 대기 항목은 그다음: " + order.join(","));
 
       /* 상세: 보류/미실행 주의 배지 + 안내 · 작업 단계는 여전히 미보고(가짜 stage 아님) */
@@ -8184,6 +8188,15 @@ async function test(name, fn) {
       assert.strictEqual(afterBody.querySelector(".board-detail-badges .board-badge--held"), null, "명시 상태가 접두사 배지보다 우선");
       assert.strictEqual(afterBody.querySelector('[data-work-state-note="held"]'), null, "접두사 안내도 대체됨");
       assert.strictEqual(afterBody.querySelector('[data-detail-section="taskflow"]').getAttribute("data-flow-reported"), "true");
+      /* 명시 상태가 있으면 상단 held count 와 정렬 우선에서도 일관되게 빠진다 */
+      assert.strictEqual(doc.getElementById("board-count-held").textContent, "1", "명시 상태가 있는 항목은 held count 에서 제외");
+      const afterCard = taskCard(doc, heldId);
+      assert.ok(afterCard.querySelector(".board-badge--work-explicit"), "카드도 명시 업무 상태 배지");
+      assert.strictEqual(afterCard.querySelector(".board-badge--held"), null, "카드에 접두사 배지 없음");
+      const afterOrder = cardIds(doc);
+      assert.strictEqual(afterOrder[0], heldLeadId, "남은 held 항목이 상단: " + afterOrder.join(","));
+      assert.notStrictEqual(afterOrder[0], heldId, "명시 상태 항목은 held 정렬 우선에서 빠짐");
+      assert.strictEqual(afterOrder[afterOrder.length - 1], heldId, "명시 상태 항목은 완료 최근순으로 내려감: " + afterOrder.join(","));
     } finally {
       env.win.close();
     }
@@ -8453,6 +8466,256 @@ async function test(name, fn) {
       const flowView = env.win.PM.taskflow.buildTaskFlowView(env.win.PM.taskflow.createFlowState(), { id: "msg_no_status_events0001", message: "완료 100%", reply: "검수 완료" });
       assert.strictEqual(flowView.reported, false);
       assert.strictEqual(flowView.headline, "계획/작업 단계 미보고");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 상태 이벤트 보완: 단계 완료 ≠ 전체 작업 완료 — 1단계 진행→완료 → 2단계 진행→완료 → task-level 완료 모두 기록 · 단계별 상태 유지 · 이후에만 noop-terminal", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const tfw = win.PM.taskflow;
+      const sourceId = "msg_step_sep00000000001";
+      let flow = tfw.createFlowState();
+      const planReg = tfw.registerPlan(flow, {
+        task_id: "task-step-sep",
+        source_message_id: sourceId,
+        steps: [
+          { order: 1, label: "요구사항 정리", assignee: "닷" },
+          { order: 2, label: "코드 수정", assignee: "닷" }
+        ]
+      });
+      assert.strictEqual(planReg.ok, true);
+      flow = planReg.state;
+      function rec(stage, stepOrder, updatedAt, key, reason) {
+        const event = {
+          task_id: "task-step-sep",
+          stage: stage,
+          source_message_id: sourceId,
+          updated_at: updatedAt,
+          reason: reason || "",
+          idempotency_key: key
+        };
+        if (stepOrder !== null) event.step_order = stepOrder;
+        const result = tfw.recordStageEvent(flow, event);
+        if (result.state) flow = result.state;
+        return result;
+      }
+
+      /* 1단계 진행→완료 */
+      const r1 = rec("진행", 1, "2027-01-01T05:00:00.000Z", "sep-1", "1단계 착수");
+      assert.strictEqual(r1.action, "recorded");
+      const r2 = rec("완료", 1, "2027-01-01T05:10:00.000Z", "sep-2", "1단계 완료");
+      assert.strictEqual(r2.action, "recorded", "1단계 완료가 기록돼야 함");
+      let task = flow.events.tasks["task-step-sep"];
+      assert.strictEqual(task.steps["1"].stage, "완료");
+      assert.strictEqual(task.stage, null, "단계 완료만으로 task 전체 stage 가 완료가 되지 않음");
+
+      /* 같은 단계 안에서는 기존 규칙 유지: 같은 stage 반복 noop-same-stage · 완료 뒤 다른 stage 는 그 단계만 noop-terminal */
+      const r2b = rec("완료", 1, "2027-01-01T05:12:00.000Z", "sep-2b", "중복");
+      assert.strictEqual(r2b.action, "noop-same-stage", "같은 단계 같은 stage 반복은 기록 없음");
+      const r2c = rec("검수", 1, "2027-01-01T05:14:00.000Z", "sep-2c", "단계 완료 뒤 다른 stage");
+      assert.strictEqual(r2c.action, "noop-terminal", "완료된 같은 단계의 다른 stage 는 차단");
+      assert.strictEqual(r2c.terminalScope, "step");
+
+      /* 2단계 진행→완료: 1단계 완료가 막지 않아야 함(핵심 결함 수정) */
+      const r3 = rec("진행", 2, "2027-01-01T05:20:00.000Z", "sep-3", "2단계 착수");
+      assert.strictEqual(r3.action, "recorded", "1단계 완료 후 2단계 진행이 기록돼야 함");
+      const r4 = rec("완료", 2, "2027-01-01T05:30:00.000Z", "sep-4", "2단계 완료");
+      assert.strictEqual(r4.action, "recorded", "1단계 완료 후 2단계 완료가 기록돼야 함");
+      task = flow.events.tasks["task-step-sep"];
+      assert.strictEqual(task.steps["1"].stage, "완료", "1단계 상태 별도 유지");
+      assert.strictEqual(task.steps["2"].stage, "완료", "2단계 상태 별도 유지");
+      assert.strictEqual(task.stage, null, "1·2단계 완료만으로 task 전체 완료가 되지 않음(step 완료 ≠ task 완료)");
+      assert.strictEqual(task.updated_kst, "2027-01-01 14:30 KST");
+      assert.strictEqual(task.history.length, 4, "실제 전이 4건만 이력");
+
+      /* 모델 뷰: task 전체 상태 미보고 · 단계 완료를 전체 작업 완료로 표시하지 않음 */
+      let view = tfw.buildTaskFlowView(flow, { id: sourceId });
+      assert.strictEqual(view.taskCompleted, false, "단계 완료만으로 taskCompleted 아님");
+      assert.strictEqual(view.taskStageReported, false, "task-level 상태 미보고");
+      assert.strictEqual(view.currentStageScope, "step");
+      assert.strictEqual(view.currentStageTerminal, true);
+      assert.ok(view.headline.indexOf("전체 작업 상태 미보고") !== -1, "headline: " + view.headline);
+      assert.strictEqual(view.steps[0].state, "완료");
+      assert.strictEqual(view.steps[1].state, "완료");
+      const stepOnlyState = tfw.resolveWorkState(view, { key: "held", text: "보류/미실행" });
+      assert.strictEqual(stepOnlyState.source, "explicit");
+      assert.strictEqual(stepOnlyState.text, "단계 2 완료 · 전체 작업 상태 미보고", "단계 완료를 전체 완료로 표기하지 않음");
+      const flowAfterStep2Done = flow;
+
+      /* task-level 완료(step_order null) 전이 */
+      const r5 = rec("완료", null, "2027-01-01T05:40:00.000Z", "sep-5", "전체 작업 완료");
+      assert.strictEqual(r5.action, "recorded", "단계 완료 후 task-level 완료 전이가 기록돼야 함");
+      task = flow.events.tasks["task-step-sep"];
+      assert.strictEqual(task.stage, "완료", "task-level 완료가 task 전체 stage 를 갱신");
+      assert.strictEqual(task.stage_updated_kst, "2027-01-01 14:40 KST");
+      assert.strictEqual(task.steps["1"].stage, "완료", "단계 상태는 그대로 유지");
+      assert.strictEqual(task.steps["2"].stage, "완료");
+      view = tfw.buildTaskFlowView(flow, { id: sourceId });
+      assert.strictEqual(view.taskCompleted, true);
+      assert.strictEqual(view.taskStage, "완료");
+      assert.strictEqual(view.currentStageScope, "task");
+      assert.ok(view.headline.indexOf("완료 · 2027-01-01 14:40 KST") === 0, "headline: " + view.headline);
+      const fullState = tfw.resolveWorkState(view, null);
+      assert.strictEqual(fullState.text, "전체 작업 완료");
+
+      /* 이후에만 전체 terminal: 단계·task-level 모두 noop-terminal */
+      const r6 = rec("진행", 1, "2027-01-01T05:50:00.000Z", "sep-6", "완료 후 단계");
+      assert.strictEqual(r6.action, "noop-terminal", "task-level 완료 후 단계 이벤트는 차단");
+      assert.strictEqual(r6.terminalScope, "task");
+      const r7 = rec("진행", null, "2027-01-01T06:00:00.000Z", "sep-7", "완료 후 task");
+      assert.strictEqual(r7.action, "noop-terminal", "task-level 완료 후 task-level 이벤트도 차단");
+      assert.strictEqual(r7.terminalScope, "task");
+      assert.strictEqual(flow.events.tasks["task-step-sep"].history.length, 5, "완료 후 차단은 이력 증가 0");
+
+      /* UI: step 완료만으로 전체 작업 완료로 표시하지 않음 */
+      env.server.feed = [
+        boardFeedItem({ id: sourceId, message: "단계/전체 분리 합성 항목", status: "pending", target: "dot", created_at: isoAgo(30) })
+      ];
+      await openBoard(env);
+      win.PM.taskboard.setFlowState(flowAfterStep2Done);
+      let card = taskCard(doc, sourceId);
+      assert.strictEqual(card.getAttribute("data-work-state"), "explicit");
+      let badge = card.querySelector(".board-badge--work-explicit");
+      assert.ok(badge.textContent.indexOf("단계 2 완료 · 전체 작업 상태 미보고") !== -1, badge.textContent);
+      assert.strictEqual(badge.textContent.indexOf("전체 작업 완료"), -1, "단계 완료만으로 전체 작업 완료 표시 금지");
+      card.click();
+      let body = doc.getElementById("board-detail-body");
+      const flowSection = body.querySelector('[data-detail-section="taskflow"]');
+      assert.ok(flowSection.querySelector(".flow-headline").textContent.indexOf("전체 작업 상태 미보고") !== -1, flowSection.querySelector(".flow-headline").textContent);
+      assert.strictEqual(flowSection.querySelector('[data-step-order="1"]').getAttribute("data-step-state"), "완료");
+      assert.strictEqual(flowSection.querySelector('[data-step-order="2"]').getAttribute("data-step-state"), "완료");
+      assert.strictEqual(body.querySelector(".board-detail-badges .board-badge--work-explicit").textContent.indexOf("전체 작업 완료"), -1);
+
+      /* task-level 완료를 기록하면 그때 전체 작업 완료로 표시 */
+      win.PM.taskboard.setFlowState(flow);
+      card = taskCard(doc, sourceId);
+      assert.strictEqual(card.querySelector(".board-badge--work-explicit").textContent, "업무 상태 · 전체 작업 완료");
+      body = doc.getElementById("board-detail-body");
+      assert.ok(body.querySelector('[data-detail-section="taskflow"] .flow-headline').textContent.indexOf("완료 · 2027-01-01 14:40 KST") === 0);
+
+      const writes = env.calls.filter(function (call) { return call.method !== "GET"; });
+      assert.strictEqual(writes.length, 0, "합성 상태는 네트워크 쓰기 0");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 보완: 보류/미실행은 AI reply 정확 접두사만 · 요청 원문만은 미매칭 · 명시 상태가 있으면 배지/상단 held count/정렬 모두 명시 상태 우선 · 답변 완료 통계 유지", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const heldA = "msg_held_reply_only0000001";
+      const msgOnly = "msg_held_message_only00002";
+      const explicitC = "msg_held_but_explicit0003";
+      const normalD = "msg_normal_pending00000004";
+      env.server.feed = [
+        boardFeedItem({
+          id: heldA,
+          message: "Codex 점검 요청",
+          reply: "[보류/미실행] 승인된 로컬 작업 세션이 없습니다",
+          status: "done",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "chatgpt_key",
+          created_at: isoAgo(120),
+          replied_at: isoAgo(100)
+        }),
+        boardFeedItem({
+          id: msgOnly,
+          message: "[보류/미실행] 지시 원문에만 있는 접두사",
+          reply: null,
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(5),
+          read_at: isoAgo(4),
+          read_by: "dot",
+          read_auth_kind: "dot_key"
+        }),
+        boardFeedItem({
+          id: explicitC,
+          message: "명시 상태가 함께 있는 항목",
+          reply: "[보류/미실행] 세션 없음",
+          status: "done",
+          target: "chatgpt",
+          replied_by: "chatgpt",
+          reply_auth_kind: "chatgpt_key",
+          created_at: isoAgo(110),
+          replied_at: isoAgo(90)
+        }),
+        boardFeedItem({
+          id: normalD,
+          message: "일반 대기 작업",
+          status: "pending",
+          target: "dot",
+          created_at: isoAgo(3),
+          read_at: isoAgo(2),
+          read_by: "dot",
+          read_auth_kind: "dot_key"
+        })
+      ];
+      await openBoard(env);
+      const h = win.PM.taskboard.helpers;
+      /* reply 접두사만 매칭 — 요청 원문만의 접두사는 held 아님 */
+      assert.strictEqual(taskCard(doc, heldA).getAttribute("data-work-state"), "held");
+      assert.strictEqual(taskCard(doc, msgOnly).getAttribute("data-work-state"), null, "요청 원문만으로는 미매칭");
+      assert.strictEqual(taskCard(doc, msgOnly).querySelector(".board-badge--held"), null);
+      assert.strictEqual(taskCard(doc, explicitC).getAttribute("data-work-state"), "held", "명시 상태 전에는 reply 접두사 held");
+      assert.strictEqual(doc.getElementById("board-count-held").textContent, "2", "held 2건(reply 접두사)");
+      /* 답변 완료 통계 유지: reply 존재(held 포함) → done 2건, 대기 2건 */
+      assert.strictEqual(doc.getElementById("board-count-total").textContent, "4");
+      assert.strictEqual(doc.getElementById("board-count-done").textContent, "2");
+
+      /* held 정렬: heldA·explicitC 가 상단 */
+      let order = cardIds(doc);
+      assert.deepStrictEqual(order.slice(0, 2).sort(), [heldA, explicitC].sort(), "held 2건 상단: " + order.join(","));
+
+      /* explicitC 에 명시 상태(단계 이벤트) 부여 → 배지·held count·정렬 모두 명시 상태 우선 */
+      const tfw = win.PM.taskflow;
+      let flow = tfw.createFlowState();
+      flow = tfw.registerPlan(flow, {
+        task_id: "task-explicit-c",
+        source_message_id: explicitC,
+        steps: [{ order: 1, label: "세션 승인 확인", assignee: "Codex" }]
+      }).state;
+      flow = tfw.recordStageEvent(flow, {
+        task_id: "task-explicit-c",
+        stage: "진행",
+        source_message_id: explicitC,
+        updated_at: "2027-01-01T05:00:00.000Z",
+        reason: "승인 후 착수",
+        step_order: 1,
+        idempotency_key: "explicit-c-1"
+      }).state;
+      win.PM.taskboard.setFlowState(flow);
+
+      const cardC = taskCard(doc, explicitC);
+      assert.strictEqual(cardC.getAttribute("data-work-state"), "explicit", "카드 배지: 명시 상태 우선");
+      assert.strictEqual(cardC.querySelector(".board-badge--held"), null);
+      assert.ok(cardC.querySelector(".board-badge--work-explicit").textContent.indexOf("진행") !== -1);
+      assert.strictEqual(doc.getElementById("board-count-held").textContent, "1", "상단 held count 에서 제외");
+      order = cardIds(doc);
+      assert.strictEqual(order[0], heldA, "남은 held 항목이 최상단: " + order.join(","));
+      assert.notStrictEqual(order[1], explicitC, "명시 상태 항목은 held 정렬 우선에서 빠짐: " + order.join(","));
+      /* 상세 배지: 명시 상태 우선 + held 안내 없음 */
+      cardC.click();
+      const body = doc.getElementById("board-detail-body");
+      assert.ok(body.querySelector(".board-detail-badges .board-badge--work-explicit"));
+      assert.strictEqual(body.querySelector(".board-detail-badges .board-badge--held"), null);
+      assert.strictEqual(body.querySelector('[data-work-state-note="held"]'), null);
+      /* 답변 완료 통계는 유지 */
+      assert.strictEqual(doc.getElementById("board-count-done").textContent, "2");
+      /* helper 도 같은 기준: isHeldNotRun 은 reply 만 */
+      const heldAItem = h.normalize({ id: "msg_x1", message: "x", reply: "[보류/미실행] x", status: "done" });
+      const msgOnlyItem = h.normalize({ id: "msg_x2", message: "[보류/미실행] x", status: "pending" });
+      assert.strictEqual(h.isHeldNotRun(heldAItem), true);
+      assert.strictEqual(h.isHeldNotRun(msgOnlyItem), false);
+      const writes = env.calls.filter(function (call) { return call.method !== "GET"; });
+      assert.strictEqual(writes.length, 0);
     } finally {
       env.win.close();
     }

@@ -213,8 +213,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-14") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-14 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-15") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-15 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -903,6 +903,26 @@ const sH2 = taskEvents.applyEvent(sH1.state, ev({ stage: "진행", updated_at: "
 check(sH1.applied && sH1.state.tasks["task-1"].stage === "완료", "(h) 완료 전이 기록");
 check(!sH2.applied && sH2.action === "noop-terminal" && sH2.state === sH1.state, "(h) 완료 이후 다른 stage 는 기록하지 않음(종료 상태)");
 
+/* (h-2) 단계 완료 ≠ 전체 작업 완료: task-level 완료만 전체 종료 · 단계 완료는 그 단계에만 terminal */
+const stepTaskState = taskEvents.createState();
+const st1 = taskEvents.applyEvent(stepTaskState, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", step_order: 1, updated_at: "2027-01-01T10:00:00+09:00", idempotency_key: "st-1" }));
+const st2 = taskEvents.applyEvent(st1.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "완료", step_order: 1, updated_at: "2027-01-01T10:10:00+09:00", idempotency_key: "st-2" }));
+const st3 = taskEvents.applyEvent(st2.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "검수", step_order: 1, updated_at: "2027-01-01T10:15:00+09:00", idempotency_key: "st-3" }));
+const st4 = taskEvents.applyEvent(st2.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", step_order: 2, updated_at: "2027-01-01T10:20:00+09:00", idempotency_key: "st-4" }));
+const st5 = taskEvents.applyEvent(st4.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "완료", step_order: 2, updated_at: "2027-01-01T10:30:00+09:00", idempotency_key: "st-5" }));
+const st6 = taskEvents.applyEvent(st5.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "완료", updated_at: "2027-01-01T10:40:00+09:00", idempotency_key: "st-6" }));
+const st7 = taskEvents.applyEvent(st6.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", updated_at: "2027-01-01T10:50:00+09:00", idempotency_key: "st-7" }));
+const st8 = taskEvents.applyEvent(st6.state, ev({ task_id: "task-steps", source_message_id: "msg_steps", stage: "진행", step_order: 1, updated_at: "2027-01-01T10:55:00+09:00", idempotency_key: "st-8" }));
+check(st1.action === "recorded" && st2.action === "recorded", "(h-2) 1단계 진행 → 1단계 완료 기록");
+check(st3.action === "noop-terminal" && st3.terminalScope === "step", "(h-2) 완료된 같은 단계(step_order 1)의 다른 stage 만 차단(terminalScope step)");
+check(st4.action === "recorded" && st5.action === "recorded", "(h-2) 1단계 완료가 2단계 진행/완료 전이를 막지 않음");
+check(st5.state.tasks["task-steps"].steps["1"].stage === "완료" && st5.state.tasks["task-steps"].steps["2"].stage === "완료", "(h-2) 단계별 상태 맵에 각각 유지");
+check(st5.state.tasks["task-steps"].stage === null, "(h-2) 1·2단계 완료만으로 task-level 완료가 되지 않음(step 완료 ≠ task 완료)");
+check(st6.action === "recorded" && st6.state.tasks["task-steps"].stage === "완료", "(h-2) task-level 완료(step_order 없음) 전이 기록");
+check(st7.action === "noop-terminal" && st7.terminalScope === "task", "(h-2) task-level 완료 이후 task-level 이벤트는 전체 terminal 차단");
+check(st8.action === "noop-terminal" && st8.terminalScope === "task", "(h-2) task-level 완료 이후 단계 이벤트도 전체 terminal 차단");
+check(st6.state.tasks["task-steps"].steps["1"].stage === "완료" && st6.state.tasks["task-steps"].steps["2"].stage === "완료", "(h-2) task 완료 후에도 단계 상태 보존");
+
 /* (f) 동시 별도 task_id 독립 처리 — task-2 이벤트가 task-1 상태를 바꾸지 않음 */
 const beforeTask1 = sE2.state.tasks["task-1"];
 const sF1 = taskEvents.applyEvent(sE2.state, ev({ task_id: "task-2", stage: "계획", source_message_id: "msg_source_2", updated_at: "2027-01-01T05:02:00.000Z", idempotency_key: "evt-t2-plan" }));
@@ -1101,6 +1121,52 @@ check(explicitState && explicitState.source === "explicit" && explicitState.text
 const fallbackState = taskflow.resolveWorkState(noReport, { key: "held", text: "보류/미실행" });
 check(fallbackState && fallbackState.source === "fallback" && fallbackState.key === "held" && fallbackState.text === "보류/미실행", "명시 이벤트가 없으면 접두사 주의 배지 fallback");
 check(taskflow.resolveWorkState(noReport, null) === null, "둘 다 없으면 업무 상태 없음");
+
+/* 단계 완료 ≠ 전체 작업 완료 (flow 뷰): 단계 1·2 완료만으로 taskCompleted 가 되지 않고 task-level 완료 후에만 완료 */
+function sepEv(overrides) {
+  return Object.assign(
+    {
+      task_id: "task-sep",
+      source_message_id: "msg_sep_src",
+      stage: "진행",
+      updated_at: "2027-01-01T05:00:00.000Z",
+      reason: "근거",
+      idempotency_key: "sep"
+    },
+    overrides || {}
+  );
+}
+let sepFlow = taskflow.createFlowState();
+sepFlow = taskflow.registerPlan(sepFlow, {
+  task_id: "task-sep",
+  source_message_id: "msg_sep_src",
+  steps: [
+    { order: 1, label: "a", assignee: "x" },
+    { order: 2, label: "b", assignee: "y" }
+  ]
+}).state;
+sepFlow = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "진행", step_order: 1, updated_at: "2027-01-01T05:00:00.000Z", idempotency_key: "sep-1" })).state;
+sepFlow = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "완료", step_order: 1, updated_at: "2027-01-01T05:10:00.000Z", idempotency_key: "sep-2" })).state;
+const sepMid = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "진행", step_order: 2, updated_at: "2027-01-01T05:20:00.000Z", idempotency_key: "sep-3" }));
+check(sepMid.ok && sepMid.applied, "1단계 완료 후 2단계 진행 전이가 기록됨");
+sepFlow = sepMid.state;
+const sepMid2 = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "완료", step_order: 2, updated_at: "2027-01-01T05:30:00.000Z", idempotency_key: "sep-4" }));
+check(sepMid2.ok && sepMid2.applied, "1단계 완료 후 2단계 완료 전이가 기록됨");
+sepFlow = sepMid2.state;
+const sepView = taskflow.buildTaskFlowView(sepFlow, { id: "msg_sep_src" });
+check(sepView.taskCompleted === false && sepView.taskStageReported === false, "단계 1·2 완료만으로 task 완료로 보지 않음(step 완료 ≠ task 완료)");
+check(sepView.steps[0].state === "완료" && sepView.steps[1].state === "완료", "단계별 상태 각각 유지");
+check(sepView.headline.indexOf("전체 작업 상태 미보고") !== -1, "단계 완료 headline 에 전체 작업 상태 미보고 병기");
+const sepState = taskflow.resolveWorkState(sepView, null);
+check(sepState && sepState.source === "explicit" && sepState.text === "단계 2 완료 · 전체 작업 상태 미보고", "단계 완료를 전체 작업 완료로 표기하지 않음");
+const sepDone = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "완료", updated_at: "2027-01-01T05:40:00.000Z", idempotency_key: "sep-5" }));
+check(sepDone.ok && sepDone.applied, "task-level 완료(step_order 없음) 전이 기록");
+sepFlow = sepDone.state;
+const sepViewDone = taskflow.buildTaskFlowView(sepFlow, { id: "msg_sep_src" });
+check(sepViewDone.taskCompleted === true && sepViewDone.taskStage === "완료" && sepViewDone.currentStageScope === "task", "task-level 완료 후에만 전체 작업 완료");
+check(taskflow.resolveWorkState(sepViewDone, null).text === "전체 작업 완료", "task-level 완료 표시는 전체 작업 완료");
+const sepAfterDone = taskflow.recordStageEvent(sepFlow, sepEv({ stage: "진행", step_order: 1, updated_at: "2027-01-01T05:50:00.000Z", idempotency_key: "sep-6" }));
+check(sepAfterDone.action === "noop-terminal" && sepAfterDone.terminalScope === "task", "task-level 완료 이후에만 전체 terminal 차단");
 
 console.log("");
 if (failures) {

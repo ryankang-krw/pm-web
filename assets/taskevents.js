@@ -15,12 +15,14 @@
  *                         저장은 UTC ISO(canonical) · 표시는 KST(UTC+9)
  *   - reason            : 짧은 근거(선택, 최대 200자)
  *   - idempotency_key   : 중복 방지 키(선택, 최대 128자). 없으면 task_id|stage|updated_at 로 대체
- *   - step_order        : 작업 계획 단계 번호(선택, 1 이상 정수). 있으면 그 계획 단계의 실제 상태·근거로만 쓰입니다.
+ *   - step_order        : 작업 계획 단계 번호(선택, 1 이상 정수). 있으면 그 계획 단계의 실제 상태·근거로만 쓰이고
+ *                         task.steps[step_order] 별도 맵에 유지됩니다(task.stage 는 task-level 이벤트만 갱신).
  *                         (계획 단계 정의는 assets/taskflow.js — 여기서는 명시 값 통과·기록만)
  *
  * 리듀서 규칙 (applyEvent — 입력 상태를 변형하지 않고 새 상태를 반환)
  *   (a) 같은 task_id + 같은 stage 반복 수신 → 이력/알림/기록 0 (noop-same-stage).
- *       단, step_order 가 다르면 다른 계획 단계의 전이이므로 기록합니다(step_order 없는 기존 호출은 그대로 no-op).
+ *       비교 범위는 상태 수준별로 분리합니다: task-level(step_order 없음)은 task 전체 stage 끼리,
+ *       단계(step_order 숫자)는 그 단계의 현재 상태 끼리 비교합니다(다른 단계의 같은 stage 는 전이로 기록).
  *       단, 별도 watermark meta(state.meta.watermarks[task_id] = 최대 관측 updated_at)만 전진시킵니다.
  *       예: 진행 10:00 수용 → 진행 10:10 no-op(watermark 10:10) → 검수 10:05 도착 시 더 오래된
  *       이벤트로 거부(noop-stale, 이력/알림 0).
@@ -34,7 +36,11 @@
  *   (e) 보류 → 진행 등 복귀 전이 허용
  *   (f) 서로 다른 task_id 는 완전히 독립(한 작업의 이벤트가 다른 작업 상태를 바꾸지 않음)
  *   (g) stage 가 실제로 바뀐 전이에서만 이력 1줄 + 알림 1건 기록(recorded)
- *   (h) 완료는 종료 상태 — 완료 이후의 다른 stage 이벤트는 기록하지 않음(noop-terminal)
+ *   (h) 완료(종료 상태)는 범위별로 분리합니다.
+ *       - task-level(step_order 없음) stage 가 완료면 모든 후속 전이를 차단(noop-terminal, terminalScope "task").
+ *       - 단계(step_order 숫자)의 완료는 그 단계만 terminal — 같은 단계의 다른 stage 만 차단(terminalScope "step").
+ *         다른 단계(step_order=2 등)나 task-level 완료(step_order null) 전이는 막지 않습니다.
+ *       - 단계 완료만으로 task 전체 stage(task.stage)는 완료가 되지 않습니다(step 완료 ≠ task 완료).
  *   (i) 허용 외 stage·필수 필드 누락·형식 오류·타임존 없는 시각은 거부(rejected, 상태 변경 없음)
  *   (j) 기존 task 에 다른 source_message_id 가 오면 rejected(명시적 연관 왜곡 방지, 상태 변경 없음)
  *
@@ -293,12 +299,32 @@
           "source_message_id does not match existing task " + ev.task_id
         ]);
       }
+    }
 
-      /* (a) 같은 task_id + 같은 stage 반복 → 이력/알림 0. watermark(최대 관측 시각)만 전진.
-       *     단 step_order 가 다르면 다른 계획 단계의 전이이므로 기록합니다. */
-      var existingStep = existing.last_step_order === undefined ? null : existing.last_step_order;
-      var evStep = ev.step_order === undefined ? null : ev.step_order;
-      if (existing.stage === ev.stage && existingStep === evStep) {
+    /* 상태 수준 분리: step_order 없음 = task-level(전체 작업 상태), step_order 숫자 = 그 단계 상태 */
+    var evStep = ev.step_order === undefined ? null : ev.step_order;
+    var existingTaskStage =
+      existing && typeof existing.stage === "string" ? existing.stage : null;
+    var existingSteps = existing && existing.steps ? existing.steps : createMap();
+    var existingStepState =
+      existing && evStep !== null && hasOwn(existingSteps, String(evStep))
+        ? existingSteps[String(evStep)]
+        : null;
+    var previousStage =
+      evStep === null
+        ? existingTaskStage
+        : existingStepState
+          ? existingStepState.stage
+          : null;
+
+    if (existing) {
+      /* (a) 같은 수준 안에서 같은 stage 반복 → 이력/알림 0. watermark(최대 관측 시각)만 전진.
+       *     task-level 은 task 전체 stage 끼리, 단계는 그 단계 상태 끼리 비교합니다. */
+      var sameStage =
+        evStep === null
+          ? existingTaskStage === ev.stage
+          : !!(existingStepState && existingStepState.stage === ev.stage);
+      if (sameStage) {
         if (isFinite(nextMs) && (!isFinite(wmMs) || nextMs > wmMs)) {
           var advanced = copyMap(watermarksOf(base));
           advanced[ev.task_id] = ev.updated_at;
@@ -319,9 +345,19 @@
         });
       }
 
-      /* (h) 완료(종료 상태) 이후 다른 stage → 무시 */
-      if (TERMINAL_STAGES[existing.stage] === true) {
-        return noopResult(base, "noop-terminal", checked);
+      /* (h) 종료(완료) 가드 — task-level 완료만 전체 차단, 단계 완료는 그 단계에만 적용 */
+      if (existingTaskStage !== null && TERMINAL_STAGES[existingTaskStage] === true) {
+        return noopResult(base, "noop-terminal", checked, { terminalScope: "task" });
+      }
+      if (
+        evStep !== null &&
+        existingStepState &&
+        TERMINAL_STAGES[existingStepState.stage] === true
+      ) {
+        return noopResult(base, "noop-terminal", checked, {
+          terminalScope: "step",
+          step_order: evStep
+        });
       }
 
       /* (c) 순서 역전: watermark(최대 관측 시각)와 같거나 이전이면 이력 없이 무시 */
@@ -334,8 +370,9 @@
     var line = {
       task_id: ev.task_id,
       stage: ev.stage,
-      previous_stage: existing ? existing.stage : null,
-      from_stage: existing ? existing.stage : null,
+      previous_stage: previousStage,
+      from_stage: previousStage,
+      scope: evStep === null ? "task" : "step",
       source_message_id: existing && existing.source_message_id
         ? existing.source_message_id
         : ev.source_message_id,
@@ -343,18 +380,59 @@
       updated_at: ev.updated_at,
       updated_kst: ev.updated_kst,
       reason: ev.reason,
-      step_order: ev.step_order === undefined ? null : ev.step_order,
+      step_order: evStep,
       idempotency_key: key
     };
     var history = existing ? existing.history.concat([line]) : [line];
+
+    /* 단계별 상태 맵(step_order 숫자) — task-level stage 와 별도 유지 */
+    var nextSteps = existingSteps;
+    if (evStep !== null) {
+      nextSteps = copyMap(existingSteps);
+      nextSteps[String(evStep)] = {
+        step_order: evStep,
+        stage: ev.stage,
+        reason: ev.reason,
+        updated_at: ev.updated_at,
+        updated_kst: ev.updated_kst,
+        event_source_message_id: ev.source_message_id,
+        first_recorded_at: existingStepState
+          ? existingStepState.first_recorded_at
+          : ev.updated_at,
+        terminal: TERMINAL_STAGES[ev.stage] === true
+      };
+    }
+
+    /* task 전체 stage 는 step_order 없는 task-level 이벤트만 갱신 — 단계 완료로 task 완료가 되지 않음 */
     var task = {
       task_id: ev.task_id,
       source_message_id: line.source_message_id,
-      stage: ev.stage,
+      stage: evStep === null ? ev.stage : existingTaskStage,
+      stage_updated_at:
+        evStep === null
+          ? ev.updated_at
+          : existing && existing.stage_updated_at
+            ? existing.stage_updated_at
+            : null,
+      stage_updated_kst:
+        evStep === null
+          ? ev.updated_kst
+          : existing && existing.stage_updated_kst
+            ? existing.stage_updated_kst
+            : null,
+      stage_reason:
+        evStep === null
+          ? ev.reason
+          : existing && typeof existing.stage_reason === "string"
+            ? existing.stage_reason
+            : "",
+      current_stage: ev.stage,
+      current_step_order: evStep,
       reason: ev.reason,
       updated_at: ev.updated_at,
       updated_kst: ev.updated_kst,
-      last_step_order: ev.step_order === undefined ? null : ev.step_order,
+      last_step_order: evStep,
+      steps: nextSteps,
       first_recorded_at: existing ? existing.first_recorded_at : ev.updated_at,
       history: history
     };
@@ -377,11 +455,12 @@
     var notification = {
       task_id: ev.task_id,
       stage: ev.stage,
-      previous_stage: existing ? existing.stage : null,
+      previous_stage: previousStage,
+      scope: evStep === null ? "task" : "step",
       updated_at: ev.updated_at,
       updated_kst: ev.updated_kst,
       reason: ev.reason,
-      step_order: ev.step_order === undefined ? null : ev.step_order,
+      step_order: evStep,
       source_message_id: line.source_message_id
     };
     return {

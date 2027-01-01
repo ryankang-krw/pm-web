@@ -307,8 +307,9 @@
   }
 
   /*
-   * '보류/미실행' 업무 상태 주의 배지 (정확도 보완).
-   *  - 답변 텍스트(있으면) 또는 지시 원문이 정확히 '[보류/미실행]' 접두사로 시작할 때만 참입니다.
+   * '보류/미실행' 업무 상태 주의 배지 (정확도 보완 · reply 접두사 한정).
+   *  - AI reply 텍스트가 정확히 '[보류/미실행]' 접두사로 시작할 때만 참입니다(앞 공백만 허용).
+   *  - 요청 원문(message)은 보지 않습니다 — 지시 원문에만 '[보류/미실행]' 이 있어도 reply 에 없으면 판정하지 않음.
    *  - 앞 공백은 허용하지만, 부분 문자열·일반 키워드(보류/미실행/실패 등)·전각 괄호·기타 변형은 추정하지 않습니다.
    *  - 답변 완료 통계(classify)는 바꾸지 않습니다 — reply 가 있으면 답변 완료로 그대로 집계합니다.
    *  - 작업 단계(stage)가 아니므로 가짜 stage·진행률로 매핑하지 않습니다.
@@ -321,9 +322,7 @@
 
   function isHeldNotRun(item) {
     if (!item) return false;
-    var source =
-      typeof item.reply === "string" && item.reply.trim() ? item.reply : item.message;
-    return hasExactHeldPrefix(source);
+    return hasExactHeldPrefix(item.reply);
   }
 
   /* 업무 상태 배지: 명시 단계 이벤트가 있으면 그것이 우선(PM.taskflow.resolveWorkState), 없으면 접두사 배지. */
@@ -335,6 +334,28 @@
       return PM.taskflow.resolveWorkState(flowView, fallback);
     }
     return fallback;
+  }
+
+  /* 항목의 명시 flow 뷰(계획·단계 이벤트) — taskflow 모듈이 없으면 null. */
+  function flowViewFor(item, now) {
+    if (!PM.taskflow || typeof PM.taskflow.buildTaskFlowView !== "function") return null;
+    return PM.taskflow.buildTaskFlowView(
+      ensureFlowState(),
+      item,
+      now === undefined ? nowMs() : now
+    );
+  }
+
+  /* 카드 배지·상세 배지·상단 held count·정렬이 모두 같은 기준을 쓰도록 한 곳에서 계산합니다. */
+  function workStateFor(item, now) {
+    return workStateInfo(item, flowViewFor(item, now));
+  }
+
+  /* 표시 업무 상태가 '보류/미실행' 주의 배지(reply 접두사 fallback)일 때만 참.
+   * 명시 상태 이벤트가 있으면 그 상태가 우선하므로 held 로 세지 않습니다. */
+  function isHeldWorkState(item, now) {
+    var state = workStateFor(item, now);
+    return !!(state && state.source === "fallback" && state.key === "held");
   }
 
   function workStateBadge(state) {
@@ -488,10 +509,10 @@
   }
 
   /* 주의 필요 먼저 → 대기 긴 순(지시가 오래된 순) → 답변 없는 종료 → 최근 답변 순.
-   * '보류/미실행' 업무 상태 주의 항목은 리스트 상단으로 올립니다. */
+   * '보류/미실행' 업무 상태 주의 항목(reply 접두사, 명시 상태가 덮지 않는 항목만)은 리스트 상단으로 올립니다. */
   function compareListItems(a, b, now) {
-    var ah = isHeldNotRun(a) ? 0 : 1;
-    var bh = isHeldNotRun(b) ? 0 : 1;
+    var ah = isHeldWorkState(a, now) ? 0 : 1;
+    var bh = isHeldWorkState(b, now) ? 0 : 1;
     if (ah !== bh) return ah - bh;
     var aa = needsAttention(a, now) ? 0 : 1;
     var ba = needsAttention(b, now) ? 0 : 1;
@@ -671,7 +692,7 @@
         pendingUnread += 1;
       }
       if (needsAttention(item, now)) attention += 1;
-      if (isHeldNotRun(item)) held += 1;
+      if (isHeldWorkState(item, now)) held += 1;
       if (isAnswerTarget(item)) {
         answerTargets += 1;
         if (cls === "done") answeredTargets += 1;
@@ -777,9 +798,7 @@
     var button = document.createElement("button");
     button.type = "button";
     button.className = "task-card";
-    var flowView = PM.taskflow
-      ? PM.taskflow.buildTaskFlowView(ensureFlowState(), item, now)
-      : null;
+    var flowView = flowViewFor(item, now);
     var workState = workStateInfo(item, flowView);
     if (needsAttention(item, now) || workState) button.classList.add("is-attention");
     button.setAttribute("data-id", item.id);
@@ -869,9 +888,7 @@
     var actor = actorInfo(item.sender, item.authKind);
     var group = groupInfo(groupKeyFor(item));
     var replyActor = replyActorInfo(item);
-    var flowView = PM.taskflow
-      ? PM.taskflow.buildTaskFlowView(ensureFlowState(), item, now)
-      : null;
+    var flowView = flowViewFor(item, now);
     var workState = workStateInfo(item, flowView);
 
     els.detailBody.appendChild(make("p", "board-detail-task-title", excerpt(item.message, 80)));
@@ -1395,7 +1412,9 @@
     isAnswerTarget: isAnswerTarget,
     hasExactHeldPrefix: hasExactHeldPrefix,
     isHeldNotRun: isHeldNotRun,
+    isHeldWorkState: isHeldWorkState,
     workStateInfo: workStateInfo,
+    workStateFor: workStateFor,
     parseFeedData: parseFeedData,
     hasRead: hasRead,
     needsAttention: needsAttention,

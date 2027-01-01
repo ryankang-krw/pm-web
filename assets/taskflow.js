@@ -303,7 +303,9 @@
    * buildTaskFlowView(flowState, item, now)
    *  - item 은 정규화된 feed 항목(또는 { id }) — item.id(source_message_id) 로만 계획·이벤트를 찾습니다.
    *  - 반환: reported / headline / planReported / stageReported / plan / steps / history / currentStage /
-   *          currentStageKst / diagram / emptyReason
+   *          currentStageKst / taskStage / taskStageReported / taskCompleted / diagram / emptyReason
+   *  - task 전체 상태(task-level, step_order 없음)와 단계별 상태(task.steps[step_order])를 분리해서 읽습니다.
+   *    단계 완료만으로는 task 완료(taskCompleted)가 되지 않습니다(step 완료 ≠ task 완료).
    */
   function buildTaskFlowView(flowState, item, now) {
     var te = taskEventsApi();
@@ -318,23 +320,65 @@
     var planReported = !!plan;
     var reported = planReported || stageReported;
 
+    /* task 전체 상태(task-level) vs 단계별 상태(step_order) 분리 */
+    var taskStage = task && typeof task.stage === "string" && task.stage ? task.stage : null;
+    var taskStageKst = taskStage ? task.stage_updated_kst || task.updated_kst || null : null;
+    var stepStates = task && task.steps ? task.steps : null;
+    var lastLine = history.length ? history[history.length - 1] : null;
+    var currentStepOrder =
+      task && task.current_step_order !== undefined && task.current_step_order !== null
+        ? task.current_step_order
+        : lastLine && lastLine.step_order !== undefined
+          ? lastLine.step_order
+          : null;
+    var currentStage = taskStage
+      ? taskStage
+      : task && typeof task.current_stage === "string" && task.current_stage
+        ? task.current_stage
+        : task && typeof task.stage === "string" && task.stage
+          ? task.stage
+          : null;
+    var currentStageKst = taskStage
+      ? taskStageKst
+      : task
+        ? task.updated_kst || null
+        : null;
+    var currentStageScope = taskStage
+      ? "task"
+      : task && currentStage
+        ? currentStepOrder === null
+          ? "task"
+          : "step"
+        : null;
+    var terminalStages = te && te.TERMINAL_STAGES ? te.TERMINAL_STAGES : ["완료"];
+    var currentStageTerminal =
+      !!currentStage && terminalStages.indexOf(currentStage) !== -1;
+    var taskCompleted = taskStage === "완료";
+
     var steps = [];
     if (plan) {
       steps = plan.steps.map(function (step) {
+        var direct =
+          stepStates && Object.prototype.hasOwnProperty.call(stepStates, String(step.order))
+            ? stepStates[String(step.order)]
+            : null;
         var match = null;
         history.forEach(function (line) {
           if (line.step_order === step.order) match = line;
         });
+        var stateSource = direct || match;
         return {
           order: step.order,
           label: step.label,
           assignee: step.assignee,
-          reported: !!match,
-          state: match ? match.stage : UNREPORTED,
-          changedAtKst: match ? match.updated_kst : null,
-          changedAt: match ? match.updated_at : null,
-          evidence: match ? match.reason || "" : "",
-          sourceMessageId: match ? match.event_source_message_id || sourceMessageId : null
+          reported: !!stateSource,
+          state: stateSource ? stateSource.stage : UNREPORTED,
+          changedAtKst: stateSource ? stateSource.updated_kst : null,
+          changedAt: stateSource ? stateSource.updated_at : null,
+          evidence: stateSource ? stateSource.reason || "" : "",
+          sourceMessageId: stateSource
+            ? stateSource.event_source_message_id || sourceMessageId
+            : null
         };
       });
     }
@@ -357,7 +401,18 @@
     var headline;
     if (!reported) headline = UNREPORTED_HEADLINE;
     else if (planReported && !stageReported) headline = PLAN_REPORTED_STAGE_UNREPORTED;
-    else headline = task.stage + " · " + task.updated_kst;
+    else if (taskStage) headline = taskStage + " · " + (taskStageKst || task.updated_kst);
+    else if (lastLine && lastLine.step_order !== null && lastLine.step_order !== undefined) {
+      /* 단계 상태만 보고됨 — 단계 완료를 전체 작업 완료로 읽지 않도록 전체 작업 상태 미보고를 병기 */
+      headline =
+        "단계 " +
+        lastLine.step_order +
+        " " +
+        lastLine.stage +
+        " · " +
+        lastLine.updated_kst +
+        (terminalStages.indexOf(lastLine.stage) !== -1 ? " (전체 작업 상태 미보고)" : "");
+    } else headline = currentStage + " · " + currentStageKst;
 
     return {
       sourceMessageId: sourceMessageId,
@@ -381,14 +436,22 @@
           stage: line.stage,
           previousStage: line.previous_stage === undefined ? null : line.previous_stage,
           stepOrder: line.step_order === undefined ? null : line.step_order,
+          scope: line.scope || (line.step_order === null || line.step_order === undefined ? "task" : "step"),
           updatedAt: line.updated_at,
           updatedAtKst: line.updated_kst,
           evidence: line.reason || "",
           sourceMessageId: line.event_source_message_id || line.source_message_id || null
         };
       }),
-      currentStage: task ? task.stage : null,
-      currentStageKst: task ? task.updated_kst : null,
+      currentStage: currentStage,
+      currentStageKst: currentStageKst,
+      currentStageScope: currentStageScope,
+      currentStepOrder: currentStepOrder,
+      currentStageTerminal: currentStageTerminal,
+      taskStage: taskStage,
+      taskStageReported: !!taskStage,
+      taskStageKst: taskStageKst,
+      taskCompleted: taskCompleted,
       diagram: {
         reported: stageReported,
         placeholder: !stageReported,
@@ -403,14 +466,30 @@
    *  - 명시 단계 이벤트(stage)가 있으면 그 명시 업무 상태가 항상 우선합니다.
    *  - 없을 때만 호출자가 넘긴 fallback(예: 정확한 접두사 '[보류/미실행]' 로 판별한 주의 배지)을 씁니다.
    *  - fallback 은 작업 단계(stage)가 아니라 주의 배지이며, 작업 단계 흐름·진행률로 매핑하지 않습니다.
+   *  - task 전체 상태(task-level, step_order 없음)가 있으면 그것이 우선하고, 단계 상태만 있으면
+   *    단계 완료를 전체 작업 완료로 표기하지 않습니다(step 완료 ≠ task 완료).
    */
   function resolveWorkState(flowView, fallback) {
     if (flowView && flowView.stageReported && flowView.currentStage) {
+      if (flowView.taskStageReported && flowView.taskStage) {
+        return {
+          key: "explicit",
+          text: flowView.taskStage === "완료" ? "전체 작업 완료" : flowView.taskStage,
+          source: "explicit",
+          stage: flowView.taskStage,
+          scope: "task"
+        };
+      }
+      var stepOnlyTerminal =
+        flowView.currentStageScope === "step" && flowView.currentStageTerminal;
       return {
         key: "explicit",
-        text: flowView.currentStage,
+        text: stepOnlyTerminal
+          ? "단계 " + flowView.currentStepOrder + " 완료 · 전체 작업 상태 미보고"
+          : flowView.currentStage,
         source: "explicit",
-        stage: flowView.currentStage
+        stage: flowView.currentStage,
+        scope: flowView.currentStageScope || "step"
       };
     }
     if (fallback && typeof fallback === "object" && fallback.key) {
