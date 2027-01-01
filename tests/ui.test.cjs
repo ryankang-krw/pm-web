@@ -8926,7 +8926,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("작업 현황판 feed taskflow atomic 검증: 잘못된 plan/event·비배열 steps/events·source/task collision 은 해당 항목 전체 폐기(부분 적용 금지) — 정상 항목은 그대로 렌더", async function () {
+  await test("작업 현황판 feed taskflow atomic 검증: 잘못된 plan/event·비배열 steps/events·source/task collision 은 충돌 연루 항목 모두 폐기(선착순 없음 · 부분 적용 금지) — 무관한 정상 항목은 그대로 렌더", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -9107,14 +9107,14 @@ async function test(name, fn) {
       assert.strictEqual(taskCards(doc).length, 14, "폐기 항목이 있어도 14개 카드 모두 렌더");
       assert.strictEqual(JSON.stringify(board.getFlowIngestStats()), JSON.stringify({
         items: 12,
-        plans: 2,
-        events: 3,
-        skippedItems: 10,
+        plans: 1,
+        events: 1,
+        skippedItems: 11,
         rejectedPlans: 2,
         rejectedEvents: 3
-      }), "항목 단위 atomic 폐기 통계(폐기 항목은 plan/event 모두 미적용)");
+      }), "항목 단위 atomic 폐기 통계(폐기 항목은 plan/event 모두 미적용 · collision 은 선착순 첫 카드도 폐기)");
 
-      [arrayFlow, wrongContract, mismatched, badPlan, badEvent, eventsNotArray, eventsMissing, planStepsNotArray, stepsPropBad, dupTask].forEach(function (id) {
+      [arrayFlow, wrongContract, mismatched, badPlan, badEvent, eventsNotArray, eventsMissing, planStepsNotArray, stepsPropBad, validItem, dupTask].forEach(function (id) {
         const card = taskCard(doc, id);
         assert.strictEqual(card.getAttribute("data-work-state"), null, id + " 는 항목 전체 폐기 → 명시 상태 없음(미보고)");
         card.click();
@@ -9126,36 +9126,23 @@ async function test(name, fn) {
 
       /* 부분 적용 금지: 폐기된 항목의 plan·유효 이벤트도 상태에 남지 않음 */
       const flowState = board.getFlowState();
-      assert.deepStrictEqual(Object.keys(flowState.plans).sort(), ["task-valid-item", "task-valid-other"]);
-      assert.deepStrictEqual(Object.keys(flowState.events.tasks).sort(), ["task-valid-item", "task-valid-other"]);
-      ["task-badplan", "task-badevent", "task-events-notarr", "task-events-missing", "task-plan-notarr", "task-steps-prop"].forEach(function (taskId) {
+      assert.deepStrictEqual(Object.keys(flowState.plans).sort(), ["task-valid-other"], "collision(task-valid-item) 연루 항목은 첫 카드(validItem)도 plan 미적용");
+      assert.deepStrictEqual(Object.keys(flowState.events.tasks).sort(), ["task-valid-other"], "collision(task-valid-item) 연루 항목은 첫 카드(validItem)도 event 미적용");
+      ["task-badplan", "task-badevent", "task-events-notarr", "task-events-missing", "task-plan-notarr", "task-steps-prop", "task-valid-item"].forEach(function (taskId) {
         assert.strictEqual(flowState.plans[taskId], undefined, taskId + " plan 부분 적용 없음");
         assert.strictEqual(flowState.events.tasks[taskId], undefined, taskId + " event 부분 적용 없음");
       });
-      assert.strictEqual(flowState.events.tasks["task-valid-item"].history.length, 2, "정상 항목은 영향 없음");
+      assert.strictEqual(flowState.events.tasks["task-valid-other"].history.length, 1, "무관한 정상 항목은 영향 없음");
 
-      /* 정상 항목 렌더 유지 */
-      const validCard = taskCard(doc, validItem);
-      assert.strictEqual(validCard.getAttribute("data-work-state"), "explicit");
-      assert.ok(validCard.querySelector(".board-badge--work-explicit").textContent.indexOf("단계 1 완료 · 전체 작업 상태 미보고") !== -1);
-      validCard.click();
-      let body = doc.getElementById("board-detail-body");
-      let section = body.querySelector('[data-detail-section="taskflow"]');
-      assert.strictEqual(section.getAttribute("data-flow-reported"), "true");
-      let steps = section.querySelectorAll(".flow-step");
-      assert.strictEqual(steps.length, 2);
-      assert.strictEqual(steps[0].getAttribute("data-step-state"), "완료");
-      assert.strictEqual(steps[1].getAttribute("data-step-state"), "미보고");
-      assert.strictEqual(section.querySelectorAll(".flow-history-item").length, 2);
-
+      /* 무관한 정상 항목 렌더 유지 */
       const otherCard = taskCard(doc, validOther);
       assert.strictEqual(otherCard.getAttribute("data-work-state"), "explicit");
       otherCard.click();
-      body = doc.getElementById("board-detail-body");
-      section = body.querySelector('[data-detail-section="taskflow"]');
+      let body = doc.getElementById("board-detail-body");
+      let section = body.querySelector('[data-detail-section="taskflow"]');
       assert.strictEqual(section.getAttribute("data-flow-reported"), "true");
       assert.ok(section.querySelector(".flow-headline").textContent.indexOf("단계 1 진행 · 2027-01-01 16:00 KST") === 0, section.querySelector(".flow-headline").textContent);
-      steps = section.querySelectorAll(".flow-step");
+      const steps = section.querySelectorAll(".flow-step");
       assert.strictEqual(steps.length, 1);
       assert.strictEqual(steps[0].getAttribute("data-step-state"), "진행");
 
@@ -9168,7 +9155,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("작업 현황판 feed taskflow atomic helper: 중복 source/task collision 폐기 · 정상 noop 이벤트(중복 key·같은 단계·역전)는 항목 유지 · planless/late plan 투영 유지", async function () {
+  await test("작업 현황판 feed taskflow atomic helper: 중복 source/task collision 은 연루 항목 모두 폐기(선착순 없음) · 정상 noop 이벤트(중복 key·같은 단계·역전)는 항목 유지 · planless/late plan 투영 유지", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -9296,20 +9283,20 @@ async function test(name, fn) {
       const built = helpers.buildFlowStateFromFeed(items);
       assert.strictEqual(JSON.stringify(built.stats), JSON.stringify({
         items: 7,
-        plans: 3,
-        events: 6,
-        skippedItems: 3,
+        plans: 2,
+        events: 5,
+        skippedItems: 4,
         rejectedPlans: 0,
         rejectedEvents: 0
-      }), "collision 3건 폐기 · noop 은 거부 아님 · planless/late plan 유지");
+      }), "collision 연루 4건(msgA 3건 + task-helper-a 공유 1건) 모두 폐기 · noop 은 거부 아님 · planless/late plan 유지");
       const state = built.state;
-      assert.deepStrictEqual(Object.keys(state.plans).sort(), ["task-helper-a", "task-helper-c", "task-helper-d"]);
-      assert.deepStrictEqual(Object.keys(state.events.tasks).sort(), ["task-helper-a", "task-helper-c", "task-helper-d", "task-helper-e"]);
+      assert.deepStrictEqual(Object.keys(state.plans).sort(), ["task-helper-c", "task-helper-d"]);
+      assert.deepStrictEqual(Object.keys(state.events.tasks).sort(), ["task-helper-c", "task-helper-d", "task-helper-e"]);
+      assert.strictEqual(state.plans["task-helper-a"], undefined, "중복 task 첫 항목(선착)도 plan 미적용");
+      assert.strictEqual(state.events.tasks["task-helper-a"], undefined, "중복 task 첫 항목(선착)도 event 미적용");
       assert.strictEqual(state.plans["task-helper-b"], undefined, "중복 source plan 미적용");
       assert.strictEqual(state.plans["task-helper-b2"], undefined, "중복 source planless 미적용");
       assert.strictEqual(state.events.tasks["task-helper-b2"], undefined);
-      assert.strictEqual(state.events.tasks["task-helper-a"].source_message_id, msgA, "충돌 항목이 기존 정상 task 를 오염시키지 않음");
-      assert.strictEqual(state.events.tasks["task-helper-a"].history.length, 1, "기존 정상 task 이력 불변");
       assert.strictEqual(state.events.tasks["task-helper-c"].history.length, 1, "noop 이벤트는 이력을 늘리지 않음");
       assert.strictEqual(state.events.tasks["task-helper-c"].steps["1"].stage, "진행");
       assert.strictEqual(
@@ -9333,6 +9320,135 @@ async function test(name, fn) {
       assert.strictEqual(planlessView.stageReported, true);
       assert.strictEqual(planlessView.headline.indexOf("접수 · 2027-01-01 14:40 KST"), 0, planlessView.headline);
       void doc;
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 feed taskflow pre-scan: 같은 task_id 다른 source 는 순서 A,B / B,A 모두 둘 다 미보고 · 중복 source_message_id 도 둘 다 미보고 · 무관 정상 항목은 유지", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      await openBoard(env);
+      const helpers = win.PM.taskboard.helpers;
+      const contract = "pm-web/taskflow/1";
+      const projectionItem = function (id, taskId, key) {
+        return {
+          id: id,
+          taskflow: {
+            contract: contract,
+            task_id: taskId,
+            source_message_id: id,
+            plan: { task_id: taskId, source_message_id: id, steps: [{ order: 1, label: "단계 하나", assignee: "닷" }] },
+            events: [{
+              task_id: taskId,
+              stage: "진행",
+              source_message_id: id,
+              updated_at: "2027-01-01T06:00:00.000Z",
+              reason: "착수",
+              step_order: 1,
+              idempotency_key: key
+            }]
+          }
+        };
+      };
+      const normal = projectionItem("msg_prescan_normal0001", "task-prescan-normal", "prescan-normal-1");
+
+      /* 같은 task_id · 다른 source_message_id: A,B 와 B,A 둘 다 충돌 2건 모두 미보고 */
+      ["AB", "BA"].forEach(function (order) {
+        const a = projectionItem("msg_prescan_same_a0001", "task-prescan-same", "prescan-a-" + order);
+        const b = projectionItem("msg_prescan_same_b0001", "task-prescan-same", "prescan-b-" + order);
+        const items = order === "AB" ? [a, b, normal] : [b, a, normal];
+        const built = helpers.buildFlowStateFromFeed(items);
+        assert.strictEqual(JSON.stringify(built.stats), JSON.stringify({
+          items: 3,
+          plans: 1,
+          events: 1,
+          skippedItems: 2,
+          rejectedPlans: 0,
+          rejectedEvents: 0
+        }), order + ": 같은 task_id 충돌 2건 모두 폐기(선착순 없음) · 무관 정상 1건만 적용");
+        assert.deepStrictEqual(Object.keys(built.state.plans), ["task-prescan-normal"], order + ": 충돌 task plan 미적용");
+        assert.deepStrictEqual(Object.keys(built.state.events.tasks), ["task-prescan-normal"], order + ": 충돌 task event 미적용");
+      });
+
+      /* 중복 source_message_id (같은 item id · 다른 task_id): 둘 다 미보고 */
+      const dupA = projectionItem("msg_prescan_dupsrc001", "task-prescan-dup-a", "prescan-dup-a-1");
+      const dupB = projectionItem("msg_prescan_dupsrc001", "task-prescan-dup-b", "prescan-dup-b-1");
+      const dupBuilt = helpers.buildFlowStateFromFeed([dupA, dupB, normal]);
+      assert.strictEqual(JSON.stringify(dupBuilt.stats), JSON.stringify({
+        items: 3,
+        plans: 1,
+        events: 1,
+        skippedItems: 2,
+        rejectedPlans: 0,
+        rejectedEvents: 0
+      }), "중복 source_message_id 2건 모두 폐기 · 무관 정상 1건만 적용");
+      assert.deepStrictEqual(Object.keys(dupBuilt.state.plans), ["task-prescan-normal"], "중복 source task plan 미적용");
+      assert.deepStrictEqual(Object.keys(dupBuilt.state.events.tasks), ["task-prescan-normal"], "중복 source task event 미적용");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판 feed taskflow pre-scan UI 렌더: 같은 task_id 충돌 카드는 첫 카드도 포함 둘 다 미보고 · 무관 정상 항목만 단계 표시", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const idA = "msg_prescan_ui_a000001";
+      const idB = "msg_prescan_ui_b000001";
+      const idNormal = "msg_prescan_ui_norm001";
+      const preflow = function (id, taskId, key) {
+        return {
+          contract: "pm-web/taskflow/1",
+          task_id: taskId,
+          source_message_id: id,
+          plan: { task_id: taskId, source_message_id: id, steps: [{ order: 1, label: "해당 단계", assignee: "닷" }] },
+          events: [{
+            task_id: taskId,
+            stage: "진행",
+            source_message_id: id,
+            updated_at: "2027-01-01T06:00:00.000Z",
+            reason: "착수",
+            step_order: 1,
+            idempotency_key: key
+          }]
+        };
+      };
+      env.server.feed = [
+        boardFeedItem({ id: idA, message: "같은 task_id 첫 번째 항목", target: "dot", created_at: isoAgo(30), taskflow: preflow(idA, "task-prescan-ui", "ui-a-1") }),
+        boardFeedItem({ id: idB, message: "같은 task_id 두 번째 항목", target: "dot", created_at: isoAgo(29), taskflow: preflow(idB, "task-prescan-ui", "ui-b-1") }),
+        boardFeedItem({ id: idNormal, message: "무관한 정상 항목", target: "dot", created_at: isoAgo(28), taskflow: preflow(idNormal, "task-prescan-ui-normal", "ui-normal-1") })
+      ];
+      await openBoard(env);
+      const board = win.PM.taskboard;
+      assert.strictEqual(taskCards(doc).length, 3, "카드 3개 모두 렌더");
+      assert.strictEqual(JSON.stringify(board.getFlowIngestStats()), JSON.stringify({
+        items: 3,
+        plans: 1,
+        events: 1,
+        skippedItems: 2,
+        rejectedPlans: 0,
+        rejectedEvents: 0
+      }), "충돌 2건(첫 카드 포함) 모두 폐기 · 무관 정상 1건만 적용");
+      [idA, idB].forEach(function (id) {
+        const card = taskCard(doc, id);
+        assert.strictEqual(card.getAttribute("data-work-state"), null, id + " 충돌 연루 → 명시 상태 없음(미보고)");
+        card.click();
+        const body = doc.getElementById("board-detail-body");
+        const section = body.querySelector('[data-detail-section="taskflow"]');
+        assert.strictEqual(section.getAttribute("data-flow-reported"), "false", id + " 미보고");
+        assert.ok(body.querySelector('[data-flow-unreported="true"]').textContent.indexOf("계획/작업 단계 미보고") !== -1, id + " 미보고 문구");
+      });
+      const normalCard = taskCard(doc, idNormal);
+      assert.strictEqual(normalCard.getAttribute("data-work-state"), "explicit", "무관 정상 항목은 그대로 명시 상태");
+      normalCard.click();
+      const normalSection = doc.getElementById("board-detail-body").querySelector('[data-detail-section="taskflow"]');
+      assert.strictEqual(normalSection.getAttribute("data-flow-reported"), "true");
+      const normalSteps = normalSection.querySelectorAll(".flow-step");
+      assert.strictEqual(normalSteps.length, 1);
+      assert.strictEqual(normalSteps[0].getAttribute("data-step-state"), "진행");
     } finally {
       env.win.close();
     }

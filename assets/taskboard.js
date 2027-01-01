@@ -174,14 +174,58 @@
    *  - 서버 호출 없음 · synthetic/가짜 stage 합성 없음 · 지시/답변 본문 추정 없음.
    *  - 항목 자신의 id 와 source_message_id 가 일치하는 투영만 소비합니다(다른 작업 상태 오염 방지).
    *  - 항목 단위 atomic 검증: 한 항목의 투영은 격리된 후보 상태에서 계획과 모든 이벤트를 먼저 검증·적용해
-   *    보고, 하나라도 잘못된 plan/event · 비배열 steps/events · 다른 항목과의 source/task
-   *    collision(중복/충돌)이면 그 항목 전체를 폐기(미적용)해 '계획/작업 단계 미보고'로 남깁니다.
-   *    부분 적용은 없습니다(정상 항목의 상태만 커밋).
+   *    보고, 하나라도 잘못된 plan/event · 비배열 steps/events 이면 그 항목 전체를 폐기(미적용)해
+   *    '계획/작업 단계 미보고'로 남깁니다. 부분 적용은 없습니다(정상 항목의 상태만 커밋).
+   *  - 시작 전 pre-scan: 유효한 모양의 identity 를 가진 항목들의 task_id / source_message_id 등장 횟수를
+   *    세어 2건 이상인 충돌 key 를 찾고, 충돌에 연루된 '모든' 항목의 투영을 폐기(미보고)합니다.
+   *    선착순으로 첫 카드만 남기지 않습니다.
    *  - 정상 planless(계획 없는 task-level 이벤트) · noop(리듀서가 무시하는 중복/같은 단계/역전 이벤트) ·
    *    late plan(계획이 뒤늦게 포함된 투영 — 계획을 먼저 등록하고 이벤트를 기록 순서대로 재생)은 그대로 유지합니다.
    */
   function hasOwnKey(map, key) {
     return !!map && Object.prototype.hasOwnProperty.call(map, key);
+  }
+
+  /*
+   * 항목의 투영 identity 가 유효한 모양(계약 일치 · 비어있지 않은 문자열 task_id/item.id ·
+   * source_message_id === item.id)인지 검사해 identity 를 돌려줍니다. 아니면 null.
+   */
+  function projectionIdentity(item) {
+    if (!isPlainObject(item)) return null;
+    var projection = item.taskflow;
+    if (projection === undefined || projection === null) return null;
+    if (!isPlainObject(projection)) return null;
+    if (projection.contract !== TASKFLOW_CONTRACT) return null;
+    if (typeof projection.task_id !== "string" || !projection.task_id) return null;
+    if (typeof item.id !== "string" || !item.id) return null;
+    if (projection.source_message_id !== item.id) return null;
+    return { taskId: projection.task_id, messageId: item.id };
+  }
+
+  /*
+   * buildFlowStateFromFeed 시작 전 pre-scan: 유효한 모양의 identity 를 가진 항목들의
+   * task_id / source_message_id 등장 횟수를 세어, 2건 이상(count > 1)인 충돌 key 집합을 만듭니다.
+   * 충돌에 연루된 항목은 선착순으로 첫 카드만 적용하지 않고 '모두' 미보고 처리합니다.
+   */
+  function collectProjectionCollisions(rawItems) {
+    var taskCounts = Object.create(null);
+    var sourceCounts = Object.create(null);
+    rawItems.forEach(function (item) {
+      var identity = projectionIdentity(item);
+      if (!identity) return;
+      var tKey = "#" + identity.taskId;
+      var sKey = "#" + identity.messageId;
+      taskCounts[tKey] = (taskCounts[tKey] || 0) + 1;
+      sourceCounts[sKey] = (sourceCounts[sKey] || 0) + 1;
+    });
+    var collisions = { taskIds: Object.create(null), messageIds: Object.create(null) };
+    Object.keys(taskCounts).forEach(function (key) {
+      if (taskCounts[key] > 1) collisions.taskIds[key.slice(1)] = true;
+    });
+    Object.keys(sourceCounts).forEach(function (key) {
+      if (sourceCounts[key] > 1) collisions.messageIds[key.slice(1)] = true;
+    });
+    return collisions;
   }
 
   /* 이미 커밋된 다른 항목의 task_id / source_message_id 와 충돌(중복)하는지 검사 */
@@ -282,25 +326,23 @@
     }
     var state = PM.taskflow.createFlowState();
     if (!Array.isArray(rawItems)) return { state: state, stats: stats };
+    /* 선착순 적용 방지: 충돌(task_id 또는 source_message_id 중복)에 연루된 항목은 전부 미보고. */
+    var collisions = collectProjectionCollisions(rawItems);
     rawItems.forEach(function (item) {
       if (!isPlainObject(item)) return;
       var projection = item.taskflow;
       if (projection === undefined || projection === null) return;
       stats.items += 1;
-      if (
-        !isPlainObject(projection) ||
-        projection.contract !== TASKFLOW_CONTRACT ||
-        typeof projection.task_id !== "string" ||
-        !projection.task_id ||
-        typeof item.id !== "string" ||
-        !item.id ||
-        projection.source_message_id !== item.id
-      ) {
+      if (!projectionIdentity(item)) {
         stats.skippedItems += 1;
         return;
       }
       var taskId = projection.task_id;
       var messageId = item.id;
+      if (hasOwnKey(collisions.taskIds, taskId) || hasOwnKey(collisions.messageIds, messageId)) {
+        stats.skippedItems += 1;
+        return;
+      }
       try {
         var applied = applyProjectionItem(state, projection, taskId, messageId, stats);
         if (!applied || !applied.ok) {
