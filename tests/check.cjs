@@ -93,7 +93,7 @@ const REQUIRED_IDS = [
   "board-list", "board-empty", "board-filter-summary", "board-detail", "board-detail-title",
   "board-detail-body", "board-detail-close",
   "auth-events-panel", "auth-events-title", "auth-events-status", "auth-events-refresh",
-  "auth-events-banner", "auth-events-off", "auth-events-summary", "auth-events-current",
+  "auth-events-banner", "auth-events-feednote", "auth-events-off", "auth-events-summary", "auth-events-current",
   "auth-events-history", "auth-events-skipped",
   "dash-date", "stat-relay", "stat-relay-foot", "stat-pending", "stat-replies", "stat-updated",
   "dash-feed", "dash-empty", "dash-refresh", "dash-composer", "target-select", "dash-input",
@@ -217,8 +217,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-19") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-19 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-20") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-20 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -410,6 +410,28 @@ if (
   pass("auth-events.js: 권위 4종 이벤트(완료/차단/승인 필요/기한 초과) · 5키 public projection · 이력 배너 · cursor gap/403/telegram 경계 정의");
 } else {
   fail("auth-events.js 의 권위 이벤트 계약 정의가 빠졌습니다");
+}
+if (
+  authEventsSource.indexOf('"api:dashboard:r"') !== -1 &&
+  authEventsSource.indexOf("makeRestoreSubscriberId") !== -1 &&
+  authEventsSource.indexOf('"retained_gt_feed_limit"') !== -1 &&
+  authEventsSource.indexOf('"orphan_count_mismatch"') !== -1 &&
+  authEventsSource.indexOf('"orphan_unverified"') !== -1 &&
+  authEventsSource.indexOf("auth-events-feednote") !== -1 &&
+  authEventsSource.indexOf("floor_seq") !== -1
+) {
+  pass("auth-events.js: 초기 상태 복원(새 subscriber_id 로 처음부터 재조회) · /feed 200건 초과 window orphan 판정 · 불일치 fail-closed · partial 배너 정의");
+} else {
+  fail("auth-events.js 의 초기 상태 복원/200건 초과 정합성 처리가 빠졌습니다");
+}
+const appJsForAuthEvents = fs.readFileSync(path.join(ROOT, "assets/app.js"), "utf8");
+if (
+  /function signOut\([\s\S]{0,2500}?PM\.authEvents\.reset\(\)/.test(appJsForAuthEvents) &&
+  /function clearTempRecords\([\s\S]{0,1500}?PM\.authEvents\.reset\(\)/.test(appJsForAuthEvents)
+) {
+  pass("app.js: 로그아웃(signOut)·임시기록 정리 시 authEvents.reset() 호출 확인");
+} else {
+  fail("app.js 로그아웃 경로에서 authEvents.reset() 이 빠졌습니다");
 }
 if (
   authEventsSource.indexOf("innerHTML") === -1 &&

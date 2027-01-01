@@ -62,6 +62,14 @@ function createLoopbackServer() {
     cursorSeq: 0,
     feedHidden: [], /* /feed 에서 orphan 으로 숨길 event_ref 목록 */
     feedStatus: null, /* null | 403 | 500 */
+    /* 실서버 계약 모사(realistic): subscriber 별 durable cursor·auto-register(cursor 0)·gap 409·
+     * /feed limit 1..200(최근 window)·미허용 쿼리 422. */
+    realistic: false,
+    eventsList: null,
+    trimmed: 0,
+    subscribers: {},
+    forceEvents: null,
+    replayStatus: null,
     requests: []
   };
   scenario.tokenRoles[FIXTURE.tokens.dashboard] = "dashboard_internal";
@@ -134,6 +142,176 @@ function createLoopbackServer() {
     }
     if (role === "telegram_summary") {
       send(403, { ok: false, error: "permission_denied", detail: "telegram token cannot call the read API" });
+      return;
+    }
+    if (scenario.realistic) {
+      const list = scenario.eventsList || E;
+      const trimmedCount = scenario.trimmed || 0;
+      const floor = trimmedCount + 1;
+      const high = trimmedCount + list.length;
+      function toFive(item) {
+        return {
+          event_ref: item.event_ref,
+          task_ref: item.task_ref,
+          state: item.state,
+          registered_at: item.registered_at,
+          link: item.link
+        };
+      }
+      function hist() {
+        const retained = list.length;
+        const st = trimmedCount === 0 ? "complete" : retained === 0 ? "trimmed_all" : "partial";
+        return {
+          state: st,
+          retained_events: retained,
+          trimmed_events: trimmedCount,
+          floor_seq: floor,
+          highwater_seq: high,
+          last_cutoff: trimmedCount ? "2027-01-01T16:00:00.000Z" : null,
+          last_trim_at: trimmedCount ? "2027-01-01T16:00:00.000Z" : null
+        };
+      }
+      function disp() {
+        const hs = hist();
+        if (hs.state === "complete") {
+          return { headline_mode: "normal", allow_completion_claim: true, allow_progress_claim: true, banner: null };
+        }
+        if (hs.state === "partial") {
+          return {
+            headline_mode: "partial_history",
+            allow_completion_claim: false,
+            allow_progress_claim: false,
+            banner: "부분 이력 · 최근 " + hs.retained_events + "건만 보관, 이전 " + hs.trimmed_events + "건 정리됨"
+          };
+        }
+        return {
+          headline_mode: "trimmed_all_history",
+          allow_completion_claim: false,
+          allow_progress_claim: false,
+          banner: "이력 정리됨(30일 경과)"
+        };
+      }
+      const qkeys = Array.from(url.searchParams.keys());
+      if (url.pathname === "/api/authoritative-events/feed") {
+        if (qkeys.some(function (k) { return k !== "limit"; })) {
+          send(422, { ok: false, error: "unknown_query_parameter" });
+          return;
+        }
+        const lim = Number(url.searchParams.get("limit") || 50);
+        if (!(lim >= 1 && lim <= 200)) {
+          send(422, { ok: false, error: "validation_error", detail: "limit must be 1..200" });
+          return;
+        }
+        const windowItems = list.slice(-lim);
+        const hiddenSet = new Set(scenario.feedHidden || []);
+        const hiddenCount = windowItems.filter(function (it) { return hiddenSet.has(it.event_ref); }).length;
+        const cards = windowItems.filter(function (it) { return !hiddenSet.has(it.event_ref); }).map(toFive);
+        send(200, {
+          ok: true,
+          projection: "minimal_5key",
+          minimal_keys: ["event_ref", "link", "registered_at", "state", "task_ref"],
+          contract: "pm-web/authoritative-events/1",
+          source: "single_authoritative_record",
+          history_status: hist(),
+          display: disp(),
+          cards: cards,
+          count: cards.length,
+          orphan_cards_hidden: hiddenCount
+        });
+        return;
+      }
+      /* /events — subscriber_id·limit·cursor_token 외 파라미터는 422(실서버 계약). */
+      if (!url.searchParams.get("subscriber_id") || qkeys.some(function (k) { return ["subscriber_id", "limit", "cursor_token"].indexOf(k) === -1; })) {
+        send(422, { ok: false, error: "unknown_query_parameter" });
+        return;
+      }
+      if (scenario.forceEvents) {
+        send(scenario.forceEvents.status, scenario.forceEvents.body);
+        return;
+      }
+      const subId = url.searchParams.get("subscriber_id");
+      if (scenario.replayStatus && /^api:dashboard:r/.test(subId)) {
+        send(scenario.replayStatus.status, scenario.replayStatus.body);
+        return;
+      }
+      const lim = Number(url.searchParams.get("limit") || 50);
+      if (!(lim >= 1 && lim <= 200)) {
+        send(422, { ok: false, error: "validation_error", detail: "limit must be 1..200" });
+        return;
+      }
+      function gapBody(sub) {
+        return {
+          ok: false,
+          error: "cursor_gap",
+          off: true,
+          subscriber_id: subId,
+          cursor_seq: sub.cursorSeq,
+          floor_seq: floor,
+          highwater_seq: high,
+          missed_undelivered_events: Math.max(0, floor - sub.cursorSeq - 1),
+          undelivered_before_floor: true,
+          last_cutoff: "2027-01-01T16:00:00.000Z",
+          synthetic_backfill: false
+        };
+      }
+      let sub = scenario.subscribers[subId];
+      const cursorToken = url.searchParams.get("cursor_token");
+      if (!sub) {
+        if (cursorToken) {
+          send(404, { ok: false, error: "subscriber_not_found" });
+          return;
+        }
+        sub = { cursorSeq: 0, off: false, offReason: null };
+        scenario.subscribers[subId] = sub;
+      }
+      if (sub.off) {
+        send(409, { ok: false, error: "subscriber_off", off: true, off_reason: sub.offReason || "cursor_gap" });
+        return;
+      }
+      if (cursorToken) {
+        const m = /^cur_([0-9a-f]+)-([0-9a-f]+)\.([0-9a-f]{32})$/.exec(cursorToken);
+        if (!m) {
+          send(422, { ok: false, error: "invalid_cursor" });
+          return;
+        }
+        const from = parseInt(m[1], 16);
+        const to = parseInt(m[2], 16);
+        if (from !== sub.cursorSeq) {
+          send(422, { ok: false, error: "invalid_cursor", detail: "not anchored at current cursor" });
+          return;
+        }
+        if (to > high) {
+          send(409, { ok: false, error: "cursor_ahead" });
+          return;
+        }
+        sub.cursorSeq = to;
+      }
+      if (sub.cursorSeq + 1 < floor) {
+        sub.off = true;
+        sub.offReason = "cursor_gap";
+        send(409, gapBody(sub));
+        return;
+      }
+      const start = sub.cursorSeq + 1;
+      const end = Math.min(high, sub.cursorSeq + lim);
+      const pageItems = end >= start ? list.slice(start - floor, end - floor + 1) : [];
+      const hasMore = end < high;
+      const nextSeq = end >= start ? end : sub.cursorSeq;
+      send(200, {
+        ok: true,
+        subscriber_id: subId,
+        role: role,
+        items: shapeForRole(pageItems, role),
+        count: pageItems.length,
+        next_cursor: cursorFor(sub.cursorSeq, nextSeq),
+        has_more: hasMore,
+        cursor_seq: sub.cursorSeq,
+        floor_seq: floor,
+        highwater_seq: high,
+        history_status: hist(),
+        display: disp(),
+        source: "single_authoritative_record"
+      });
       return;
     }
     if (url.pathname === "/api/authoritative-events/feed") {
@@ -262,7 +440,8 @@ function createLoopbackServer() {
         count: items.length,
         next_cursor: next,
         has_more: true,
-        cursor_seq: pageIndex * 2,
+        /* 첫 페이지(무토큰)는 subscriber cursor 0 으로 — 누적 요청 수와 무관하게 일관된 스냅샷. */
+        cursor_seq: url.searchParams.get("cursor_token") ? pageIndex * 2 : 0,
         floor_seq: 1,
         highwater_seq: 5,
         history_status: history,
@@ -403,6 +582,21 @@ function currentRefs(doc) {
       return el.getAttribute("data-event-ref");
     }
   );
+}
+
+function buildSyntheticEvents(count) {
+  const states = ["completed", "blocked", "approval_required", "due_overdue"];
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({
+      event_ref: "e_" + (i + 1).toString(16).padStart(20, "0"),
+      task_ref: "t_" + ((i % 12) + 1).toString(16).padStart(20, "0"),
+      state: states[i % 4],
+      registered_at: new Date(Date.UTC(2027, 0, 1) + i * 60000).toISOString(),
+      link: LINK
+    });
+  }
+  return out;
 }
 
 (async function () {
@@ -897,6 +1091,353 @@ function currentRefs(doc) {
     } finally {
       p2.close();
       await srv2.close();
+    }
+  });
+
+  await test("P0③(v2) 리로드·새 탭 — 모듈 재초기화(서버 cursor 유지) 후 보관 이력 전체·4종 카드 복원", async function () {
+    const srv = await createLoopbackServer();
+    srv.scenario.realistic = true;
+    srv.scenario.eventsList = E.slice();
+    let p1 = null;
+    let p2 = null;
+    let p3 = null;
+    try {
+      p1 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+      const first = await p1.api.refresh();
+      assert.strictEqual(first.status, "ok");
+      assert.strictEqual(first.count, 5);
+      assert.strictEqual(first.pages, 3);
+      assert.strictEqual(first.restored, false, "최초 로드(cursor 0)는 델타가 floor 부터라 복원 경로 불필요");
+      assert.strictEqual(srv.scenario.subscribers["api:dashboard"].cursorSeq, 4, "첫 로드 후 서버 subscriber cursor 전진");
+      p1.close();
+      p1 = null;
+
+      /* 리로드·새 탭 모사: 새 jsdom + 새 모듈 인스턴스(클라이언트 상태 0), 서버는 같은 api:dashboard cursor 유지 */
+      const before = srv.scenario.requests.length;
+      p2 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+      const second = await p2.api.refresh();
+      assert.strictEqual(second.status, "ok");
+      assert.strictEqual(second.restored, true, "클라이언트 초기 상태 → 전체 이력 복원 경로");
+      assert.strictEqual(second.restoreMode, "events");
+      assert.strictEqual(second.count, 5);
+      assert.strictEqual(second.pages, 3);
+      assert.deepStrictEqual(
+        historyRefs(p2.doc),
+        E.map(function (e) { return e.event_ref; })
+      );
+      assert.deepStrictEqual(currentRefs(p2.doc), [
+        "e_44444444444444444444",
+        "e_22222222222222222222",
+        "e_33333333333333333333",
+        "e_55555555555555555555"
+      ]);
+      function badgeOf(ref) {
+        return p2.doc.querySelector('#auth-events-history [data-event-ref="' + ref + '"] .auth-events-badge').textContent;
+      }
+      assert.strictEqual(badgeOf("e_33333333333333333333"), "완료");
+      assert.strictEqual(badgeOf("e_22222222222222222222"), "차단");
+      assert.strictEqual(badgeOf("e_11111111111111111111"), "승인 필요");
+      assert.strictEqual(badgeOf("e_55555555555555555555"), "기한 초과");
+      assert.strictEqual(p2.api.getState().orphans.length, 0);
+      assert.strictEqual(p2.api.getState().feedPartial, false);
+      assert.strictEqual(p2.api.getState().fullHistory, true);
+      assert.strictEqual(p2.doc.getElementById("auth-events-feednote").hidden, true);
+
+      /* 요청 검증: 첫 요청은 기존 subscriber(잔여 델타), 이어서 새 subscriber_id 로 /events 1페이지부터 재조회 */
+      const reqs = srv.scenario.requests.slice(before);
+      assert.strictEqual(reqs[0].pathname, "/api/authoritative-events/events");
+      assert.strictEqual(reqs[0].params.subscriber_id, "api:dashboard");
+      assert.strictEqual(reqs[0].params.cursor_token, undefined);
+      const replay = reqs.filter(function (r) {
+        return r.pathname === "/api/authoritative-events/events" && r.params.subscriber_id !== "api:dashboard";
+      });
+      assert.strictEqual(replay.length, 3, "복원 재조회 3페이지");
+      replay.forEach(function (r) {
+        assert.ok(/^api:dashboard:r[a-z0-9]+$/.test(r.params.subscriber_id), r.params.subscriber_id);
+        assert.ok(r.params.subscriber_id.length <= 64, "subscriber_id 64자 이내");
+        Object.keys(r.params).forEach(function (k) {
+          assert.ok(["subscriber_id", "limit", "cursor_token"].indexOf(k) !== -1, "허용 외 쿼리: " + k);
+        });
+        assert.strictEqual(r.method, "GET");
+      });
+      assert.strictEqual(replay[0].params.cursor_token, undefined, "복원 첫 페이지는 cursor_token 없음(처음부터)");
+      assert.ok(/^cur_0-2\./.test(replay[1].params.cursor_token), replay[1].params.cursor_token);
+      assert.ok(/^cur_2-4\./.test(replay[2].params.cursor_token), replay[2].params.cursor_token);
+      const feedReq = reqs.filter(function (r) { return r.pathname === "/api/authoritative-events/feed"; });
+      assert.strictEqual(feedReq.length, 1);
+      assert.deepStrictEqual(Object.keys(feedReq[0].params), ["limit"]);
+      assert.strictEqual(feedReq[0].params.limit, "200");
+      assert.strictEqual(srv.scenario.subscribers["api:dashboard"].cursorSeq, 4, "복원이 기존 subscriber cursor 를 바꾸지 않음");
+
+      /* 새 탭 하나 더 — 역시 초기 상태에서 전체 복원 */
+      p3 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+      const third = await p3.api.refresh();
+      assert.strictEqual(third.status, "ok");
+      assert.strictEqual(third.restored, true);
+      assert.deepStrictEqual(
+        historyRefs(p3.doc),
+        E.map(function (e) { return e.event_ref; })
+      );
+      assert.strictEqual(p3.panel.innerHTML.indexOf("e_11111111111111111111") !== -1, true);
+    } finally {
+      if (p1) p1.close();
+      if (p2) p2.close();
+      if (p3) p3.close();
+      await srv.close();
+    }
+  });
+
+  await test("P0③(v2) 로그아웃(reset) 상태 초기화 확인 + 재로그인 후 서버 보관 이력 전체 복원", async function () {
+    const srv = await createLoopbackServer();
+    srv.scenario.realistic = true;
+    srv.scenario.eventsList = E.slice();
+    const p = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+    try {
+      const first = await p.api.refresh();
+      assert.strictEqual(first.status, "ok");
+      assert.strictEqual(first.count, 5);
+      assert.strictEqual(srv.scenario.subscribers["api:dashboard"].cursorSeq, 4);
+
+      /* 로그아웃: app.js signOut 이 호출하는 PM.authEvents.reset() */
+      p.api.reset();
+      const st = p.api.getState();
+      assert.strictEqual(st.loaded, false);
+      assert.strictEqual(st.allCards.length, 0);
+      assert.strictEqual(st.cards.length, 0);
+      assert.strictEqual(st.off, false);
+      assert.strictEqual(st.orphans.length, 0);
+      assert.strictEqual(st.feedPartial, false);
+      assert.strictEqual(historyRefs(p.doc).length, 0, "reset 이 보관 이력 DOM 비움");
+      assert.strictEqual(currentRefs(p.doc).length, 0, "reset 이 현재 상태 DOM 비움");
+      assert.strictEqual(p.text("auth-events-status"), "아직 불러오지 않음");
+      const afterResetReqs = srv.scenario.requests.length;
+      await wait(80);
+      assert.strictEqual(srv.scenario.requests.length, afterResetReqs, "reset 은 서버 호출 없음");
+
+      /* 재로그인 후 작업 현황판 다시 열기 — 서버 cursor 는 그대로인데 전체 이력이 복원돼야 함 */
+      const again = await p.api.refresh();
+      assert.strictEqual(again.status, "ok");
+      assert.strictEqual(again.restored, true);
+      assert.strictEqual(again.restoreMode, "events");
+      assert.strictEqual(again.count, 5);
+      assert.deepStrictEqual(
+        historyRefs(p.doc),
+        E.map(function (e) { return e.event_ref; })
+      );
+      assert.deepStrictEqual(currentRefs(p.doc), [
+        "e_44444444444444444444",
+        "e_22222222222222222222",
+        "e_33333333333333333333",
+        "e_55555555555555555555"
+      ]);
+      assert.strictEqual(p.api.getState().orphans.length, 0);
+    } finally {
+      p.close();
+      await srv.close();
+    }
+  });
+
+  await test("P0③(v2) 보관 200건 초과(230건) — 최근 window orphan 판정·이전 미판정 유지·current/history/카운트 정합성", async function () {
+    const evs = buildSyntheticEvents(230);
+    const hiddenWindowIdx = [40, 130, 225]; /* 최근 200건 window(인덱스 30..229) 안 orphan */
+    const hiddenOlderIdx = [5]; /* window 밖(인덱스 0..29) — 서버 /feed 가 판정할 수 없음 */
+    const feedHidden = hiddenWindowIdx.concat(hiddenOlderIdx).map(function (i) { return evs[i].event_ref; });
+    const visibleExpected = evs.filter(function (e, i) { return hiddenWindowIdx.indexOf(i) === -1; });
+    const byTask = {};
+    visibleExpected.forEach(function (e) { byTask[e.task_ref] = e; });
+    const expectedCurrentRefs = Object.keys(byTask).sort().map(function (t) { return byTask[t].event_ref; });
+    const expectedCounts = { completed: 0, blocked: 0, approval_required: 0, due_overdue: 0 };
+    visibleExpected.forEach(function (e) { expectedCounts[e.state] += 1; });
+
+    const srv = await createLoopbackServer();
+    srv.scenario.realistic = true;
+    srv.scenario.eventsList = evs;
+    srv.scenario.feedHidden = feedHidden;
+    let p1 = null;
+    const p2 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 50, maxPages: 10 });
+    try {
+      /* 첫 로드(50건×5페이지) 후 새로고침(리로드)도 같은 정합성 유지 */
+      p1 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 50, maxPages: 10 });
+      const r1 = await p1.api.refresh();
+      assert.strictEqual(r1.status, "ok");
+      assert.strictEqual(r1.pages, 5);
+      assert.strictEqual(r1.count, 227);
+      assert.strictEqual(r1.orphans, 3);
+      assert.strictEqual(r1.feedPartial, true);
+      p1.close();
+      p1 = null;
+
+      const r2 = await p2.api.refresh();
+      assert.strictEqual(r2.status, "ok");
+      assert.strictEqual(r2.restored, true, "리로드 후 230건 전체 재조회 복원");
+      assert.strictEqual(r2.restoreMode, "events");
+      assert.strictEqual(r2.pages, 5);
+      assert.strictEqual(r2.count, 227);
+      assert.strictEqual(r2.orphans, 3);
+
+      /* retained_history: seq 순서 유지, window 안 orphan 3건만 숨김, window 밖 이벤트는 미판정으로 유지 */
+      assert.deepStrictEqual(
+        historyRefs(p2.doc),
+        visibleExpected.map(function (e) { return e.event_ref; })
+      );
+      assert.strictEqual(historyRefs(p2.doc).length, 227);
+      assert.ok(historyRefs(p2.doc).indexOf(evs[5].event_ref) !== -1, "window 밖 이벤트는 orphan 미판정으로 표시 유지");
+      assert.ok(historyRefs(p2.doc).indexOf(evs[0].event_ref) !== -1);
+      assert.strictEqual(p2.panel.innerHTML.indexOf(evs[40].event_ref), -1, "window 안 orphan 은 카드 숨김");
+      assert.strictEqual(p2.panel.innerHTML.indexOf(evs[130].event_ref), -1);
+      assert.strictEqual(p2.panel.innerHTML.indexOf(evs[225].event_ref), -1);
+
+      /* current_state: task 별 최신 '노출' 이벤트 — window 안 orphan 이 최신이던 task 는 빠지고, task_ref 정렬 유지 */
+      assert.deepStrictEqual(currentRefs(p2.doc), expectedCurrentRefs);
+      assert.strictEqual(currentRefs(p2.doc).length, 12);
+      /* orphan 은 최신 카드만 숨기고, 그 task 의 이전 노출 이벤트가 current 로 남는다(추정 없음) */
+      assert.strictEqual(byTask[evs[225].task_ref].event_ref, evs[213].event_ref);
+      assert.strictEqual(expectedCurrentRefs.indexOf(evs[225].event_ref), -1, "orphan 카드는 current 에 없음");
+      assert.ok(expectedCurrentRefs.indexOf(evs[213].event_ref) !== -1, "task 10 의 최신 노출 이벤트가 current");
+
+      /* 카운트·정렬 정합성: 노출 카드 기준 reduce 와 summary 가 일치 */
+      const st = p2.api.getState();
+      assert.strictEqual(JSON.stringify(st.counts), JSON.stringify(expectedCounts));
+      assert.strictEqual(st.history.length, 227);
+      assert.strictEqual(st.orphans.length, 3);
+      assert.deepStrictEqual(
+        Array.from(st.orphans, function (c) { return c.event_ref; }),
+        hiddenWindowIdx.map(function (i) { return evs[i].event_ref; })
+      );
+      assert.strictEqual(st.orphanHidden, 3, "서버 보고 orphan_cards_hidden 과 계산 일치");
+      assert.strictEqual(st.allCards.length, 230, "권위 기록 230건은 감사용 state 에 보존");
+      assert.strictEqual(st.feedChecked, true);
+      assert.strictEqual(st.feedPartial, true);
+      assert.strictEqual(st.feedPartialReason, "retained_gt_feed_limit");
+      assert.strictEqual(st.retainedCount, 230);
+      assert.strictEqual(st.feedWindowSize, 200);
+      assert.strictEqual(st.fullHistory, true);
+      const summary = p2.text("auth-events-summary");
+      assert.ok(summary.indexOf("완료 " + expectedCounts.completed) !== -1, summary);
+      assert.ok(summary.indexOf("차단 " + expectedCounts.blocked) !== -1, summary);
+      assert.ok(summary.indexOf("승인 필요 " + expectedCounts.approval_required) !== -1, summary);
+      assert.ok(summary.indexOf("기한 초과 " + expectedCounts.due_overdue) !== -1, summary);
+      assert.ok(summary.indexOf("미보고(건너뜀) 0") !== -1, summary);
+      assert.ok(summary.indexOf("미보고(orphan) 3") !== -1, summary);
+      const skippedEl = p2.doc.getElementById("auth-events-skipped");
+      assert.strictEqual(skippedEl.hidden, false);
+      assert.ok(skippedEl.textContent.indexOf("미보고(orphan) — feed에서 제거/trim됨 3건") !== -1, skippedEl.textContent);
+      assert.strictEqual(skippedEl.querySelectorAll('[data-orphan="true"]').length, 1);
+
+      /* 200건 초과 partial 배너 — 왜 orphan 판정이 부분 범위인지 명시 */
+      const note = p2.doc.getElementById("auth-events-feednote");
+      assert.strictEqual(note.hidden, false);
+      assert.strictEqual(note.getAttribute("data-feed-partial"), "true");
+      assert.strictEqual(note.getAttribute("data-feed-partial-reason"), "retained_gt_feed_limit");
+      assert.ok(note.textContent.indexOf("보관 230건 중 최근 200건") !== -1, note.textContent);
+      assert.ok(note.textContent.indexOf("이전 30건은 orphan 여부 미판정") !== -1, note.textContent);
+
+      /* 마지막 /feed 요청은 limit=200 만 사용 */
+      const lastFeed = srv.scenario.requests.filter(function (r) {
+        return r.pathname === "/api/authoritative-events/feed";
+      }).pop();
+      assert.deepStrictEqual(Object.keys(lastFeed.params), ["limit"]);
+      assert.strictEqual(lastFeed.params.limit, "200");
+    } finally {
+      if (p1) p1.close();
+      p2.close();
+      await srv.close();
+    }
+  });
+
+  await test("P0③(v2) 403/409 fail-closed — 로드 후 상태·DOM 무변경 · 복원 재조회 403/409 시 부분 반영 없음", async function () {
+    const srv = await createLoopbackServer();
+    srv.scenario.realistic = true;
+    srv.scenario.eventsList = E.slice();
+    let p = null;
+    let p2 = null;
+    try {
+      p = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+      const ok = await p.api.refresh();
+      assert.strictEqual(ok.status, "ok");
+      assert.strictEqual(ok.count, 5);
+      assert.strictEqual(srv.scenario.subscribers["api:dashboard"].cursorSeq, 4);
+      const domBefore = p.panel.innerHTML;
+      const stateBefore = JSON.stringify(p.api.getState());
+
+      /* 409 non-gap 충돌 → 상태·DOM 무변경 */
+      srv.scenario.forceEvents = { status: 409, body: { ok: false, error: "cursor_ahead" } };
+      const conflict = await p.api.refresh();
+      assert.strictEqual(conflict.status, "error");
+      assert.strictEqual(conflict.httpStatus, 409);
+      assert.strictEqual(p.panel.innerHTML, domBefore, "409 충돌 → DOM 그대로");
+      let after = p.api.getState();
+      assert.strictEqual(after.lastError && after.lastError.status, 409);
+      delete after.lastError;
+      const before = JSON.parse(stateBefore);
+      delete before.lastError;
+      assert.strictEqual(JSON.stringify(after), JSON.stringify(before), "409 충돌 → 표시 상태 그대로");
+
+      /* 403 → 상태·DOM 무변경 */
+      srv.scenario.forceEvents = { status: 403, body: { ok: false, error: "permission_denied" } };
+      const forb = await p.api.refresh();
+      assert.strictEqual(forb.status, "forbidden");
+      assert.strictEqual(forb.httpStatus, 403);
+      assert.strictEqual(p.panel.innerHTML, domBefore, "403 → DOM 그대로");
+      after = p.api.getState();
+      assert.strictEqual(after.lastError && after.lastError.status, 403);
+      delete after.lastError;
+      assert.strictEqual(JSON.stringify(after), JSON.stringify(before), "403 → 표시 상태 그대로");
+      await wait(60);
+      assert.strictEqual(p.panel.innerHTML, domBefore, "403/409 뒤 자동 재시도 없음");
+      p.close();
+      p = null;
+
+      /* 복원 재조회 중 403 — 초기 클라이언트·서버 cursor 유지 상태에서 부분 카드 반영 없음(원 델타 카드도 미반영) */
+      srv.scenario.forceEvents = null;
+      srv.scenario.replayStatus = { status: 403, body: { ok: false, error: "permission_denied" } };
+      p2 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+      const rf = await p2.api.refresh();
+      assert.strictEqual(rf.status, "forbidden");
+      let st = p2.api.getState();
+      assert.strictEqual(st.loaded, false);
+      assert.strictEqual(st.allCards.length, 0);
+      assert.strictEqual(historyRefs(p2.doc).length, 0);
+      assert.strictEqual(p2.text("auth-events-status"), "아직 불러오지 않음");
+      assert.strictEqual(p2.panel.innerHTML.indexOf("e_11111111111111111111"), -1, "부분 복원 카드 없음");
+      assert.strictEqual(p2.panel.innerHTML.indexOf("e_55555555555555555555"), -1, "원 델타 카드도 미반영");
+      p2.close();
+      p2 = null;
+
+      /* 복원 재조회 중 409 cursor_gap — OFF 표시만, 부분 카드 반영 없음 */
+      srv.scenario.replayStatus = {
+        status: 409,
+        body: {
+          ok: false,
+          error: "cursor_gap",
+          off: true,
+          subscriber_id: "api:dashboard:r",
+          cursor_seq: 0,
+          floor_seq: 4,
+          highwater_seq: 3,
+          missed_undelivered_events: 3,
+          undelivered_before_floor: true,
+          last_cutoff: "2027-01-01T16:00:00.000Z",
+          synthetic_backfill: false
+        }
+      };
+      p2 = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+      const rg = await p2.api.refresh();
+      assert.strictEqual(rg.status, "off");
+      st = p2.api.getState();
+      assert.strictEqual(st.loaded, false);
+      assert.strictEqual(st.allCards.length, 0);
+      assert.strictEqual(historyRefs(p2.doc).length, 0);
+      assert.strictEqual(p2.doc.getElementById("auth-events-off").hidden, false);
+      assert.strictEqual(p2.doc.getElementById("auth-events-off").getAttribute("data-off-reason"), "cursor_gap");
+      assert.strictEqual(p2.panel.innerHTML.indexOf("e_11111111111111111111"), -1, "gap OFF 시 부분 카드 없음");
+      assert.strictEqual(p2.panel.innerHTML.indexOf("e_55555555555555555555"), -1);
+      p2.close();
+      p2 = null;
+    } finally {
+      if (p) p.close();
+      if (p2) p2.close();
+      await srv.close();
     }
   });
 
