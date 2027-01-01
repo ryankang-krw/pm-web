@@ -58,6 +58,10 @@ function createLoopbackServer() {
     tokenRoles: {},
     mode: "complete", /* complete | trimmed_all | partial | gap | forbidden | spoof_role | skip | repeat_cursor | same_cursor */
     addExtra: false,
+    statefulCursor: false, /* true = 실서버처럼 cursor_token 수락 시 subscriber cursor_seq 전진 */
+    cursorSeq: 0,
+    feedHidden: [], /* /feed 에서 orphan 으로 숨길 event_ref 목록 */
+    feedStatus: null, /* null | 403 | 500 */
     requests: []
   };
   scenario.tokenRoles[FIXTURE.tokens.dashboard] = "dashboard_internal";
@@ -85,6 +89,21 @@ function createLoopbackServer() {
     });
   }
 
+  function modeHistoryAndDisplay() {
+    if (scenario.mode === "trimmed_all") {
+      return { history: FIXTURE.history_trimmed_all, display: FIXTURE.display_trimmed_all };
+    }
+    if (scenario.mode === "partial") {
+      return { history: FIXTURE.history_partial, display: FIXTURE.display_partial };
+    }
+    return { history: FIXTURE.history_complete, display: FIXTURE.display_complete };
+  }
+  function modeFeedItems() {
+    if (scenario.mode === "trimmed_all") return [];
+    if (scenario.mode === "partial") return [E[2]];
+    return eventsFor();
+  }
+
   const server = http.createServer(function (req, res) {
     const url = new URL(req.url, "http://127.0.0.1");
     scenario.requests.push({
@@ -103,7 +122,7 @@ function createLoopbackServer() {
       });
       res.end(body);
     }
-    if (url.pathname !== "/api/authoritative-events/events") {
+    if (url.pathname !== "/api/authoritative-events/events" && url.pathname !== "/api/authoritative-events/feed") {
       send(404, { ok: false, error: "not_found" });
       return;
     }
@@ -115,6 +134,48 @@ function createLoopbackServer() {
     }
     if (role === "telegram_summary") {
       send(403, { ok: false, error: "permission_denied", detail: "telegram token cannot call the read API" });
+      return;
+    }
+    if (url.pathname === "/api/authoritative-events/feed") {
+      if (scenario.feedStatus) {
+        send(scenario.feedStatus, {
+          ok: false,
+          error: scenario.feedStatus === 403 ? "permission_denied" : "internal_error"
+        });
+        return;
+      }
+      const feedLimit = Number(url.searchParams.get("limit")) || 50;
+      const { history, display } = modeHistoryAndDisplay();
+      const windowItems = modeFeedItems().slice(-feedLimit);
+      const hiddenSet = new Set(scenario.feedHidden || []);
+      const hiddenCount = windowItems.filter(function (item) {
+        return hiddenSet.has(item.event_ref);
+      }).length;
+      const cards = windowItems
+        .filter(function (item) {
+          return !hiddenSet.has(item.event_ref);
+        })
+        .map(function (item) {
+          return {
+            event_ref: item.event_ref,
+            task_ref: item.task_ref,
+            state: item.state,
+            registered_at: item.registered_at,
+            link: item.link
+          };
+        });
+      send(200, {
+        ok: true,
+        projection: "minimal_5key",
+        minimal_keys: ["event_ref", "link", "registered_at", "state", "task_ref"],
+        contract: "pm-web/authoritative-events/1",
+        source: "single_authoritative_record",
+        history_status: history,
+        display: display,
+        cards: cards,
+        count: cards.length,
+        orphan_cards_hidden: hiddenCount
+      });
       return;
     }
     if (scenario.mode === "forbidden") {
@@ -153,6 +214,9 @@ function createLoopbackServer() {
         return;
       }
       start = parseInt(m[2], 16);
+      if (scenario.statefulCursor) scenario.cursorSeq = start;
+    } else if (scenario.statefulCursor) {
+      start = scenario.cursorSeq;
     } else if (scenario.mode === "same_cursor") {
       start = 0;
     }
@@ -353,8 +417,8 @@ function currentRefs(doc) {
       assert.strictEqual(result.pages, 3, "5건을 limit 2 로 3페이지에 걸쳐 읽어야 합니다");
       assert.strictEqual(result.count, 5);
 
-      /* 실제 HTTP 요청 경로·쿼리·Authorization 확인 */
-      assert.strictEqual(srv.scenario.requests.length, 3, "실 HTTP 요청 3회");
+      /* 실제 HTTP 요청 경로·쿼리·Authorization 확인 (이벤트 3페이지 + feed 1회) */
+      assert.strictEqual(srv.scenario.requests.length, 4, "실 HTTP 요청 4회(이벤트 3 + feed 1)");
       assert.strictEqual(srv.scenario.requests[0].pathname, "/api/authoritative-events/events");
       assert.strictEqual(srv.scenario.requests[0].params.subscriber_id, "api:dashboard");
       assert.strictEqual(srv.scenario.requests[0].params.limit, "2");
@@ -362,7 +426,15 @@ function currentRefs(doc) {
       assert.strictEqual(srv.scenario.requests[0].auth, "Bearer " + FIXTURE.tokens.dashboard);
       assert.ok(/^cur_0-2\./.test(srv.scenario.requests[1].params.cursor_token), srv.scenario.requests[1].params.cursor_token);
       assert.ok(/^cur_2-4\./.test(srv.scenario.requests[2].params.cursor_token), srv.scenario.requests[2].params.cursor_token);
+      assert.strictEqual(srv.scenario.requests[3].pathname, "/api/authoritative-events/feed");
+      assert.deepStrictEqual(Object.keys(srv.scenario.requests[3].params).sort(), ["limit"], "feed 는 limit 만");
       assert.strictEqual(srv.scenario.requests.every(function (r) { return r.method === "GET"; }), true, "읽기 GET 만");
+      /* /events 쿼리는 subscriber_id·limit·cursor_token 뿐(cursor 등 미지원 파라미터 없음) */
+      srv.scenario.requests.filter(function (r) { return r.pathname === "/api/authoritative-events/events"; }).forEach(function (r) {
+        Object.keys(r.params).forEach(function (k) {
+          assert.ok(["subscriber_id", "limit", "cursor_token"].indexOf(k) !== -1, "허용 외 쿼리 파라미터: " + k);
+        });
+      });
 
       /* 보관 이력: 서버 순서(seq 순) 5건, event_ref 기준 key */
       assert.deepStrictEqual(
@@ -449,8 +521,10 @@ function currentRefs(doc) {
       assert.strictEqual(result.status, "ok");
       assert.strictEqual(result.count, 5);
       assert.strictEqual(historyRefs(p.doc).length, 5);
-      assert.strictEqual(srv.scenario.requests.length, 1);
+      assert.strictEqual(srv.scenario.requests.length, 2, "이벤트 1 + feed 1");
       assert.strictEqual(srv.scenario.requests[0].auth, "Bearer " + FIXTURE.tokens.public);
+      assert.strictEqual(srv.scenario.requests[1].pathname, "/api/authoritative-events/feed");
+      assert.strictEqual(srv.scenario.requests[1].auth, "Bearer " + FIXTURE.tokens.public);
     } finally {
       p.close();
       await srv.close();
@@ -570,7 +644,7 @@ function currentRefs(doc) {
       srv.scenario.mode = "complete";
       const resumed = await p.api.refresh();
       assert.strictEqual(resumed.status, "ok");
-      assert.strictEqual(srv.scenario.requests.length, 2, "reset 후 수동 refresh 1회만");
+      assert.strictEqual(srv.scenario.requests.length, 3, "reset 후 수동 refresh 1회(이벤트+feed)만");
     } finally {
       p.close();
       await srv.close();
@@ -588,9 +662,9 @@ function currentRefs(doc) {
       const res = await p.api.refresh();
       assert.strictEqual(res.status, "forbidden");
       assert.strictEqual(res.httpStatus, 403);
-      assert.strictEqual(srv.scenario.requests.length, 2, "403 요청 1회만(재시도 루프 없음)");
+      assert.strictEqual(srv.scenario.requests.length, 3, "403 요청 1회만(재시도 루프 없음)");
       await wait(80);
-      assert.strictEqual(srv.scenario.requests.length, 2, "403 뒤 자동 재요청 없음");
+      assert.strictEqual(srv.scenario.requests.length, 3, "403 뒤 자동 재요청 없음");
       assert.strictEqual(p.panel.innerHTML, domBefore, "403 시 DOM 그대로");
       const after = p.api.getState();
       assert.strictEqual(after.lastError && after.lastError.status, 403, "403 오류만 기록");
@@ -608,7 +682,7 @@ function currentRefs(doc) {
     try {
       const res = await pTg.api.refresh();
       assert.strictEqual(res.status, "forbidden");
-      assert.strictEqual(srv.scenario.requests.length, 3);
+      assert.strictEqual(srv.scenario.requests.length, 4);
       assert.strictEqual(historyRefs(pTg.doc).length, 0);
       assert.strictEqual(pTg.text("auth-events-status"), "아직 불러오지 않음");
       assert.strictEqual(pTg.api.getState().loaded, false);
@@ -683,11 +757,11 @@ function currentRefs(doc) {
       const res = await pLimit.api.refresh();
       assert.strictEqual(res.status, "ok");
       assert.strictEqual(res.pages, 3, "maxPages 3 에서 정지");
-      assert.strictEqual(srv.scenario.requests.length - before, 3, "HTTP 요청도 3회");
+      assert.strictEqual(srv.scenario.requests.length - before, 4, "HTTP 요청 4회(이벤트 3 + feed 1)");
       assert.strictEqual(pLimit.api.getState().truncated, true);
       assert.ok(pLimit.text("auth-events-status").indexOf("페이지 상한에서 중지") !== -1);
       await wait(100);
-      assert.strictEqual(srv.scenario.requests.length - before, 3, "정지 후 추가 요청 없음");
+      assert.strictEqual(srv.scenario.requests.length - before, 4, "정지 후 추가 요청 없음");
     } finally {
       pLimit.close();
     }
@@ -699,11 +773,130 @@ function currentRefs(doc) {
     try {
       const res = await pSame.api.refresh();
       assert.strictEqual(res.status, "ok");
-      assert.strictEqual(srv.scenario.requests.length - before2, 2, "같은 커서 반복 시 2페이지에서 정지");
+      assert.strictEqual(srv.scenario.requests.length - before2, 3, "같은 커서 반복 시 2페이지 + feed 1 에서 정지");
       assert.strictEqual(pSame.api.getState().truncated, true);
     } finally {
       pSame.close();
       await srv.close();
+    }
+  });
+
+  await test("P0③ 새로고침 시 이전 페이지 이벤트 누락 0건 — cursor_token 규약·병합·중복 제거·순서 유지", async function () {
+    const srv = await createLoopbackServer();
+    const p = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+    try {
+      srv.scenario.statefulCursor = true; /* 실제 서버처럼 cursor_token 수락 시 subscriber cursor_seq 전진 */
+      const first = await p.api.refresh();
+      assert.strictEqual(first.status, "ok");
+      assert.strictEqual(first.pages, 3);
+      assert.strictEqual(first.count, 5);
+      assert.strictEqual(srv.scenario.cursorSeq, 4, "마지막 페이지 cursor_token 으로 서버 cursor 전진");
+      assert.deepStrictEqual(historyRefs(p.doc), E.map(function (e) { return e.event_ref; }));
+
+      /* 새로고침: 서버 cursor 이후 델타만 내려와도 이전 페이지 이벤트가 사라지면 안 됨 */
+      const again = await p.api.refresh();
+      assert.strictEqual(again.status, "ok");
+      assert.strictEqual(again.count, 5, "새로고침 후 이전 페이지 이벤트 누락 0건");
+      assert.deepStrictEqual(historyRefs(p.doc), E.map(function (e) { return e.event_ref; }));
+      assert.strictEqual(new Set(historyRefs(p.doc)).size, 5, "event_ref 중복 없음");
+
+      /* 새 이벤트 추가 후 새로고침 — 기존 순서 유지 + 새 이벤트는 끝에 */
+      srv.scenario.addExtra = true;
+      const added = await p.api.refresh();
+      assert.strictEqual(added.status, "ok");
+      assert.strictEqual(added.count, 6);
+      assert.deepStrictEqual(
+        historyRefs(p.doc),
+        E.concat([FIXTURE.extra_event]).map(function (e) { return e.event_ref; })
+      );
+      assert.strictEqual(p.api.getState().orphans.length, 0);
+    } finally {
+      p.close();
+      await srv.close();
+    }
+  });
+
+  await test("P0③ /events 에 있고 /feed 에 없는 orphan 은 노출 카드에서 숨김·미보고(orphan) · current_state/retained_history 구분", async function () {
+    const srv = await createLoopbackServer();
+    const p = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 2 });
+    srv.scenario.feedHidden = ["e_22222222222222222222"];
+    try {
+      const res = await p.api.refresh();
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.count, 4, "feed 가 숨긴 orphan 은 노출 카드에서 제외");
+      assert.strictEqual(res.orphans, 1);
+      assert.deepStrictEqual(historyRefs(p.doc), [
+        "e_11111111111111111111",
+        "e_33333333333333333333",
+        "e_44444444444444444444",
+        "e_55555555555555555555"
+      ]);
+      assert.strictEqual(p.panel.innerHTML.indexOf("e_22222222222222222222"), -1, "orphan 카드는 화면에 노출되지 않음");
+      /* 감사 기록은 state 에만 보존, 화면은 미보고(orphan)로 표시 */
+      const st = p.api.getState();
+      assert.strictEqual(st.orphans.length, 1);
+      assert.strictEqual(st.orphans[0].event_ref, "e_22222222222222222222");
+      assert.strictEqual(st.allCards.length, 5, "권위 기록 자체는 보존(감사)");
+      assert.strictEqual(st.feedChecked, true);
+      assert.strictEqual(st.feedPartial, false);
+      const skippedEl = p.doc.getElementById("auth-events-skipped");
+      assert.strictEqual(skippedEl.hidden, false);
+      assert.ok(skippedEl.textContent.indexOf("미보고(orphan) — feed에서 제거/trim됨 1건") !== -1, skippedEl.textContent);
+      assert.strictEqual(skippedEl.querySelectorAll('[data-orphan="true"]').length, 1);
+      assert.ok(p.text("auth-events-summary").indexOf("미보고(orphan) 1") !== -1, p.text("auth-events-summary"));
+      /* current_state: t_b 의 최신 이벤트였던 orphan 이 빠져 t_b 는 current 에 없음(3건) vs retained_history 4건 */
+      assert.deepStrictEqual(currentRefs(p.doc), [
+        "e_44444444444444444444",
+        "e_33333333333333333333",
+        "e_55555555555555555555"
+      ]);
+      assert.strictEqual(p.doc.querySelectorAll("#auth-events-history .auth-events-item").length, 4);
+      assert.strictEqual(p.doc.querySelectorAll("#auth-events-current .auth-events-item").length, 3);
+    } finally {
+      p.close();
+      await srv.close();
+    }
+  });
+
+  await test("P0③ /feed 403·오류 시 fail-closed — 기존 상태·DOM 안전 유지, 첫 로드면 아무것도 표시 안 함", async function () {
+    const srv = await createLoopbackServer();
+    const p = createPanel(srv.baseUrl, FIXTURE.tokens.dashboard, { limit: 10 });
+    try {
+      await p.api.refresh();
+      const domBefore = p.panel.innerHTML;
+      const stateBefore = JSON.stringify(p.api.getState());
+      srv.scenario.feedStatus = 403;
+      const forb = await p.api.refresh();
+      assert.strictEqual(forb.status, "forbidden");
+      assert.strictEqual(p.panel.innerHTML, domBefore, "feed 403 → DOM 그대로");
+      let after = p.api.getState();
+      assert.strictEqual(after.lastError && after.lastError.status, 403, "403 오류만 기록");
+      delete after.lastError;
+      let before = JSON.parse(stateBefore);
+      delete before.lastError;
+      assert.strictEqual(JSON.stringify(after), JSON.stringify(before), "feed 403 → 표시 상태 그대로");
+      srv.scenario.feedStatus = 500;
+      const err = await p.api.refresh();
+      assert.strictEqual(err.status, "error");
+      assert.strictEqual(p.panel.innerHTML, domBefore, "feed 500 → DOM 그대로");
+    } finally {
+      p.close();
+      await srv.close();
+    }
+
+    /* 첫 로드부터 feed 실패 → 이벤트만으로 부분 표시하지 않음(fail-closed) */
+    const srv2 = await createLoopbackServer();
+    srv2.scenario.feedStatus = 403;
+    const p2 = createPanel(srv2.baseUrl, FIXTURE.tokens.dashboard, { limit: 10 });
+    try {
+      const res = await p2.api.refresh();
+      assert.strictEqual(res.status, "forbidden");
+      assert.strictEqual(p2.api.getState().loaded, false);
+      assert.strictEqual(historyRefs(p2.doc).length, 0);
+      assert.strictEqual(p2.text("auth-events-status"), "아직 불러오지 않음");
+    } finally {
+      p2.close();
+      await srv2.close();
     }
   });
 

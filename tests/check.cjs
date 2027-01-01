@@ -217,8 +217,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-18") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-18 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-19") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-19 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }

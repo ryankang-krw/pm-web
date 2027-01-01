@@ -40,6 +40,8 @@
   var DEFAULT_LIMIT = 50;
   var DEFAULT_MAX_PAGES = 10;
   var DEFAULT_SUBSCRIBER = "api:dashboard";
+  var DEFAULT_FEED_LIMIT = 200;
+  var FEED_ENDPOINT = "/api/authoritative-events/feed";
 
   function isPlainObject(value) {
     return !!value && typeof value === "object" && !Array.isArray(value);
@@ -183,6 +185,55 @@
     };
   }
 
+  /* /feed(최소 5키 투영 + orphan 제거) 응답 파싱 — fail-closed: 모양 오류는 거부합니다. */
+  function parseFeed(body) {
+    if (!isPlainObject(body) || body.ok !== true || !Array.isArray(body.cards)) {
+      return { ok: false, error: "malformed" };
+    }
+    if (body.role === "telegram_summary") {
+      return { ok: false, error: "permission_denied" };
+    }
+    var cards = [];
+    var skipped = [];
+    for (var i = 0; i < body.cards.length; i += 1) {
+      var checked = validateCard(body.cards[i]);
+      if (checked.ok) cards.push(checked.card);
+      else skipped.push({ index: i, reason: checked.reason });
+    }
+    var view = normalizeDisplay(body.history_status, body.display);
+    return {
+      ok: true,
+      cards: cards,
+      skipped: skipped,
+      history: view.history,
+      display: view.display,
+      orphan_cards_hidden:
+        typeof body.orphan_cards_hidden === "number" ? body.orphan_cards_hidden : null
+    };
+  }
+
+  /* 같은 event_ref 중복 제거·순서 유지 병합. 내용이 다르면 reduceCards 가 불일치로 셉니다. */
+  function mergeCards(prev, next) {
+    var out = (Array.isArray(prev) ? prev : []).slice();
+    var byRef = Object.create(null);
+    out.forEach(function (card) {
+      if (card && typeof card.event_ref === "string" && !byRef[card.event_ref]) {
+        byRef[card.event_ref] = card;
+      }
+    });
+    (Array.isArray(next) ? next : []).forEach(function (card) {
+      if (!card || typeof card.event_ref !== "string") return;
+      var prevCard = byRef[card.event_ref];
+      if (prevCard) {
+        if (prevCard.state !== card.state || prevCard.task_ref !== card.task_ref) out.push(card);
+        return;
+      }
+      out.push(card);
+      byRef[card.event_ref] = card;
+    });
+    return out;
+  }
+
   function stateLabel(state, allowCompletion) {
     var label = Object.prototype.hasOwnProperty.call(EVENT_LABELS, state) ? EVENT_LABELS[state] : null;
     if (!label) return "미보고";
@@ -296,6 +347,11 @@
       historyStatus: { state: "unknown" },
       display: { allow_completion_claim: false, allow_progress_claim: false, banner: null, headline_mode: "partial_history" },
       pages: 0,
+      allCards: [],
+      orphans: [],
+      orphanHidden: 0,
+      feedChecked: false,
+      feedPartial: false,
       lastError: null
     };
   }
@@ -319,11 +375,8 @@
     return "";
   }
 
-  /* 실제 HTTP 1페이지 요청 — fetch 응답을 {status, body} 로 정규화합니다. */
-  function requestPage(query) {
-    if (typeof options.fetchPage === "function") {
-      return Promise.resolve(options.fetchPage(query));
-    }
+  /* 실제 HTTP GET — fetch 응답을 {status, body} 로 정규화합니다. */
+  function httpGetJson(endpoint, query) {
     var token = getToken();
     if (!isBoundedString(token, 4096)) {
       return Promise.resolve({ status: 401, body: null, networkError: false });
@@ -336,7 +389,6 @@
           : null;
     if (!fetchFn) return Promise.resolve({ status: 0, body: null, networkError: true });
     var base = String(getBaseUrl() || "").replace(/\/+$/, "");
-    var endpoint = options.endpoint || "/api/authoritative-events/events";
     var url = base + endpoint + query;
     var headers = { Accept: "application/json", Authorization: "Bearer " + token };
     return Promise.resolve()
@@ -371,6 +423,22 @@
       });
   }
 
+  /* /events 1페이지 요청 — 쿼리는 subscriber_id·limit·cursor_token 만 사용합니다. */
+  function requestPage(query) {
+    if (typeof options.fetchPage === "function") {
+      return Promise.resolve(options.fetchPage(query));
+    }
+    return httpGetJson(options.endpoint || "/api/authoritative-events/events", query);
+  }
+
+  /* /feed 최소 5키 투영(or orphan 제거) 요청 — 쿼리는 limit 만 사용합니다. */
+  function requestFeed(query) {
+    if (typeof options.fetchFeed === "function") {
+      return Promise.resolve(options.fetchFeed(query));
+    }
+    return httpGetJson(options.feedEndpoint || FEED_ENDPOINT, query);
+  }
+
   /* 상태를 바꾸지 않고 오류만 기록합니다(403 등). DOM 도 건드리지 않습니다. */
   function recordError(error) {
     state.lastError = error;
@@ -389,6 +457,9 @@
     var limit = Number(optionValue("limit") || DEFAULT_LIMIT);
     if (!isFinite(limit) || limit < 1) limit = DEFAULT_LIMIT;
     var subscriberId = String(optionValue("subscriberId") || DEFAULT_SUBSCRIBER);
+    var feedLimit = Number(optionValue("feedLimit") || DEFAULT_FEED_LIMIT);
+    if (!isFinite(feedLimit) || feedLimit < 1) feedLimit = DEFAULT_FEED_LIMIT;
+    feedLimit = Math.floor(feedLimit);
 
     state.loading = true;
     /* 로딩 중 표시로 기존 DOM 을 바꾸지 않습니다 — 403/오류 시 '상태 변경 없음'을 지키기 위함. */
@@ -402,6 +473,7 @@
     var history = null;
     var display = null;
     var truncated = false;
+    var feed = null;
 
     function finish(result) {
       if (seq === requestSeq) state.loading = false;
@@ -481,13 +553,107 @@
             return step();
           }
         }
+        return fetchFeedAndCommit();
+      });
+    }
+
+    /* /events 페이지를 모두 읽은 뒤 /feed 를 fail-closed 로 조회해 orphan 을 판정합니다.
+     * /feed 403/오류/malformed → 상태·DOM 변경 없음(이전 화면 유지). */
+    function fetchFeedAndCommit() {
+      var feedQuery = "?limit=" + encodeURIComponent(String(feedLimit));
+      return requestFeed(feedQuery).then(function (result) {
+        if (seq !== requestSeq) return finish({ status: "stale" });
+        if (result.status === 403 || result.status === 401) {
+          recordError({
+            status: result.status,
+            code: (result.body && result.body.error) || "permission_denied",
+            endpoint: "feed"
+          });
+          return finish({ status: "forbidden", httpStatus: result.status });
+        }
+        if (result.status === 409) {
+          var code = result.body && result.body.error;
+          if (code === "cursor_gap" || code === "subscriber_off") {
+            state.off = true;
+            state.offReason = code;
+            state.gap = {
+              missed_undelivered_events:
+                result.body && typeof result.body.missed_undelivered_events === "number"
+                  ? result.body.missed_undelivered_events
+                  : null,
+              undelivered_before_floor: !!(result.body && result.body.undelivered_before_floor === true),
+              synthetic_backfill: !!(result.body && result.body.synthetic_backfill === true),
+              floor_seq: result.body && typeof result.body.floor_seq === "number" ? result.body.floor_seq : null,
+              cursor_seq: result.body && typeof result.body.cursor_seq === "number" ? result.body.cursor_seq : null,
+              error: code
+            };
+            state.lastError = { status: 409, code: code };
+            state.loading = false;
+            render();
+            return finish({ status: "off", off: true, offReason: code });
+          }
+          recordError({ status: 409, code: code || "conflict", endpoint: "feed" });
+          return finish({ status: "error", httpStatus: 409 });
+        }
+        if (result.networkError || result.status !== 200) {
+          recordError({ status: result.status || 0, code: "feed_network_or_http", endpoint: "feed" });
+          return finish({ status: "error", httpStatus: result.status || 0, endpoint: "feed" });
+        }
+        var parsed = parseFeed(result.body);
+        if (!parsed.ok) {
+          if (parsed.error === "permission_denied") {
+            recordError({ status: 403, code: "permission_denied", endpoint: "feed" });
+            return finish({ status: "forbidden", httpStatus: 403 });
+          }
+          recordError({ status: 200, code: "feed_malformed", endpoint: "feed" });
+          return finish({ status: "error", httpStatus: 200, code: "feed_malformed" });
+        }
+        feed = parsed;
         return commit();
       });
     }
 
     function commit() {
-      var allow = !!(display && display.allow_completion_claim === true);
-      var reduced = reduceCards(cards, allow);
+      var historyStatus = history || (feed && feed.history) || { state: "unknown" };
+      var viewDisplay = display || (feed && feed.display);
+      var prevHs = state.historyStatus || { state: "unknown" };
+      var prevTrim = typeof prevHs.trimmed_events === "number" ? prevHs.trimmed_events : 0;
+      var newTrim = typeof historyStatus.trimmed_events === "number" ? historyStatus.trimmed_events : 0;
+
+      /* 새로고침 시 서버 cursor 는 이미 highwater 에 있어 델타만 내려옵니다.
+       * 이전에 읽은 페이지(state.allCards)와 event_ref 기준으로 중복 제거·순서 유지 병합합니다.
+       * trim 이 새로 발생했거나 trimmed_all 이면 이전 누적은 보관 이력에서 빠진 것이므로
+       * 서버 보관 투영(feed.cards)과 이번 델타만으로 다시 세웁니다. */
+      var base;
+      if (historyStatus.state === "trimmed_all") {
+        base = [];
+      } else if (newTrim > prevTrim) {
+        base = feed ? feed.cards.slice() : [];
+      } else {
+        base = (state.allCards || []).slice();
+      }
+      var merged = mergeCards(base, cards);
+
+      /* orphan 판정: /feed 는 살아있는 item 에 anchor 된 카드만 5키로 투영합니다.
+       * feed 가 보관 이력 전체를 덮을 때(retained_events <= feedLimit)만 'feed 에 없음'을
+       * orphan 으로 판정하고, 노출 카드에서 숨기고 미보고(orphan)로 집계합니다. */
+      var feedRefs = Object.create(null);
+      if (feed) {
+        feed.cards.forEach(function (card) {
+          feedRefs[card.event_ref] = true;
+        });
+      }
+      var retained = typeof historyStatus.retained_events === "number" ? historyStatus.retained_events : null;
+      var feedCovered = !!feed && (retained === null || retained <= feedLimit);
+      var visible = [];
+      var orphans = [];
+      merged.forEach(function (card) {
+        if (feedCovered && !feedRefs[card.event_ref]) orphans.push(card);
+        else visible.push(card);
+      });
+
+      var allow = !!(viewDisplay && viewDisplay.allow_completion_claim === true);
+      var reduced = reduceCards(visible, allow);
       if (reduced.conflicts > 0) {
         for (var c = 0; c < reduced.conflicts; c += 1) {
           skipped.push({ index: -1, reason: "불일치" });
@@ -498,15 +664,20 @@
       state.history = reduced.history;
       state.counts = reduced.counts;
       state.skipped = skipped;
-      state.historyStatus = history || { state: "unknown" };
-      state.display = display || {
+      state.allCards = merged;
+      state.orphans = orphans;
+      state.orphanHidden = feed && feed.orphan_cards_hidden !== null ? feed.orphan_cards_hidden : 0;
+      state.feedChecked = !!feed;
+      state.feedPartial = !!feed && !feedCovered;
+      state.historyStatus = historyStatus;
+      state.display = viewDisplay || {
         allow_completion_claim: false,
         allow_progress_claim: false,
         banner: "이력 상태 미보고 — 완료 단정 보류",
         headline_mode: "partial_history"
       };
       state.truncated = truncated;
-      state.unreported = skipped.length > 0;
+      state.unreported = skipped.length > 0 || orphans.length > 0;
       state.loaded = true;
       state.pages = pageCount;
       state.loading = false;
@@ -516,7 +687,8 @@
         status: "ok",
         pages: pageCount,
         count: state.cards.length,
-        skipped: state.skipped.length
+        skipped: state.skipped.length,
+        orphans: state.orphans.length
       });
     }
 
@@ -621,6 +793,7 @@
     var allow = state.display && state.display.allow_completion_claim === true;
     var c = state.counts || {};
     var unreported = state.skipped.length;
+    var orphanNote = state.orphans && state.orphans.length ? " · 미보고(orphan) " + state.orphans.length : "";
     if (state.off) {
       return "구독 OFF — cursor gap/정지 상태 · 자동 backfill 없음";
     }
@@ -637,7 +810,8 @@
         " · 기한 초과 " +
         (c.due_overdue || 0) +
         " · 미보고(건너뜀) " +
-        unreported
+        unreported +
+        orphanNote
       );
     }
     return (
@@ -650,7 +824,8 @@
       " · 기한 초과 " +
       (c.due_overdue || 0) +
       " · 미보고(건너뜀) " +
-      unreported
+      unreported +
+      orphanNote
     );
   }
 
@@ -721,11 +896,24 @@
 
     if (els.skipped) {
       clearChildren(els.skipped);
-      if (state.skipped.length) {
+      var orphanCount = state.orphans ? state.orphans.length : 0;
+      if (state.skipped.length || orphanCount) {
         els.skipped.hidden = false;
-        var head = make("li", "auth-events-skipped-head", skippedLabel(state.skipped));
-        head.setAttribute("data-unreported", "true");
-        els.skipped.appendChild(head);
+        if (state.skipped.length) {
+          var head = make("li", "auth-events-skipped-head", skippedLabel(state.skipped));
+          head.setAttribute("data-unreported", "true");
+          els.skipped.appendChild(head);
+        }
+        if (orphanCount) {
+          var orphanHead = make(
+            "li",
+            "auth-events-skipped-head",
+            "미보고(orphan) — feed에서 제거/trim됨 " + orphanCount + "건"
+          );
+          orphanHead.setAttribute("data-unreported", "true");
+          orphanHead.setAttribute("data-orphan", "true");
+          els.skipped.appendChild(orphanHead);
+        }
         state.skipped.forEach(function (entry, idx) {
           var li = make(
             "li",
@@ -840,6 +1028,11 @@
       historyStatus: Object.assign({}, state.historyStatus),
       display: Object.assign({}, state.display),
       pages: state.pages,
+      allCards: state.allCards.slice(),
+      orphans: state.orphans.slice(),
+      orphanHidden: state.orphanHidden,
+      feedChecked: state.feedChecked,
+      feedPartial: state.feedPartial,
       lastError: state.lastError
     };
   };
@@ -849,6 +1042,8 @@
     sanitizeCard: sanitizeCard,
     normalizeDisplay: normalizeDisplay,
     parsePage: parsePage,
+    parseFeed: parseFeed,
+    mergeCards: mergeCards,
     stateLabel: stateLabel,
     reduceCards: reduceCards,
     formatKst: formatKst,
