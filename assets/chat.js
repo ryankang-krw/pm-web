@@ -161,6 +161,19 @@
     var r = norm(role);
     var k = norm(kind);
     if (!r && !k) return null;
+    /* Gemini 전용 키(AGENT_GEMINI_API_KEY)는 엄격 판정:
+     * auth_kind === "gemini_key" 와 sender/replied_by === "gemini" 가 둘 다 일치할 때만 "gemini".
+     *   - role 만 있는 무자격(('gemini',''))·미지원 자격(('gemini','bogus_key'))·sender 없는 gemini_key → unknown
+     *   - 역할과 자격이 서로 다른 주체를 가리키는 충돌(('dot','gemini_key')·('muse','gemini_key')·('gemini','dot_key')) → unknown
+     *     (어느 쪽 배지도 단정하지 않습니다)
+     *   - 단, 공용·시스템 자격(api_key/session/relay)은 역할과 무관하게 그 공용 분류를 유지합니다(사칭 방지). */
+    if (k === "gemini_key" || r === "gemini") {
+      if (k === "gemini_key" && r === "gemini") return "gemini";
+      if (k === "api_key" || r === "bridge") return "bridge";
+      if (k === "session" || r === "dashboard") return "dashboard";
+      if (k === "relay" || r === "relay") return "relay";
+      return "unknown";
+    }
     if (k === "codex_key" || r === "chatgpt" || r === "codex") return "chatgpt";
     if (k === "dot_key" || r === "dot") return "dot";
     /* 피클(Sryan·백업): SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행). sender=sryan 과 auth_kind 로 갈립니다. */
@@ -173,9 +186,6 @@
     /* 뮤즈 전용 키(MUSE_API_KEY): auth_kind=muse_key 또는 서버 인증 sender/replied_by=muse.
      * 공용 키(api_key)는 위에서 이미 "bridge" 로 빠지므로 임의 문자열로 뮤즈를 사칭할 수 없습니다. */
     if (k === "muse_key" || r === "muse") return "muse_key";
-    /* 제미나이 전용 키(AGENT_GEMINI_API_KEY): auth_kind=gemini_key 또는 서버 인증 sender/replied_by=gemini.
-     * 공용 키(api_key)는 위에서 이미 "bridge" 로 빠지므로 임의 문자열로 Gemini 를 사칭할 수 없습니다. */
-    if (k === "gemini_key" || r === "gemini") return "gemini";
     /* 그 밖의 값은 인증된 발신자로 확정하지 않습니다(source 로 추정하지 않음). */
     return "unknown";
   };
@@ -341,11 +351,16 @@
     relay: "시스템"
   };
 
-  /* 서버가 인증한 읽은 주체 표시명. 알 수 없는 값·주체 없음은 "확인 불가"로 표시합니다. */
+  /* 서버가 인증한 읽은 주체 표시명. 알 수 없는 값·주체 없음은 "확인 불가"로 표시합니다.
+   * Gemini(gemini_key)는 read_auth_kind === "gemini_key" 와 read_by === "gemini" 가 둘 다 일치할 때만
+   * "♊ Gemini" 이고, 한쪽만 있거나 다른 주체와 충돌하면 "확인 불가"로 단정하지 않습니다. */
   chat.readByLabel = function (pair) {
     if (!pair) return "";
     var kind = norm(pair.readAuthKind);
     var sender = norm(pair.readBy);
+    if (kind === "gemini_key" || sender === "gemini") {
+      return kind === "gemini_key" && sender === "gemini" ? "♊ Gemini" : "확인 불가";
+    }
     if (kind && chat.READ_BY_LABELS[kind]) return chat.READ_BY_LABELS[kind];
     if (sender && chat.READ_BY_LABELS[sender]) return chat.READ_BY_LABELS[sender];
     return "확인 불가";

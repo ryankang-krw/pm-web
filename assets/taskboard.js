@@ -44,6 +44,9 @@
     { key: "sryan", icon: "🌿", label: "서브 피클" },
     { key: "chatgpt", icon: "🤖", label: "Codex" },
     { key: "dot", icon: "🔵", label: "닷" },
+    /* Gemini 그룹은 작업 현황판의 표시·필터 전용(읽기 전용, 발송 없음).
+     * 대시보드 발송 gate(dashboard.js GEMINI_TARGET_READY)와 무관하게 서버 feed 에 target=gemini 항목이
+     * 있으면 그룹/필터로 표시할 수 있도록 항상 포함합니다. */
     { key: "gemini", icon: "♊", label: "Gemini" }
   ];
 
