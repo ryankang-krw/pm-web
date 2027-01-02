@@ -10,7 +10,7 @@
   <title>비서실 · 피클AI × 메타 뮤즈</title>
   <meta name="description" content="피클AI와 메타 뮤즈에게 지시를 보내고, 오간 대화를 한눈에 확인하는 개인 웹 대시보드입니다." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A5%92%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="assets/styles.css?v=20270101-20" />
+  <link rel="stylesheet" href="assets/styles.css?v=20270101-22" />
 </head>
 <body>
   <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
@@ -134,8 +134,8 @@
                   <option value="sryan">🌿 서브 피클</option>
                   <option value="chatgpt">🤖 Codex</option>
                   <option value="dot">🔵 닷</option>
+                  <option value="gemini" disabled title="미연결 · 준비 대기 — pm 서버 Gemini 인증·통로 배포와 Gemini worker 준비·E2E 확인 후 활성화됩니다">♊ Gemini — 미연결 · 준비 대기</option>
                   <option value="antigravity" disabled title="미연결 · 수동 지원 — 직접 UI/CLI 경로에서만 사용합니다">🛸 안티그래비티 — 미연결 · 수동 지원</option>
-                  <option value="gemini" disabled title="미연결 · 수동 지원 — 직접 UI/CLI 경로에서만 사용합니다">♊ Gemini — 미연결 · 수동 지원</option>
                 </select>
               </span>
             </div>
@@ -153,8 +153,8 @@
               <label class="multi-option"><input type="checkbox" id="multi-target-sryan" name="multi-target" value="sryan" /><span>🌿 서브 피클</span></label>
               <label class="multi-option"><input type="checkbox" id="multi-target-chatgpt" name="multi-target" value="chatgpt" /><span>🤖 Codex</span></label>
               <label class="multi-option"><input type="checkbox" id="multi-target-dot" name="multi-target" value="dot" /><span>🔵 닷</span></label>
+              <label class="multi-option is-unavailable"><input type="checkbox" id="multi-target-gemini" name="multi-target" value="gemini" disabled aria-disabled="true" title="미연결 · 준비 대기 — 발송 대상에서 제외됩니다" /><span>♊ Gemini — 미연결 · 준비 대기</span></label>
               <label class="multi-option is-unavailable"><input type="checkbox" id="multi-target-antigravity" name="multi-target" value="antigravity" disabled aria-disabled="true" title="미연결 · 수동 지원 — 발송 대상에서 제외됩니다" /><span>🛸 안티그래비티 — 미연결 · 수동 지원</span></label>
-              <label class="multi-option is-unavailable"><input type="checkbox" id="multi-target-gemini" name="multi-target" value="gemini" disabled aria-disabled="true" title="미연결 · 수동 지원 — 발송 대상에서 제외됩니다" /><span>♊ Gemini — 미연결 · 수동 지원</span></label>
             </div>
             <p id="multi-summary" class="multi-summary" role="status">발송 대상 0명 — 대상을 1명 이상 선택하세요</p>
             <p class="multi-note">다중 발송은 <strong>비서실 대시보드 전용</strong>입니다 — 에이전트 채팅방의 1회 질문·자동 회의는 기존 방식을 그대로 유지합니다. 대상별로 독립된 메시지 ID·큐로 각각 전송됩니다. 미연결 안티그래비티 · Gemini는 선택할 수 없고 발송 대상에서 제외됩니다.</p>
@@ -271,6 +271,7 @@
                   <option value="sryan">🌿 서브 피클</option>
                   <option value="chatgpt">🤖 Codex</option>
                   <option value="dot">🔵 닷</option>
+                  <option value="gemini">♊ Gemini</option>
                 </select>
               </div>
               <button type="button" id="board-filter-reset" class="ghost-button" hidden>필터 초기화</button>
@@ -412,15 +413,15 @@
     </form>
   </dialog>
 
-  <script src="assets/config.js?v=20270101-20"></script>
-  <script src="assets/chat.js?v=20270101-20"></script>
-  <script src="assets/taskevents.js?v=20270101-20"></script>
-  <script src="assets/taskflow.js?v=20270101-20"></script>
-  <script src="assets/auth-events.js?v=20270101-20"></script>
-  <script src="assets/dashboard.js?v=20270101-20"></script>
-  <script src="assets/taskboard.js?v=20270101-20"></script>
-  <script src="assets/agent-chat.js?v=20270101-20"></script>
-  <script src="assets/app.js?v=20270101-20"></script>
-  <script src="assets/webmcp.js?v=20270101-20"></script>
+  <script src="assets/config.js?v=20270101-22"></script>
+  <script src="assets/chat.js?v=20270101-22"></script>
+  <script src="assets/taskevents.js?v=20270101-22"></script>
+  <script src="assets/taskflow.js?v=20270101-22"></script>
+  <script src="assets/auth-events.js?v=20270101-22"></script>
+  <script src="assets/dashboard.js?v=20270101-22"></script>
+  <script src="assets/taskboard.js?v=20270101-22"></script>
+  <script src="assets/agent-chat.js?v=20270101-22"></script>
+  <script src="assets/app.js?v=20270101-22"></script>
+  <script src="assets/webmcp.js?v=20270101-22"></script>
 </body>
 </html>
