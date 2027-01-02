@@ -9,8 +9,9 @@
  *                                    · dot(DOT_API_KEY) · relay(자동 회의 다음 턴)
  *                                    · sryan(SRYAN_API_KEY: 피클(Sryan) / SRYAN_BACKUP_API_KEY: 피클(Sryan·백업))
  *                                    · muse(MUSE_API_KEY: 메타 뮤즈 인증 키 = ✨ 뮤즈)
- *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key · muse_key
- *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · dashboard-sryan · agent-chat · agent-room)
+ *                                    · gemini(AGENT_GEMINI_API_KEY: Gemini 인증 키 = ♊ Gemini)
+ *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key · muse_key · gemini_key
+ *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · gemini · dashboard-sryan · dashboard-gemini · agent-chat · agent-room)
  *
  * 발신자 표시
  *   - 대시보드 발신(세션) : 오른쪽 노란 말풍선 + "대시보드 발신" 이름표
@@ -20,13 +21,15 @@
  *   - 피클(Sryan·백업)   : 왼쪽 청록(틸) + 점선 테두리 — sryan_backup_key (피클 창구 대행)
  *   - 뮤즈(MUSE_API_KEY) : 왼쪽 뮤즈 연보라 + 왼쪽 굵은 선 — muse_key / sender=muse, 이름표 "✨ 뮤즈"
  *                          (서버가 인증한 뮤즈 키 전용. 공용 키는 여전히 "공용 릴레이"로만 표시)
+ *   - Gemini(AGENT_GEMINI_API_KEY) : 왼쪽 인디고 + 왼쪽 굵은 선 — gemini_key / sender=gemini, 이름표 "♊ Gemini"
+ *                          (서버가 인증한 Gemini 키 전용. 공용 키는 여전히 "공용 릴레이"로만 표시)
  *   - 공용 릴레이        : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
  *                          (피클AI·메타 뮤즈로 단정하지 않습니다)
  *   - 시스템             : 왼쪽 중립 웜그레이 + 테두리 — relay / sender=relay
  *                          (피클·뮤즈·Codex로 단정하지 않습니다)
  *   - 발신자 미확인      : 왼쪽 회색 점선 — sender/auth_kind 가 없는 레거시 항목
  *
- * 수신 대상(target)은 발신자와 섞지 않고 별도 배지(→ 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan))로 붙입니다.
+ * 수신 대상(target)은 발신자와 섞지 않고 별도 배지(→ 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini)로 붙입니다.
  *
  * 원본 요청 말풍선의 수신 배지는 서버가 기록한 target 을 그대로 쓰고,
  * 답변 말풍선의 수신 배지는 원본 요청의 실제 인증된 발신자(sender/auth_kind)로만 정합니다
@@ -90,6 +93,8 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
     chatgpt: { key: "chatgpt", name: "Codex", avatar: "🤖" },
     dot: { key: "dot", name: "닷", avatar: "🔵" },
+    /* AGENT_GEMINI_API_KEY: 서버가 인증한 Gemini 전용 이름표(♊ Gemini). 공용 릴레이(bridge)와 구분합니다. */
+    gemini: { key: "gemini", name: "♊ Gemini", avatar: "♊" },
     /* SRYAN_API_KEY: 피클(Sryan) 평소 독립 키 — 피클AI(🥒 민트)와 다른 아이콘·색(청록 + 실선 테두리) */
     sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
     /* SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 평소 피클(Sryan)과 점선 테두리·🛡️ 로 즉시 구분 */
@@ -112,9 +117,17 @@
     return !!chat.CHATGPT_SOURCES[norm(source)];
   };
 
+  /* Gemini 는 서버 정규화 통로(target)가 gemini 이고, 대시보드 질문 통로(source)는 dashboard-gemini 입니다. */
+  chat.GEMINI_SOURCES = { gemini: true, "dashboard-gemini": true };
+
+  chat.isGeminiSource = function (source) {
+    return !!chat.GEMINI_SOURCES[norm(source)];
+  };
+
   /* 이 항목에 답하기를 기대하는 상대(수신 측)를 통로(source)로 추정합니다. 발신자 판정에는 쓰지 않습니다. */
   chat.responderForSource = function (source) {
     if (chat.isChatgptSource(source)) return chat.PARTNERS.chatgpt;
+    if (chat.isGeminiSource(source)) return chat.PARTNERS.gemini;
     var key = norm(source);
     if (key === "pickle") return chat.PARTNERS.pickle;
     if (key === "sryan" || key === "dashboard-sryan") return chat.PARTNERS.sryan;
@@ -131,7 +144,7 @@
   /*
    * 발신자 필드(sender 또는 replied_by)와 자격 종류(auth_kind 또는 reply_auth_kind)를
    * 실제 말한 주체로 해석합니다.
-   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "bridge" | "relay" | "unknown" | null
+   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "gemini" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
    *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 를 봐도 누가 썼는지
    *     확정할 수 없어 그대로 "공용 릴레이" / "시스템" 으로 표시합니다.
@@ -160,6 +173,9 @@
     /* 뮤즈 전용 키(MUSE_API_KEY): auth_kind=muse_key 또는 서버 인증 sender/replied_by=muse.
      * 공용 키(api_key)는 위에서 이미 "bridge" 로 빠지므로 임의 문자열로 뮤즈를 사칭할 수 없습니다. */
     if (k === "muse_key" || r === "muse") return "muse_key";
+    /* 제미나이 전용 키(AGENT_GEMINI_API_KEY): auth_kind=gemini_key 또는 서버 인증 sender/replied_by=gemini.
+     * 공용 키(api_key)는 위에서 이미 "bridge" 로 빠지므로 임의 문자열로 Gemini 를 사칭할 수 없습니다. */
+    if (k === "gemini_key" || r === "gemini") return "gemini";
     /* 그 밖의 값은 인증된 발신자로 확정하지 않습니다(source 로 추정하지 않음). */
     return "unknown";
   };
@@ -168,7 +184,7 @@
     return chat.actorFor(role, kind);
   };
 
-  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | muse_key | bridge | relay | unknown */
+  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | muse_key | gemini | bridge | relay | unknown */
   chat.senderIdFor = function (pair) {
     if (!pair) return "unknown";
     return chat.resolveActor(pair.sender, pair.authKind) || "unknown";
@@ -199,18 +215,21 @@
     "dashboard-chatgpt": "chatgpt",
     dot: "dot",
     "dashboard-dot": "dot",
+    /* Gemini 정규화 통로 gemini 와 대시보드 발신 통로 dashboard-gemini */
+    gemini: "gemini",
+    "dashboard-gemini": "gemini",
     /* Sryan 평소 독립 통로 sryan 과 대시보드 발신 통로 dashboard-sryan */
     sryan: "sryan",
     "dashboard-sryan": "sryan"
   };
 
-  chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷", sryan: "피클(Sryan)" };
+  chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷", sryan: "피클(Sryan)", gemini: "Gemini" };
 
   chat.targetKey = function (target) {
     return chat.TARGET_KEYS[norm(target)] || null;
   };
 
-  /* 화면에 붙이는 간결한 수신 대상 표시: "→ 피클" · "→ 뮤즈" · "→ Codex" · "→ 닷" · "→ 피클(Sryan)" */
+  /* 화면에 붙이는 간결한 수신 대상 표시: "→ 피클" · "→ 뮤즈" · "→ Codex" · "→ 닷" · "→ 피클(Sryan)" · "→ Gemini" */
   chat.targetLabel = function (target) {
     var key = chat.targetKey(target);
     return key ? "→ " + chat.TARGET_NAMES[key] : null;
@@ -224,6 +243,7 @@
     sryan: "피클(Sryan)",
     sryan_backup: "피클(Sryan)",
     muse_key: "뮤즈",
+    gemini: "Gemini",
     dashboard: "대시보드 발신",
     bridge: "공용 릴레이",
     relay: "시스템"
@@ -267,7 +287,7 @@
   /* 에이전트가 자기 통로로 남기는 source (dashboard-* 는 내가 보낸 질문 통로입니다) */
   chat.isAgentChannel = function (source) {
     var key = norm(source);
-    return key === "pickle" || key === "sryan" || key === "chatgpt" || key === "chat-gpt" || key === "dot";
+    return key === "pickle" || key === "sryan" || key === "chatgpt" || key === "chat-gpt" || key === "dot" || key === "gemini";
   };
 
   /*
@@ -311,6 +331,8 @@
     chatgpt: "Codex",
     dot_key: "닷",
     dot: "닷",
+    gemini_key: "♊ Gemini",
+    gemini: "♊ Gemini",
     api_key: "공용 릴레이",
     bridge: "공용 릴레이",
     session: "대시보드",

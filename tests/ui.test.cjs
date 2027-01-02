@@ -5,7 +5,7 @@
  *
  * 확인 항목
  *  - 클라이언트 ID가 없을 때 설정 안내 배너/입력칸이 뜨는지
- *  - 지시 대상(메타 뮤즈/피클AI/서브 피클/Codex/닷 → 각 source, 안티그래비티·Gemini 는 disabled·미연결 미전송)에 따라 source 가 바뀌는지, 세션 토큰으로만 호출하는지
+ *  - 지시 대상(메타 뮤즈/피클AI/서브 피클/Codex/닷/Gemini → 각 source, 안티그래비티는 disabled·미연결 미전송)에 따라 source 가 바뀌는지, 세션 토큰으로만 호출하는지
  *  - 답변 폴링 결과가 말풍선으로 표시되고 곧바로 ack 되는지
  *  - 에이전트 채팅방: 내 말풍선/상대 말풍선/날짜 구분선/대기 표시
  *  - "정리"가 화면에서만 비우고 서버 데이터를 건드리지 않는지
@@ -320,7 +320,8 @@ async function createEnv(config) {
           "dashboard-pickle": "pickle",
           "dashboard-sryan": "sryan",
           "dashboard-chatgpt": "chatgpt",
-          "dashboard-dot": "dot"
+          "dashboard-dot": "dot",
+          "dashboard-gemini": "gemini"
         };
         const target = CANONICAL_TARGETS[sendSource] || sendSource;
         const sentId = "msg_sent_" + server.sendCount;
@@ -1968,13 +1969,14 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 지시 대상 활성 5개 AI가 각각 정확한 source·target 으로 전송되고 수신 칩이 표시된다", async function () {
+  await test("대시보드: 지시 대상 활성 6개 AI가 각각 정확한 source·target 으로 전송되고 수신 칩이 표시된다", async function () {
     const cases = [
       { value: "muse", label: "메타 뮤즈", source: "dashboard", target: "dashboard", chip: "✨ 메타 뮤즈에게" },
       { value: "pickle", label: "피클AI", source: "dashboard-pickle", target: "pickle", chip: "🥒 피클AI에게" },
       { value: "sryan", label: "서브 피클", source: "dashboard-sryan", target: "sryan", chip: "🌿 피클(Sryan)에게" },
       { value: "chatgpt", label: "Codex", source: "dashboard-chatgpt", target: "chatgpt", chip: "🤖 Codex에게" },
-      { value: "dot", label: "닷", source: "dashboard-dot", target: "dot", chip: "🔵 닷에게" }
+      { value: "dot", label: "닷", source: "dashboard-dot", target: "dot", chip: "🔵 닷에게" },
+      { value: "gemini", label: "Gemini", source: "dashboard-gemini", target: "gemini", chip: "♊ Gemini에게" }
     ];
     for (const item of cases) {
       const env = await createEnv();
@@ -2016,14 +2018,82 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 안티그래비티·Gemini 는 disabled '미연결 · 수동 지원' 선택지이고 제출해도 POST 하지 않는다", async function () {
+  await test("대시보드: Gemini 대상 선택→전송 시 POST /api/muse-chat/send {source:'dashboard-gemini'} 호출 · ♊ Gemini 칩·답변 배지", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      const select = doc.getElementById("target-select");
+      const option = select.querySelector('option[value="gemini"]');
+      assert.ok(option, "Gemini 선택지가 있어야 합니다");
+      assert.strictEqual(option.disabled, false, "Gemini 선택지는 활성이어야 합니다 (UNAVAILABLE 에서 제외)");
+      assert.strictEqual(option.textContent.trim(), "♊ Gemini");
+      select.value = "gemini";
+      fire(win, select, "change");
+      assert.ok(doc.getElementById("dash-hint").textContent.indexOf("♊ Gemini") !== -1, "Gemini 힌트");
+      assert.ok(doc.getElementById("dash-input").placeholder.indexOf("Gemini") !== -1, "Gemini placeholder");
+
+      type(win, doc.getElementById("dash-input"), "제미나이에게 보내는 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(60);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1, "Gemini 전송은 한 번이어야 합니다");
+      assert.strictEqual(calls[0].body.source, "dashboard-gemini", "Gemini 대시보드 통로 source");
+      assert.strictEqual(calls[0].body.message, "제미나이에게 보내는 지시");
+      assert.strictEqual(calls[0].headers.Authorization, "Bearer session-test-token", "세션 토큰 인증");
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "제미나이에게 보내는 지시"; });
+      assert.strictEqual(stored.length, 1);
+      assert.strictEqual(stored[0].source, "dashboard-gemini");
+      assert.strictEqual(stored[0].target, "gemini", "응답의 정규화 target=gemini 반영");
+      const chip = doc.querySelector("#dash-feed .msg--mine .chip");
+      assert.ok(chip, "Gemini 수신 칩");
+      assert.strictEqual(chip.textContent, "♊ Gemini에게");
+      assert.ok(chip.classList.contains("chip--gemini"), "chip--gemini 톤");
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "1");
+
+      /* 서버가 gemini_key 로 인증한 Gemini 답변이 도착하면 ♊ Gemini 말풍선으로 그립니다. */
+      const sentId = stored[0].id;
+      env.server.replies = [
+        {
+          id: sentId,
+          message: "제미나이에게 보내는 지시",
+          reply: "제미나이 답변입니다.",
+          source: "dashboard-gemini",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "gemini",
+          replied_by: "gemini",
+          reply_auth_kind: "gemini_key",
+          status: "done",
+          acked: false,
+          created_at: isoAgo(2),
+          replied_at: isoAgo(1)
+        }
+      ];
+      doc.getElementById("dash-refresh").click();
+      await wait(80);
+      const replyRow = doc.querySelector("#dash-feed .msg--theirs.msg--gemini");
+      assert.ok(replyRow, "Gemini 답변 말풍선(msg--gemini)이 있어야 합니다");
+      assert.strictEqual(replyRow.querySelector(".msg-name").textContent, "♊ Gemini");
+      assert.strictEqual(replyRow.querySelector(".msg-avatar").textContent, "♊");
+      assert.ok(replyRow.querySelector(".bubble--theirs.bubble--gemini"), "bubble--gemini 말풍선");
+      assert.ok(replyRow.textContent.indexOf("제미나이 답변입니다.") !== -1);
+      assert.strictEqual(replyRow.querySelector(".msg-target").textContent, "→ 대시보드 발신", "답변 수신 배지는 원본 발신자(세션) 기준");
+      assert.strictEqual(doc.getElementById("stat-replies").textContent, "1");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: 안티그래비티는 disabled '미연결 · 수동 지원' 선택지이고 제출해도 POST 하지 않는다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
       const select = env.doc.getElementById("target-select");
       const blocked = [
-        { value: "antigravity", label: "안티그래비티" },
-        { value: "gemini", label: "Gemini" }
+        { value: "antigravity", label: "안티그래비티" }
       ];
       for (const item of blocked) {
         const option = select.querySelector('option[value="' + item.value + '"]');
@@ -2722,6 +2792,44 @@ async function test(name, fn) {
     }
   });
 
+  await test("공용 렌더러: Gemini(gemini_key·sender=gemini) 발신자·통로(dashboard-gemini→gemini)·수신 배지를 해석한다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      assert.strictEqual(chat.actorFor("gemini", "gemini_key"), "gemini");
+      assert.strictEqual(chat.actorFor(null, "gemini_key"), "gemini", "sender 가 비어도 auth_kind=gemini_key 로 Gemini");
+      assert.strictEqual(chat.actorFor("gemini", null), "gemini", "auth_kind 가 비어도 sender=gemini 로 Gemini");
+      assert.strictEqual(chat.actorFor("GEMINI", "GEMINI_KEY"), "gemini", "대소문자는 무시합니다");
+      assert.strictEqual(chat.actorFor("gemini", "api_key"), "bridge", "공용 키(api_key)가 sender=gemini 보다 우선합니다");
+      assert.strictEqual(chat.actorFor("pickle", null), "unknown", "인증되지 않은 값은 여전히 미확인");
+      assert.strictEqual(chat.senderIdFor({ sender: "gemini", authKind: "gemini_key", source: "agent-chat" }), "gemini");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "gemini", replyAuthKind: "gemini_key" }), "gemini");
+      assert.strictEqual(chat.PARTNERS.gemini.name, "♊ Gemini");
+      assert.strictEqual(chat.PARTNERS.gemini.avatar, "♊");
+      assert.strictEqual(chat.targetKey("gemini"), "gemini");
+      assert.strictEqual(chat.targetKey("dashboard-gemini"), "gemini", "통로 정규화: dashboard-gemini → gemini");
+      assert.strictEqual(chat.targetLabel("gemini"), "→ Gemini");
+      assert.strictEqual(chat.targetLabel("dashboard-gemini"), "→ Gemini");
+      assert.strictEqual(chat.targetLabel("agent-chat"), null);
+      assert.strictEqual(chat.partnerFor({ target: "gemini" }).key, "gemini");
+      assert.strictEqual(chat.partnerFor({ target: "dashboard-gemini" }).key, "gemini");
+      assert.strictEqual(chat.responderForSource("dashboard-gemini").key, "gemini");
+      assert.strictEqual(chat.responderForSource("gemini").key, "gemini");
+      assert.strictEqual(chat.isGeminiSource("dashboard-gemini"), true);
+      assert.strictEqual(chat.isGeminiSource("gemini"), true);
+      assert.strictEqual(chat.isGeminiSource("chatgpt"), false);
+      assert.strictEqual(chat.isAgentPost({ source: "gemini", reply: "제미나이 보고" }), true);
+      assert.strictEqual(chat.isAgentPost({ source: "dashboard-gemini", reply: "질문의 답장" }), false, "대시보드 질문 통로는 에이전트 글과 구분");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "gemini", authKind: "gemini_key", target: "dot" }), "→ Gemini");
+      assert.strictEqual(chat.replyTargetLabel({ authKind: "gemini_key", target: "dot" }), "→ Gemini");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "gemini", authKind: "api_key", target: "dot" }), "→ 공용 릴레이", "공용 키는 Gemini 로 추정하지 않음");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "gemini_key", readBy: "gemini" }), "♊ Gemini");
+      assert.strictEqual(chat.readByLabel({ readBy: "gemini" }), "♊ Gemini");
+    } finally {
+      env.win.close();
+    }
+  });
+
   await test("에이전트 채팅방: 발신자 7종(대시보드 발신·Codex·닷·피클(Sryan·백업)·공용 릴레이·시스템·발신자 미확인)을 말풍선·이름·색으로 구분한다", async function () {
     const env = await createEnv();
     try {
@@ -2931,6 +3039,105 @@ async function test(name, fn) {
       assert.ok(unknown[0].textContent.indexOf("예전 답변입니다.") !== -1);
 
       assert.strictEqual(list.querySelectorAll(".msg--mine").length, 1, "레거시·에이전트·공용 릴레이·시스템 글을 노란 말풍선으로 그리면 안 됩니다");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: Gemini(gemini_key) 발신자 말풍선 · → Gemini/→ 닷 수신 배지 · 공용 키 위장 방지", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_gemini_to_dot",
+          message: "닷에게 확인 요청입니다.",
+          reply: "닷 답변입니다.",
+          source: "agent-chat",
+          sender: "gemini",
+          authenticated_source: "gemini",
+          auth_kind: "gemini_key",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(30),
+          replied_at: isoAgo(29)
+        },
+        {
+          id: "msg_bridge_spoof_gemini",
+          message: "공용 키로 보낸 gemini 요청입니다.",
+          reply: null,
+          source: "agent-chat",
+          sender: "gemini",
+          authenticated_source: "gemini",
+          auth_kind: "api_key",
+          target: "gemini",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(10),
+          read_at: isoAgo(9),
+          read_by: "gemini",
+          read_auth_kind: "gemini_key",
+          replied_at: null
+        },
+        {
+          id: "msg_gemini_post",
+          message: "Gemini 가 남긴 글입니다.",
+          reply: "Gemini 가 남긴 글입니다.",
+          source: "gemini",
+          sender: "gemini",
+          authenticated_source: "gemini",
+          auth_kind: "gemini_key",
+          target: "muse",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(5),
+          replied_at: isoAgo(5)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(140);
+
+      const list = env.doc.getElementById("agent-list");
+      function rowWithBubble(selector, text) {
+        return Array.prototype.slice.call(list.querySelectorAll(selector)).filter(function (row) {
+          const bubble = row.querySelector(".bubble");
+          return bubble && bubble.textContent === text;
+        })[0];
+      }
+      /* 요청 말풍선: sender=gemini·gemini_key → ♊ Gemini, target=dot → → 닷 */
+      const geminiRows = list.querySelectorAll(".msg--theirs.msg--gemini:not(.msg--typing)");
+      assert.strictEqual(geminiRows.length, 2, "Gemini 요청 말풍선 1건 + Gemini 게시 글 1건");
+      const requestRow = rowWithBubble(".msg--theirs.msg--gemini:not(.msg--typing)", "닷에게 확인 요청입니다.");
+      assert.ok(requestRow, "Gemini 요청 말풍선");
+      assert.strictEqual(requestRow.querySelector(".msg-name").textContent, "♊ Gemini");
+      assert.strictEqual(requestRow.querySelector(".msg-avatar").textContent, "♊");
+      assert.ok(requestRow.querySelector(".bubble--theirs.bubble--gemini"));
+      assert.strictEqual(requestRow.querySelector(".msg-target").textContent, "→ 닷", "요청 말풍선 수신 배지(target=dot)");
+
+      /* 닷 답변: 답변 수신 배지는 원본 발신자(gemini·gemini_key) 기준 → Gemini */
+      const dotReply = rowWithBubble(".msg--theirs.msg--dot:not(.msg--typing)", "닷 답변입니다.");
+      assert.ok(dotReply, "닷 답변 말풍선");
+      assert.strictEqual(dotReply.querySelector(".msg-target").textContent, "→ Gemini", "답변 수신 배지는 원본 인증 발신자(gemini) 기준");
+
+      /* 공용 키(api_key)가 sender=gemini 를 적어 보내도 Gemini 로 사칭하지 않고 공용 릴레이로 표시 */
+      const bridgeRow = rowWithBubble(".msg--theirs.msg--bridge:not(.msg--typing)", "공용 키로 보낸 gemini 요청입니다.");
+      assert.ok(bridgeRow, "공용 키 말풍선");
+      assert.strictEqual(bridgeRow.querySelector(".msg-name").textContent, "공용 릴레이");
+      assert.strictEqual(bridgeRow.querySelector(".msg-target").textContent, "→ Gemini");
+      assert.ok(bridgeRow.querySelector(".msg-read-receipt--read"), "읽음 배지");
+      assert.ok(bridgeRow.querySelector(".msg-read-receipt").textContent.indexOf("♊ Gemini") !== -1, "읽은 주체(gemini_key) 표시명 ♊ Gemini");
+
+      /* Gemini 가 남긴 글(source=gemini)은 에이전트 글로 왼쪽 말풍선 하나로 그립니다. */
+      const postRow = rowWithBubble(".msg--theirs.msg--gemini:not(.msg--typing)", "Gemini 가 남긴 글입니다.");
+      assert.ok(postRow, "Gemini 게시 글 말풍선");
+      assert.ok(!postRow.querySelector(".msg-note"), "본문과 reply 가 같으면 제목 줄 없음");
+      assert.strictEqual(postRow.querySelector(".msg-target").textContent, "→ 뮤즈", "target=muse 배지");
     } finally {
       env.win.close();
     }
@@ -5137,7 +5344,7 @@ async function test(name, fn) {
   }
 
   function selectedCount(doc) {
-    return ["muse", "pickle", "sryan", "chatgpt", "dot"].filter(function (key) {
+    return ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"].filter(function (key) {
       return doc.getElementById("multi-target-" + key).checked;
     }).length;
   }
@@ -5217,7 +5424,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("ALL 전체 선택: 활성 5명에게만 각각 독립 fan-out — 미연결 AG/Gemini 호출 0건 · source=all 0건 · 사전 표시", async function () {
+  await test("ALL 전체 선택: 활성 6명에게만 각각 독립 fan-out — 미연결 AG 호출 0건 · source=all 0건 · 사전 표시", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
@@ -5225,48 +5432,55 @@ async function test(name, fn) {
       doc.getElementById("multi-toggle").click();
       const allButton = doc.getElementById("multi-all");
       assert.ok(/\bALL\b/.test(allButton.textContent), "ALL 버튼 라벨");
+      assert.ok(allButton.textContent.indexOf("활성 6명") !== -1, "ALL 버튼 라벨은 활성 6명");
       allButton.click();
 
-      ["muse", "pickle", "sryan", "chatgpt", "dot"].forEach(function (key) {
+      ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"].forEach(function (key) {
         const box = doc.getElementById("multi-target-" + key);
         assert.strictEqual(box.checked, true, key + " 가 ALL 로 선택되어야 합니다");
         assert.strictEqual(box.disabled, false, key + " 는 활성 대상");
       });
-      ["antigravity", "gemini"].forEach(function (key) {
+      ["antigravity"].forEach(function (key) {
         const box = doc.getElementById("multi-target-" + key);
         assert.strictEqual(box.checked, false, key + " 는 선택되면 안 됩니다");
         assert.strictEqual(box.disabled, true, key + " 는 disabled 여야 합니다");
         assert.ok(box.closest("label").textContent.indexOf("미연결 · 수동 지원") !== -1);
       });
+      assert.strictEqual(doc.getElementById("multi-target-gemini").closest("label").textContent.trim(), "♊ Gemini", "Gemini 다중 발송 선택지는 활성 라벨");
       assert.strictEqual(allButton.getAttribute("aria-pressed"), "true");
       assert.strictEqual(
         doc.getElementById("multi-summary").textContent,
-        "발송 대상 5명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷",
+        "발송 대상 6명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 · Gemini",
         "전송 전 전체 발송 대상/개수 사전 표시"
       );
       assert.strictEqual(sendCalls(env.calls).length, 0, "선택만으로는 전송하지 않습니다");
 
       type(win, doc.getElementById("dash-input"), "ALL 공지 테스트");
       submit(win, doc.getElementById("dash-composer"));
-      await wait(200);
+      await wait(260);
 
       const calls = sendCalls(env.calls);
-      assert.strictEqual(calls.length, 5, "ALL 은 정확히 활성 5명에게만 호출해야 합니다");
+      assert.strictEqual(calls.length, 6, "ALL 은 정확히 활성 6명에게만 호출해야 합니다");
       assert.deepStrictEqual(
         calls.map(function (c) { return c.body.source; }),
-        ["dashboard", "dashboard-pickle", "dashboard-sryan", "dashboard-chatgpt", "dashboard-dot"]
+        ["dashboard", "dashboard-pickle", "dashboard-sryan", "dashboard-chatgpt", "dashboard-dot", "dashboard-gemini"]
       );
       calls.forEach(function (c) {
         assert.notStrictEqual(c.body.source, "all", "가짜 source=all 금지");
-        assert.ok(!/antigravity|gemini/i.test(String(c.body.source)), "미연결 대상 source 금지");
+        assert.ok(!/antigravity/i.test(String(c.body.source)), "미연결 대상 source 금지");
         assert.strictEqual(c.body.message, "ALL 공지 테스트");
       });
       const keys = calls.map(function (c) { return c.body.idempotency_key; });
-      assert.strictEqual(new Set(keys).size, 5, "5명 각각 독립 idempotency key");
+      assert.strictEqual(new Set(keys).size, 6, "6명 각각 독립 idempotency key");
 
       const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "ALL 공지 테스트"; });
-      assert.strictEqual(stored.length, 5);
-      assert.strictEqual(new Set(stored.map(function (e) { return e.id; })).size, 5, "5명 각각 독립 메시지 ID");
+      assert.strictEqual(stored.length, 6);
+      assert.strictEqual(new Set(stored.map(function (e) { return e.id; })).size, 6, "6명 각각 독립 메시지 ID");
+      assert.deepStrictEqual(
+        stored.map(function (e) { return e.target; }).sort(),
+        ["chatgpt", "dashboard", "dot", "gemini", "pickle", "sryan"].sort(),
+        "Gemini 는 정규화 target=gemini"
+      );
       assert.ok(
         stored.every(function (e) { return String(e.id).indexOf("msg_sent_") === 0; }),
         "모두 서버가 돌려준 독립 ID"
@@ -5279,12 +5493,19 @@ async function test(name, fn) {
         "🥒 피클AI에게",
         "🌿 피클(Sryan)에게",
         "🤖 Codex에게",
-        "🔵 닷에게"
+        "🔵 닷에게",
+        "♊ Gemini에게"
       ]);
-      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("성공 5명") !== -1);
+      const geminiChip = doc.querySelector("#dash-feed .msg--mine .chip--gemini");
+      assert.ok(geminiChip, "Gemini 수신 칩은 chip--gemini 톤");
+      assert.strictEqual(geminiChip.textContent, "♊ Gemini에게");
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("성공 6명") !== -1);
       assert.strictEqual(doc.getElementById("multi-retry").hidden, true);
+      const resultItems = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(resultItems.length, 6);
+      assert.ok(resultItems[5].textContent.indexOf("Gemini") !== -1, "Gemini 결과 항목 표시");
 
-      /* ALL 을 다시 누르면 활성 5명 전체 해제, 선택 0명이면 전송하지 않습니다. */
+      /* ALL 을 다시 누르면 활성 6명 전체 해제, 선택 0명이면 전송하지 않습니다. */
       allButton.click();
       assert.strictEqual(selectedCount(doc), 0, "ALL 재클릭 시 전체 해제");
       assert.strictEqual(allButton.getAttribute("aria-pressed"), "false");
@@ -6065,7 +6286,7 @@ async function test(name, fn) {
       assert.strictEqual(sendBtn.disabled, true, "전송 중 전송 버튼 disabled");
       assert.strictEqual(doc.getElementById("multi-toggle").disabled, true);
       assert.strictEqual(allBtn.disabled, true, "전송 중 ALL 버튼 실제 disabled");
-      ["muse", "pickle", "sryan", "chatgpt", "dot"].forEach(function (key) {
+      ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"].forEach(function (key) {
         assert.strictEqual(doc.getElementById("multi-target-" + key).disabled, true, "전송 중 " + key + " 체크박스 실제 disabled");
       });
       const selectedBefore = selectedCount(doc);
@@ -6076,7 +6297,7 @@ async function test(name, fn) {
       }, 1000);
       assert.strictEqual(sendBtn.disabled, false, "전송 후 선택이 남아 있으면 전송 버튼 해제");
       assert.strictEqual(allBtn.disabled, false, "전송 후 ALL 재활성화");
-      ["muse", "pickle", "sryan", "chatgpt", "dot"].forEach(function (key) {
+      ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"].forEach(function (key) {
         assert.strictEqual(doc.getElementById("multi-target-" + key).disabled, false, "전송 후 체크박스 재활성화");
       });
 
@@ -7881,6 +8102,10 @@ async function test(name, fn) {
       /* target 기준 그룹 */
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t1", message: "x", target: "dashboard" })), "muse");
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2", message: "x", target: "dashboard-dot" })), "dot");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2g", message: "x", target: "gemini" })), "gemini");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2h", message: "x", target: "dashboard-gemini" })), "gemini", "dashboard-gemini 도 gemini 그룹으로 정규화");
+      assert.strictEqual(h.groupInfo("gemini").label, "Gemini");
+      assert.strictEqual(h.groupInfo("gemini").icon, "♊");
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t3", message: "x", target: "agent-room" })), "other:agent-room");
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t4", message: "x", target: null })), "__none__");
 

@@ -43,7 +43,8 @@
     { key: "pickle", icon: "🥒", label: "피클AI" },
     { key: "sryan", icon: "🌿", label: "서브 피클" },
     { key: "chatgpt", icon: "🤖", label: "Codex" },
-    { key: "dot", icon: "🔵", label: "닷" }
+    { key: "dot", icon: "🔵", label: "닷" },
+    { key: "gemini", icon: "♊", label: "Gemini" }
   ];
 
   var EXTRA_TARGET_LABELS = {

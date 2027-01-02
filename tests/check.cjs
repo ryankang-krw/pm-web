@@ -176,26 +176,26 @@ const expectedTargets = [
   { value: "sryan", label: "🌿 서브 피클", disabled: false },
   { value: "chatgpt", label: "🤖 Codex", disabled: false },
   { value: "dot", label: "🔵 닷", disabled: false },
-  { value: "antigravity", label: "🛸 안티그래비티 — 미연결 · 수동 지원", disabled: true },
-  { value: "gemini", label: "♊ Gemini — 미연결 · 수동 지원", disabled: true }
+  { value: "gemini", label: "♊ Gemini", disabled: false },
+  { value: "antigravity", label: "🛸 안티그래비티 — 미연결 · 수동 지원", disabled: true }
 ];
 if (JSON.stringify(targets) === JSON.stringify(expectedTargets)) {
-  pass("지시 대상 선택지 7개(활성 5: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 / 미연결 2: 안티그래비티 · Gemini disabled)");
+  pass("지시 대상 선택지 7개(활성 6: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 · Gemini / 미연결 1: 안티그래비티 disabled)");
 } else {
   fail("지시 대상 선택지가 다릅니다: " + JSON.stringify(targets));
 }
 
-/* 미연결 대상은 disabled 선택지로만 노출되고, 대시보드 스크립트가 릴레이로 보내지 않아야 합니다. */
+/* 미연결 대상은 안티그래비티 하나만 disabled 선택지로 남고, 대시보드 스크립트가 릴레이로 보내지 않아야 합니다. */
 const unconnected = targets.filter(function (target) {
-  return target.value === "antigravity" || target.value === "gemini";
+  return target.value === "antigravity" || target.disabled === true || target.label.indexOf("미연결") !== -1;
 });
 if (
-  unconnected.length === 2 &&
+  unconnected.length === 1 &&
   unconnected.every(function (target) {
-    return target.disabled === true && target.label.indexOf("미연결 · 수동 지원") !== -1;
+    return target.value === "antigravity" && target.disabled === true && target.label.indexOf("미연결 · 수동 지원") !== -1;
   })
 ) {
-  pass("미연결 대상(안티그래비티 · Gemini)은 disabled + '미연결 · 수동 지원' 표시");
+  pass("미연결 대상(안티그래비티)만 disabled + '미연결 · 수동 지원' 표시 · Gemini 는 활성 선택지");
 } else {
   fail("미연결 대상 표시가 잘못되었습니다: " + JSON.stringify(unconnected));
 }
@@ -217,8 +217,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-20") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-20 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-21") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-21 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -480,7 +480,7 @@ if (
   fail("taskboard.js/taskflow.js 에 진행률 % 추정 표현이 있습니다");
 }
 
-/* 다중 수신 fan-out: 활성 5명 체크박스 + ALL 전체 선택 버튼 + 미연결 2명 disabled + 발송 전 대상/개수 요약 */
+/* 다중 수신 fan-out: 활성 6명 체크박스 + ALL 전체 선택 버튼 + 미연결 1명 disabled + 발송 전 대상/개수 요약 */
 const multiBoxes = Array.prototype.map.call(
   doc.querySelectorAll('#multi-targets input[type="checkbox"]'),
   function (box) {
@@ -496,13 +496,13 @@ const multiBoxes = Array.prototype.map.call(
 const activeMultiValues = multiBoxes.filter(function (b) { return !b.disabled; }).map(function (b) { return b.value; });
 const disabledMulti = multiBoxes.filter(function (b) { return b.disabled; });
 if (
-  JSON.stringify(activeMultiValues) === JSON.stringify(["muse", "pickle", "sryan", "chatgpt", "dot"]) &&
-  disabledMulti.length === 2 &&
+  JSON.stringify(activeMultiValues) === JSON.stringify(["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"]) &&
+  disabledMulti.length === 1 &&
   disabledMulti.every(function (b) {
-    return (b.value === "antigravity" || b.value === "gemini") && b.label.indexOf("미연결 · 수동 지원") !== -1;
+    return b.value === "antigravity" && b.label.indexOf("미연결 · 수동 지원") !== -1;
   })
 ) {
-  pass("다중 발송 대상 체크박스 7개(활성 5명 + 미연결 안티그래비티·Gemini disabled · '미연결 · 수동 지원')");
+  pass("다중 발송 대상 체크박스 7개(활성 6명 + 미연결 안티그래비티 disabled · '미연결 · 수동 지원')");
 } else {
   fail("다중 발송 대상 체크박스가 잘못되었습니다: " + JSON.stringify(multiBoxes));
 }
@@ -548,6 +548,29 @@ if (chatSource.indexOf('bridge: { key: "bridge", name: "공용 릴레이"') !== 
 } else {
   fail("공용 릴레이 배지가 사라졌습니다");
 }
+/* Gemini 인증 키(AGENT_GEMINI_API_KEY) 전용 배지: 서버 인증 Gemini 만 ♊ Gemini, 공용 키는 계속 공용 릴레이 */
+if (
+  chatSource.indexOf('gemini: { key: "gemini", name: "♊ Gemini"') !== -1 &&
+  /k === "gemini_key" \|\| r === "gemini"/.test(chatSource) &&
+  /"dashboard-gemini": "gemini"/.test(chatSource) &&
+  /TARGET_NAMES = \{[^}]*gemini: "Gemini"/.test(chatSource) &&
+  /chat\.GEMINI_SOURCES = \{ gemini: true, "dashboard-gemini": true \}/.test(chatSource)
+) {
+  pass("chat.js: gemini_key/sender=gemini → ♊ Gemini 전용 발신자 해석 · dashboard-gemini→gemini 통로 정규화 · → Gemini 배지");
+} else {
+  fail("chat.js 에 Gemini 발신자/통로 정규화/배지 규칙이 없습니다");
+}
+if (
+  html.indexOf('<option value="gemini">♊ Gemini</option>') !== -1 &&
+  html.indexOf('id="multi-target-gemini" name="multi-target" value="gemini" />') !== -1 &&
+  html.indexOf('multi-target-gemini" name="multi-target" value="gemini" disabled') === -1 &&
+  html.indexOf("♊ Gemini — 미연결 · 수동 지원") === -1 &&
+  html.indexOf('<option value="gemini">♊ Gemini</option>') !== html.lastIndexOf('<option value="gemini">♊ Gemini</option>')
+) {
+  pass("index.html: Gemini 활성 선택지(대시보드 · 다중 발송 · 현황판 필터) · 미연결 표시 제거");
+} else {
+  fail("index.html 에 Gemini 활성 선택지/미연결 제거가 반영되지 않았습니다");
+}
 const cssSource = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
 if (
   /\.task-card\s*\{/.test(cssSource) &&
@@ -578,6 +601,17 @@ if (
   pass("styles.css: ✨ 뮤즈 전용 배지 스타일(muse_key) 정의");
 } else {
   fail("styles.css 에 muse_key 전용 스타일이 없습니다");
+}
+if (
+  /\.bubble--theirs\.bubble--gemini\s*\{[^}]*var\(--gemini-soft\)/.test(cssSource) &&
+  /\.msg-name--gemini\s*\{/.test(cssSource) &&
+  /\.msg-avatar--gemini\s*\{/.test(cssSource) &&
+  /\.chip--gemini\s*\{/.test(cssSource) &&
+  /--gemini-soft:\s*#[0-9a-fA-F]{6}/.test(cssSource)
+) {
+  pass("styles.css: ♊ Gemini 전용 배지 스타일(gemini · 칩 · 색 변수) 정의");
+} else {
+  fail("styles.css 에 gemini 전용 스타일이 없습니다");
 }
 if (/\.bubble--theirs\.bubble--bridge\s*\{/.test(cssSource)) {
   pass("styles.css: 공용 릴레이 스타일 유지");
@@ -645,6 +679,18 @@ if (
 }
 /* 대시보드 갱신 때 이미 화면에 있는 항목에도 서버의 read_at/read_by 를 반영합니다. */
 const dashboardSource = fs.readFileSync(path.join(ROOT, "assets/dashboard.js"), "utf8");
+if (
+  dashboardSource.indexOf('source: "dashboard-gemini"') !== -1 &&
+  dashboardSource.indexOf('target: "gemini"') !== -1 &&
+  /ACTIVE_KEYS = \[[^\]]*"gemini"\]/.test(dashboardSource) &&
+  /if \(targetKey === "gemini"\) return \{ text: "♊ Gemini에게", tone: "gemini" \}/.test(dashboardSource) &&
+  /UNAVAILABLE_TARGETS = \{\s*antigravity:[\s\S]*?\};/.test(dashboardSource) &&
+  !/UNAVAILABLE_TARGETS = \{[^}]*gemini/.test(dashboardSource)
+) {
+  pass("dashboard.js: Gemini 활성 지시 대상(dashboard-gemini → gemini) · ACTIVE_KEYS 포함 · ♊ Gemini에게 칩 · UNAVAILABLE 에서 제외");
+} else {
+  fail("dashboard.js 에 Gemini 활성 대상 정의가 없습니다");
+}
 if (
   dashboardSource.indexOf("if (raw.read_at) pair.readAt = raw.read_at;") !== -1 &&
   dashboardSource.indexOf("if (raw.read_by) pair.readBy = raw.read_by;") !== -1 &&
@@ -765,7 +811,7 @@ if (
 
 /* 다중 수신 · ALL fan-out: 대상별 독립 send + idempotency_key + 실패 대상만 재시도 + 가짜 source=all 금지 */
 if (
-  dashboardSource.indexOf('var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"]') !== -1 &&
+  dashboardSource.indexOf('var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"]') !== -1 &&
   dashboardSource.indexOf("function sendMulti") !== -1 &&
   dashboardSource.indexOf("function retryFailed") !== -1 &&
   dashboardSource.indexOf("function toggleMultiAll") !== -1 &&
