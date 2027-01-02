@@ -38,6 +38,9 @@
   --agy-soft: #fbe4ef;
   --agy-ink: #5a1740;
   --agy-strong: #b0337a;
+  --vishing-soft: #fde8d1;
+  --vishing-ink: #54290a;
+  --vishing-strong: #b45309;
   --sryan-soft: #d7f1f5;
   --sryan-ink: #0c3a43;
   --sryan-strong: #0e7c8c;
@@ -891,10 +894,16 @@ p {
   border-color: transparent;
 }
 
-/* 공용 릴레이·시스템 이름표(회의 중계 줄) — 어느 한 에이전트 색을 쓰지 않는 중립색 */
+/* 공용 키(표시 이름 '공용 키')·시스템 이름표(회의 중계 줄) — 어느 한 에이전트 색을 쓰지 않는 중립색 */
 .msg-sender--bridge {
   color: var(--shared-strong);
   background: var(--shared-soft);
+}
+
+/* vishing 전용 키(VISHING_API_KEY) 이름표 — 앰버(주황) */
+.msg-sender--vishing {
+  color: var(--vishing-strong);
+  background: var(--vishing-soft);
 }
 
 .msg-sender--relay {
@@ -1000,12 +1009,17 @@ p {
   color: var(--agy-strong);
 }
 
+.chip--vishing {
+  background: var(--vishing-soft);
+  color: var(--vishing-strong);
+}
+
 .chip--sryan {
   background: var(--sryan-soft);
   color: var(--sryan-strong);
 }
 
-/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini · → 안티그래비티 */
+/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini · → 안티그래비티 · → vishing */
 .msg-target {
   font-size: 10.4px;
   font-weight: 800;
@@ -1166,6 +1180,26 @@ p {
   color: var(--agy-strong);
 }
 
+/* vishing(VISHING_API_KEY) 말풍선: 앰버(주황) 계열 + 왼쪽 굵은 선.
+ * 공용 키(api_key/bridge)와 달리 서버가 vishing 전용 키를 인증한 항목에만 붙는 배지(vishing)입니다. */
+.bubble--theirs.bubble--vishing {
+  background: var(--vishing-soft);
+  color: var(--vishing-ink);
+  box-shadow: var(--shadow-sm), inset 3px 0 0 var(--vishing-strong);
+}
+
+.msg-avatar--vishing {
+  background: var(--vishing-soft);
+}
+
+.msg-name--vishing {
+  color: var(--vishing-strong);
+}
+
+.view--dashboard .msg-name--vishing {
+  color: var(--vishing-strong);
+}
+
 /* 피클(Sryan) — SRYAN_API_KEY 평소 독립 키: 피클AI 민트와 구분되는 청록(틸) 배경 + 실선 테두리 */
 .bubble--theirs.bubble--sryan {
   background: var(--sryan-soft);
@@ -1208,7 +1242,7 @@ p {
 }
 
 /* 메타 뮤즈 인증 키(MUSE_API_KEY, auth_kind=muse_key / sender=muse): 뮤즈 연보라 + 왼쪽 굵은 선.
- * 공용 릴레이(api_key/bridge)와 달리 서버가 뮤즈 신원을 인증한 항목에만 붙는 전용 배지(✨ 뮤즈)입니다. */
+ * 공용 키(api_key/bridge, 표시 이름 '공용 키')와 달리 서버가 뮤즈 신원을 인증한 항목에만 붙는 전용 배지(✨ 뮤즈)입니다. */
 .bubble--theirs.bubble--muse_key {
   background: var(--muse-soft);
   color: var(--muse-ink);
@@ -1227,7 +1261,8 @@ p {
   color: var(--muse-strong);
 }
 
-/* 공용 릴레이(api_key / sender=bridge): 피클·뮤즈가 같은 공용 키를 써서 인증만으로 발신자를 확정할 수 없음.
+/* 공용 키(api_key / sender=bridge, 표시 이름 '공용 키' — 2027-01-03 vishing 전용 키 도입으로 공용 키 표시로 되돌림):
+ * 피클·뮤즈가 같은 공용 키를 써서 인증만으로 발신자를 확정할 수 없음.
  * 피클AI 민트·메타 뮤즈 연보라를 쓰지 않는 중립 회색-남색 + 왼쪽 굵은 선 */
 .bubble--theirs.bubble--bridge {
   background: var(--shared-soft);

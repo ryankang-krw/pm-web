@@ -221,8 +221,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-23") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-23 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-26") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-26 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -325,7 +325,8 @@ if (
   taskboardSource.indexOf("resolveWorkState") !== -1 &&
   taskboardSource.indexOf('"수신 확인"') === -1 &&
   /ACK 확인/.test(taskboardSource) &&
-  taskboardSource.indexOf('"공용 릴레이"') !== -1 &&
+  taskboardSource.indexOf('badge("board-badge--shared", "공용 키")') !== -1 &&
+  taskboardSource.indexOf('{ key: "vishing", icon: "📞", label: "vishing" }') !== -1 &&
   /state === "pending-read"|cls === "pending-read"/.test(taskboardSource) &&
   taskboardSource.indexOf("needsAttention") !== -1 &&
   taskboardSource.indexOf("extractRefIds") !== -1 &&
@@ -341,7 +342,7 @@ if (
   taskboardSource.indexOf("board-record-toggle") !== -1 &&
   taskboardSource.indexOf("lastTrigger") !== -1
 ) {
-  pass("taskboard.js: 상태 분류(답변 완료=reply 존재/종료 기록만 있음(답변 없음)/읽음·답변 대기/읽음 기록 없음·대기) · 응답 완료율 · ACK 별도 배지 · 정확한 [보류/미실행] 접두사 주의 배지 · malformed feed 오류 · UI-only clock · 진척 미보고 · 공용 릴레이 · 명시 ID 상호참조 · 간결 리스트/접힌 보조 기록/포커스 복귀 정의");
+  pass("taskboard.js: 상태 분류(답변 완료=reply 존재/종료 기록만 있음(답변 없음)/읽음·답변 대기/읽음 기록 없음·대기) · 응답 완료율 · ACK 별도 배지 · 정확한 [보류/미실행] 접두사 주의 배지 · malformed feed 오류 · UI-only clock · 진척 미보고 · 공용 키 표시 이름·vishing 그룹(표시 전용) · 명시 ID 상호참조 · 간결 리스트/접힌 보조 기록/포커스 복귀 정의");
 } else {
   fail("taskboard.js 상태 분류/라벨 정의가 빠졌습니다");
 }
@@ -540,7 +541,7 @@ if (
   fail("다중 발송 결과/재시도 요소가 없습니다");
 }
 
-/* 뮤즈 인증 키(MUSE_API_KEY) 전용 배지: 서버 인증 뮤즈만 ✨ 뮤즈, 공용 키는 계속 공용 릴레이 */
+/* 뮤즈 인증 키(MUSE_API_KEY) 전용 배지: 서버 인증 뮤즈만 ✨ 뮤즈, 공용 키는 계속 공용 키 표시 */
 const chatSource = fs.readFileSync(path.join(ROOT, "assets/chat.js"), "utf8");
 if (
   chatSource.indexOf('muse_key: { key: "muse_key", name: "✨ 뮤즈"') !== -1 &&
@@ -550,10 +551,25 @@ if (
 } else {
   fail("chat.js 에 muse_key → ✨ 뮤즈 발신자 규칙이 없습니다");
 }
-if (chatSource.indexOf('bridge: { key: "bridge", name: "공용 릴레이"') !== -1) {
-  pass("chat.js: 공용 키(api_key/bridge)는 공용 릴레이 배지 유지");
+if (chatSource.indexOf('bridge: { key: "bridge", name: "공용 키"') !== -1) {
+  pass("chat.js: 공용 키(api_key/bridge)는 '공용 키' 배지로 표시");
 } else {
-  fail("공용 릴레이 배지가 사라졌습니다");
+  fail("공용 키 배지가 사라졌습니다");
+}
+/* vishing 전용 키(VISHING_API_KEY) 배지: vishing_key 와 sender=vishing 이 둘 다 일치할 때만 vishing */
+if (
+  chatSource.indexOf('vishing: { key: "vishing", name: "vishing"') !== -1 &&
+  /k === "vishing_key" && r === "vishing"/.test(chatSource) &&
+  /"dashboard-vishing": "vishing"/.test(chatSource) &&
+  /TARGET_NAMES = \{[^}]*vishing: "vishing"/.test(chatSource) &&
+  /chat\.VISHING_SOURCES = \{ vishing: true, "dashboard-vishing": true \}/.test(chatSource) &&
+  /if \(k === "vishing_key" \|\| r === "vishing"\) \{[\s\S]*?return "unknown";/.test(chatSource) &&
+  /kind === "vishing_key" \|\| sender === "vishing"/.test(chatSource) &&
+  /vishing_key: "vishing"/.test(chatSource)
+) {
+  pass("chat.js: vishing_key + sender=vishing 둘 다 일치할 때만 vishing(무자격·불일치·충돌은 unknown/bridge/확인 불가) · dashboard-vishing→vishing 정규화 · → vishing 배지");
+} else {
+  fail("chat.js 에 vishing 발신자/통로 정규화/배지 규칙이 없습니다");
 }
 /* Gemini 인증 키(AGENT_GEMINI_API_KEY) 전용 배지: gemini_key 와 sender=gemini 가 둘 다 일치할 때만 ♊ Gemini */
 if (
@@ -662,9 +678,21 @@ if (
   fail("styles.css 에 agy 전용 스타일이 없습니다");
 }
 if (/\.bubble--theirs\.bubble--bridge\s*\{/.test(cssSource)) {
-  pass("styles.css: 공용 릴레이 스타일 유지");
+  pass("styles.css: 공용 키(bridge) 스타일 유지");
 } else {
-  fail("styles.css 에 공용 릴레이 스타일이 없습니다");
+  fail("styles.css 에 공용 키(bridge) 스타일이 없습니다");
+}
+if (
+  /\.bubble--theirs\.bubble--vishing\s*\{[^}]*var\(--vishing-soft\)/.test(cssSource) &&
+  /\.msg-name--vishing\s*\{/.test(cssSource) &&
+  /\.msg-avatar--vishing\s*\{/.test(cssSource) &&
+  /\.msg-sender--vishing\s*\{/.test(cssSource) &&
+  /\.chip--vishing\s*\{/.test(cssSource) &&
+  /--vishing-soft:\s*#[0-9a-fA-F]{6}/.test(cssSource)
+) {
+  pass("styles.css: vishing 전용 배지 스타일(vishing · 칩 · 이름표 · 색 변수) 정의");
+} else {
+  fail("styles.css 에 vishing 전용 스타일이 없습니다");
 }
 
 /* 읽음 표시(read_at/read_by): 상태 3종(완료 · 읽음 · {표시명} · KST 시각 (처리 대기) · 읽음 기록 없음), UI 자동 읽음 금지 */
