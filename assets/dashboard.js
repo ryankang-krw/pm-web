@@ -3,10 +3,10 @@
  * - 보내기: POST /api/muse-chat/send  ({ message, source, idempotency_key })
  *   · 단일 발송: 응답 id + target(요청 대상과 exact 일치) 검증을 통과할 때만 성공으로 발표하고,
  *     불일치·누락은 결과 미확인(unverified) + 입력 복구 + 같은 idempotency_key 재사용으로 처리합니다.
- *   · 다중 발송 모드: 활성 5명(메타 뮤즈·피클AI·서브 피클·Codex·닷 — Gemini 는 gate 활성 시 6명)을 여러 명 선택하거나 ALL 로
- *     전체 선택해 대상별로 기존 send API 를 따로 호출(fan-out)합니다. 대상별 독립 idempotency_key,
+ *   · 다중 발송 모드: 활성 5명(메타 뮤즈·피클AI·서브 피클·Codex·닷 — Gemini·안티그래비티는 각 gate 활성 시 추가)을
+ *     여러 명 선택하거나 ALL 로 전체 선택해 대상별로 기존 send API 를 따로 호출(fan-out)합니다. 대상별 독립 idempotency_key,
  *     독립 메시지 ID·큐, 부분 실패 시 실패 대상만 재시도(성공 대상 재발송 금지).
- *     미연결 안티그래비티는 disabled 이며 ALL·발송 대상에서 제외됩니다.
+ *     gate-off 대상(Gemini·안티그래비티)은 disabled 이며 ALL·발송 대상에서 제외됩니다.
  * - 답변:   GET  /api/muse-chat/replies 25초 폴링 → 화면 표시 → POST /api/muse-chat/ack
  * - 기록:   현재 탭의 sessionStorage 에만 저장
  *
@@ -17,12 +17,11 @@
  *   🤖 Codex       source=dashboard-chatgpt → target=chatgpt
  *   🔵 닷          source=dashboard-dot     → target=dot
  *   ♊ Gemini       source=dashboard-gemini  → target=gemini  (GEMINI_TARGET_READY=true 일 때만 활성 — 아래 gate 참조)
+ *   🛸 안티그래비티 source=dashboard-agy    → target=agy     (AGY_TARGET_READY=true 일 때만 활성 — 아래 gate 참조)
  *
- * 미연결 · 수동 지원 (선택지에는 보이지만 disabled — 릴레이로 보내지 않음)
- *   🛸 안티그래비티: pm 릴레이에 이들을 답하는 통로·워커가 없으므로
- *   어떤 source 로도 POST 하지 않습니다(허위 릴레이 전송 금지).
- *   ♊ Gemini: GEMINI_TARGET_READY=false(기본값)인 동안에는 '미연결 · 준비 대기' 로 disabled 이며
- *   어떤 경로로도 POST 하지 않습니다.
+ * 미연결 · 준비 대기 (선택지에는 보이지만 disabled — 릴레이로 보내지 않음)
+ *   ♊ Gemini · 🛸 안티그래비티: 각각 GEMINI_TARGET_READY / AGY_TARGET_READY 가 false(기본값)인 동안에는
+ *   '미연결 · 준비 대기' 로 disabled 이며 어떤 경로로도 POST 하지 않습니다(허위 릴레이 전송 금지).
  */
 (function () {
   "use strict";
@@ -52,6 +51,18 @@
    * 서버 배포 + Gemini worker 준비·E2E 확인 후 이 값을 true 로 올리는 후속 커밋에서 활성화합니다.
    * Gemini 발신/수신 배지·칩 렌더는 gate 와 무관하게 서버 기록(sender/auth_kind/target)만으로 그립니다. */
   var GEMINI_TARGET_READY = false;
+
+  /* ------------------------------------------------------ 안티그래비티(AGY) 활성화 gate
+   * capability gate (fail-closed) — 기본값 false. Gemini gate 와 같은 방식입니다.
+   * pm 서버의 AGENT_AGY_API_KEY 인증 + dashboard-agy → agy 카노니컬 정규화 배포와
+   * 안티그래비티(AGY) worker 준비·실제 E2E 확인이 끝나기 전에는 안티그래비티로 POST /api/muse-chat/send 를 호출하지 않습니다.
+   * false 인 동안:
+   *   - 지시 대상 선택지 · 다중 체크박스의 안티그래비티는 disabled("미연결 · 준비 대기") — 선택 불가,
+   *   - ACTIVE_KEYS(ALL 다중 발송)에서 제외(활성 5명 + 다른 gate-on 대상),
+   *   - 스크립트로 선택 값을 강제해도 send() 가 호출 전에 차단합니다(오발송·대기 유령 방지).
+   * 서버 배포(AGY_RELAY_ENABLED 활성 포함) + AGY worker 준비·E2E 확인 후 이 값을 true 로 올리는 후속 커밋에서 활성화합니다.
+   * 안티그래비티 발신/수신 배지·칩 렌더는 gate 와 무관하게 서버 기록(sender/auth_kind/target)만으로 그립니다. */
+  var AGY_TARGET_READY = false;
 
   var TARGETS = {
     muse: {
@@ -108,22 +119,34 @@
       target: "gemini",
       placeholder: "Gemini에게 지시하기",
       hint: "♊ Gemini · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
+    },
+    /* AGY_TARGET_READY=false 인 동안에는 unavailableTarget('agy') 이 선택·전송을 차단합니다.
+     * 기존 disabled '안티그래비티(antigravity)' 항목을 AGY 활성 대상(agy)으로 승격·정리했습니다(중복 노출 없음). */
+    agy: {
+      key: "agy",
+      label: "안티그래비티",
+      icon: "🛸",
+      source: "dashboard-agy",
+      target: "agy",
+      placeholder: "안티그래비티에게 지시하기",
+      hint: "🛸 안티그래비티 · 릴레이를 거쳐 전달되고, 답변은 25초마다 확인해요"
     }
   };
 
-  /* 미연결 · 수동 지원: 선택지에는 노출하지만(disabled) 릴레이로 보낼 수 없는 대상.
+  /* 미연결 · 준비 대기(gate-off 기본): 선택지에는 노출하지만(disabled) 릴레이로 보낼 수 없는 대상.
    * 이 대상이 선택된 상태로 폼을 제출해도 POST /api/muse-chat/send 를 호출하지 않습니다. */
   var UNAVAILABLE_TARGETS = {
-    antigravity: { key: "antigravity", label: "안티그래비티", icon: "🛸", note: "미연결 · 수동 지원" },
-    gemini: { key: "gemini", label: "Gemini", icon: "♊", note: "미연결 · 준비 대기" }
+    gemini: { key: "gemini", label: "Gemini", icon: "♊", note: "미연결 · 준비 대기" },
+    agy: { key: "agy", label: "안티그래비티", icon: "🛸", note: "미연결 · 준비 대기" }
   };
 
-  /* 다중 체크박스를 가진 대상 전체(게이트 판정 포함). antigravity 는 여전히 disabled 정적 요소입니다. */
-  var ALL_TARGET_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"];
+  /* 다중 체크박스를 가진 대상 전체(게이트 판정 포함). 순서는 지시 대상 선택지와 같습니다. */
+  var ALL_TARGET_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini", "agy"];
   /* 다중 수신 fan-out 대상 — 실제로 릴레이가 연결된 활성 5명. 순서는 지시 대상 선택지와 같습니다.
-   * Gemini 는 GEMINI_TARGET_READY=true 일 때만 여기에 추가되어 ALL 6명이 됩니다. */
+   * Gemini 는 GEMINI_TARGET_READY=true, 안티그래비티는 AGY_TARGET_READY=true 일 때만 여기에 추가됩니다. */
   var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"];
   if (GEMINI_TARGET_READY) ACTIVE_KEYS.push("gemini");
+  if (AGY_TARGET_READY) ACTIVE_KEYS.push("agy");
 
   var els = {};
   var ctx = null;
@@ -158,9 +181,14 @@
     return TARGETS[targetKey] || TARGETS.muse;
   }
 
+  function gatedOff(key) {
+    return (key === "gemini" && !GEMINI_TARGET_READY) || (key === "agy" && !AGY_TARGET_READY);
+  }
+
   function unavailableTarget(value) {
-    /* Gemini 는 GEMINI_TARGET_READY=true 로 확인된 뒤에만 선택·전송할 수 있습니다. */
+    /* Gemini · 안티그래비티는 각 gate 가 true 로 확인된 뒤에만 선택·전송할 수 있습니다. */
     if (value === "gemini" && GEMINI_TARGET_READY) return null;
+    if (value === "agy" && AGY_TARGET_READY) return null;
     return UNAVAILABLE_TARGETS[value] || null;
   }
 
@@ -250,8 +278,8 @@
       removeSingleStorage();
       return;
     }
-    /* gate 가 꺼져 있는 Gemini 대상은 복원하지 않습니다. */
-    if (raw.target === "gemini" && !GEMINI_TARGET_READY) {
+    /* gate 가 꺼져 있는 Gemini · 안티그래비티 대상은 복원하지 않습니다. */
+    if ((raw.target === "gemini" && !GEMINI_TARGET_READY) || (raw.target === "agy" && !AGY_TARGET_READY)) {
       removeSingleStorage();
       return;
     }
@@ -507,7 +535,7 @@
    * pm 서버 계약: 성공 응답과 중복(duplicate:true) 응답 모두 item["target"](= canonical_source(source))을
    * 항상 포함합니다(pm server/app.py muse_chat_send payload). 따라서 응답에는 비어 있지 않은 문자열
    * target 이 반드시 있어야 하고, 요청 item.target 과 exact 일치해야만 성공으로 인정합니다.
-   * (예: 서버가 dashboard-gemini → gemini 정규화를 하지 않아 dashboard-gemini 를 그대로 돌려주면 불일치)
+   * (예: 서버가 dashboard-gemini → gemini · dashboard-agy → agy 정규화를 하지 않아 source 를 그대로 돌려주면 불일치)
    * target 누락·불일치(duplicate 응답 포함)는 결과 미확인(unverified)으로 남기고 idemKey 를 유지합니다. */
   function validateSendResponse(res, item) {
     if (!res || typeof res.id !== "string" || !res.id.trim()) {
@@ -624,7 +652,7 @@
     }
   }
 
-  /* ALL — 활성 6명만 전체 선택/해제. 미연결 대상은 disabled 라 절대 포함되지 않습니다. */
+  /* ALL — 활성 대상(ACTIVE_KEYS)만 전체 선택/해제. gate-off 대상은 disabled 라 절대 포함되지 않습니다. */
   function toggleMultiAll() {
     if (sending) return;
     var allSelected = selectedMultiKeys().length === ACTIVE_KEYS.length;
@@ -635,46 +663,68 @@
     updateMultiControls();
   }
 
-  /* GEMINI_TARGET_READY 에 따라 Gemini 선택지·다중 체크박스·ALL 라벨을 활성/비활성으로 맞춥니다.
-   * 정적 HTML(index.html)은 gate-off(false) 기본 상태이며, 상수를 true 로 올리면 init 에서 이 함수가
-   * 런타임에 선택 가능 상태로 바꿉니다. Gemini 배지·칩(서버 기록 렌더)은 gate 와 무관합니다. */
+  /* 다중 발송 안내 문구 — gate-off 대상만 '미연결 …' 로 안내합니다. */
+  function multiNoteText() {
+    var blocked = [];
+    if (!AGY_TARGET_READY) blocked.push("안티그래비티");
+    if (!GEMINI_TARGET_READY) blocked.push("Gemini");
+    var prefix =
+      "다중 발송은 비서실 대시보드 전용입니다 — 에이전트 채팅방의 1회 질문·자동 회의는 기존 방식을 그대로 유지합니다. " +
+      "대상별로 독립된 메시지 ID·큐로 각각 전송됩니다. ";
+    if (!blocked.length) return prefix + "모든 지시 대상이 활성 상태입니다.";
+    return prefix + "미연결 " + blocked.join(" · ") + "는 선택할 수 없고 발송 대상에서 제외됩니다.";
+  }
+
+  /* GEMINI_TARGET_READY · AGY_TARGET_READY 에 따라 Gemini·안티그래비티 선택지·다중 체크박스·ALL 라벨을
+   * 활성/비활성으로 맞춥니다. 정적 HTML(index.html)은 gate-off(false) 기본 상태이며, 상수를 true 로 올리면
+   * init 에서 이 함수가 런타임에 선택 가능 상태로 바꿉니다.
+   * Gemini · 안티그래비티 배지·칩(서버 기록 렌더)은 gate 와 무관합니다. */
   function applyGate() {
-    if (els.select) {
-      var option = els.select.querySelector('option[value="gemini"]');
-      if (option) {
-        option.disabled = !GEMINI_TARGET_READY;
-        option.textContent = GEMINI_TARGET_READY ? "♊ Gemini" : "♊ Gemini — 미연결 · 준비 대기";
-        if (GEMINI_TARGET_READY) option.removeAttribute("title");
+    var gated = [
+      { key: "gemini", ready: GEMINI_TARGET_READY, icon: "♊", label: "Gemini" },
+      { key: "agy", ready: AGY_TARGET_READY, icon: "🛸", label: "안티그래비티" }
+    ];
+    gated.forEach(function (g) {
+      if (els.select) {
+        var option = els.select.querySelector('option[value="' + g.key + '"]');
+        if (option) {
+          option.disabled = !g.ready;
+          option.textContent = g.ready
+            ? g.icon + " " + g.label
+            : g.icon + " " + g.label + " — 미연결 · 준비 대기";
+          if (g.ready) option.removeAttribute("title");
+        }
       }
-    }
-    var box = els.multiBoxes && els.multiBoxes.gemini;
-    if (box) {
-      box.disabled = !GEMINI_TARGET_READY;
-      if (!GEMINI_TARGET_READY) box.checked = false;
-      var label = typeof box.closest === "function" ? box.closest("label") : box.parentNode;
-      if (label) {
-        label.classList.toggle("is-unavailable", !GEMINI_TARGET_READY);
-        var span = label.querySelector("span");
-        if (span) span.textContent = GEMINI_TARGET_READY ? "♊ Gemini" : "♊ Gemini — 미연결 · 준비 대기";
+      var box = els.multiBoxes && els.multiBoxes[g.key];
+      if (box) {
+        box.disabled = !g.ready;
+        if (!g.ready) box.checked = false;
+        var labelNode = typeof box.closest === "function" ? box.closest("label") : box.parentNode;
+        if (labelNode) {
+          labelNode.classList.toggle("is-unavailable", !g.ready);
+          var span = labelNode.querySelector("span");
+          if (span) {
+            span.textContent = g.ready
+              ? g.icon + " " + g.label
+              : g.icon + " " + g.label + " — 미연결 · 준비 대기";
+          }
+        }
+        if (g.ready) {
+          box.removeAttribute("aria-disabled");
+          box.removeAttribute("title");
+        }
       }
-      if (GEMINI_TARGET_READY) {
-        box.removeAttribute("aria-disabled");
-        box.removeAttribute("title");
-      }
-    }
+    });
     if (els.multiAll) {
-      els.multiAll.textContent = GEMINI_TARGET_READY ? "ALL · 활성 6명 전체 선택" : "ALL · 활성 5명 전체 선택";
-      els.multiAll.title = GEMINI_TARGET_READY
-        ? "활성 6명(메타 뮤즈·피클AI·서브 피클·Codex·닷·Gemini) 전체 선택"
-        : "활성 5명(메타 뮤즈·피클AI·서브 피클·Codex·닷) 전체 선택";
+      var names = ["메타 뮤즈", "피클AI", "서브 피클", "Codex", "닷"];
+      if (GEMINI_TARGET_READY) names.push("Gemini");
+      if (AGY_TARGET_READY) names.push("안티그래비티");
+      els.multiAll.textContent = "ALL · 활성 " + ACTIVE_KEYS.length + "명 전체 선택";
+      els.multiAll.title = "활성 " + ACTIVE_KEYS.length + "명(" + names.join("·") + ") 전체 선택";
     }
     if (els.multiPanel) {
       var note = els.multiPanel.querySelector(".multi-note");
-      if (note) {
-        note.textContent = GEMINI_TARGET_READY
-          ? "다중 발송은 비서실 대시보드 전용입니다 — 에이전트 채팅방의 1회 질문·자동 회의는 기존 방식을 그대로 유지합니다. 대상별로 독립된 메시지 ID·큐로 각각 전송됩니다. 미연결 안티그래비티는 선택할 수 없고 발송 대상에서 제외됩니다."
-          : "다중 발송은 비서실 대시보드 전용입니다 — 에이전트 채팅방의 1회 질문·자동 회의는 기존 방식을 그대로 유지합니다. 대상별로 독립된 메시지 ID·큐로 각각 전송됩니다. 미연결 안티그래비티 · Gemini는 선택할 수 없고 발송 대상에서 제외됩니다.";
-      }
+      if (note) note.textContent = multiNoteText();
     }
   }
 
@@ -796,7 +846,7 @@
       /* pm 릴레이 신규 키 계약: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
        * (session→대시보드 발신, api_key/bridge→공용 릴레이, relay→시스템,
        *  sryan_key/sryan→피클(Sryan), sryan_backup_key→피클(Sryan·백업),
-       *  muse_key/sender=muse→✨ 뮤즈, gemini_key/sender=gemini→♊ Gemini — source 로 발신자를 추정하지 않습니다. 표시 규칙은 chat.js actorFor) */
+       *  muse_key/sender=muse→✨ 뮤즈, gemini_key/sender=gemini→♊ Gemini, agy_key/sender=agy→🛸 안티그래비티 — source 로 발신자를 추정하지 않습니다. 표시 규칙은 chat.js actorFor) */
       sender: raw.sender || null,
       authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,
       authKind: raw.auth_kind || raw.authKind || null,
@@ -866,6 +916,7 @@
     if (targetKey === "chatgpt") return { text: "🤖 Codex에게", tone: "chatgpt" };
     if (targetKey === "dot") return { text: "🔵 닷에게", tone: "dot" };
     if (targetKey === "gemini") return { text: "♊ Gemini에게", tone: "gemini" };
+    if (targetKey === "agy") return { text: "🛸 안티그래비티에게", tone: "agy" };
     if (targetKey === "sryan") return { text: "🌿 피클(Sryan)에게", tone: "sryan" };
     if (targetKey === "muse") return { text: "✨ 메타 뮤즈에게", tone: "muse" };
     if (pair.source === TARGETS.pickle.source) return { text: "🥒 피클AI에게", tone: "pickle" };
@@ -874,6 +925,7 @@
     if (PM.chat.isChatgptSource(pair.source)) return { text: "🤖 Codex에게", tone: "chatgpt" };
     if (pair.source === "dot" || pair.source === "dashboard-dot") return { text: "🔵 닷에게", tone: "dot" };
     if (pair.source === "gemini" || pair.source === "dashboard-gemini") return { text: "♊ Gemini에게", tone: "gemini" };
+    if (pair.source === "agy" || pair.source === "dashboard-agy") return { text: "🛸 안티그래비티에게", tone: "agy" };
     if (pair.source === "agent-room") return { text: "🤝 회의", tone: "room" };
     if (pair.source === "agent-chat") return { text: "💬 채팅방", tone: "room" };
     return { text: "✨ 메타 뮤즈에게", tone: "muse" };
@@ -927,12 +979,12 @@
   function setSending(value) {
     sending = !!value;
     /* 전송 중에는 다중 체크박스·ALL·모드 토글·전송 버튼을 실제 disabled 로 잠급니다.
-     * gate 가 꺼진 Gemini 체크박스는 전송과 무관하게 항상 disabled 를 유지합니다. */
+     * gate 가 꺼진 Gemini · 안티그래비티 체크박스는 전송과 무관하게 항상 disabled 를 유지합니다. */
     if (els.multiToggle) els.multiToggle.disabled = sending;
     if (els.multiAll) els.multiAll.disabled = sending;
     ALL_TARGET_KEYS.forEach(function (key) {
       var box = els.multiBoxes && els.multiBoxes[key];
-      if (box) box.disabled = sending || (key === "gemini" && !GEMINI_TARGET_READY);
+      if (box) box.disabled = sending || gatedOff(key);
     });
     updateSendButton();
     if (!sending) updateMultiControls();
@@ -1322,7 +1374,7 @@
       await sendMulti();
       return;
     }
-    /* 미연결 · 수동 지원 대상(안티그래비티) · gate 미활성 Gemini 는 선택지에만 있고 전송하지 않습니다. */
+    /* gate 미활성 Gemini · 안티그래비티는 선택지에만 있고 전송하지 않습니다. */
     var selected = els.select ? els.select.value : targetKey;
     var blocked = unavailableTarget(selected);
     if (blocked) {
@@ -1398,7 +1450,7 @@
     try {
       var res = await ctx.api.send(text, chosen.source, undefined, undefined, idemKey);
       /* 다중 발송과 동일한 검증: 비어 있지 않은 문자열 res.id + 응답 target 이 요청 대상과 exact 일치.
-       * 불일치(예: legacy 서버가 dashboard-gemini 를 그대로 반환)·누락은 성공으로 발표하지 않고
+       * 불일치(예: legacy 서버가 dashboard-gemini · dashboard-agy 를 그대로 반환)·누락은 성공으로 발표하지 않고
        * 결과 미확인(unverified) + 입력 복구 + 같은 idemKey 유지로 처리합니다. */
       var check = validateSendResponse(res, chosen);
       if (!check.ok) {
@@ -1442,6 +1494,8 @@
         blocked.icon + " " + blocked.label + " · " + blocked.note + " — " +
         (value === "gemini"
           ? "pm 서버 Gemini 인증·통로 배포와 worker 준비·E2E 확인 후 활성화됩니다"
+          : value === "agy"
+          ? "pm 서버 안티그래비티 인증·통로 배포와 worker 준비·E2E 확인 후 활성화됩니다"
           : "릴레이가 연결되어 있지 않아 보낼 수 없어요");
       return;
     }
@@ -1494,7 +1548,7 @@
     restoreSinglePending();
     restoreBatch();
     mounted = true;
-    /* gate-off 기본값이면 Gemini 선택지·체크박스를 disabled 로, gate-on 이면 활성으로 맞춥니다. */
+    /* gate-off 기본값이면 Gemini · 안티그래비티 선택지·체크박스를 disabled 로, gate-on 이면 활성으로 맞춥니다. */
     applyGate();
 
     els.form.addEventListener("submit", send);
@@ -1576,9 +1630,12 @@
     reset: reset,
     refresh: refresh,
     updateStats: updateStats,
-    /* 읽기 전용 gate 상태 노출(테스트·진단용). 값 변경은 소스 상수 GEMINI_TARGET_READY 로만 합니다. */
+    /* 읽기 전용 gate 상태 노출(테스트·진단용). 값 변경은 소스 상수 GEMINI_TARGET_READY · AGY_TARGET_READY 로만 합니다. */
     geminiTargetReady: function () {
       return GEMINI_TARGET_READY;
+    },
+    agyTargetReady: function () {
+      return AGY_TARGET_READY;
     }
   };
 })();

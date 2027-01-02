@@ -5,7 +5,7 @@
  *
  * 확인 항목
  *  - 클라이언트 ID가 없을 때 설정 안내 배너/입력칸이 뜨는지
- *  - 지시 대상(메타 뮤즈/피클AI/서브 피클/Codex/닷/Gemini → 각 source, 안티그래비티는 disabled·미연결 미전송)에 따라 source 가 바뀌는지, 세션 토큰으로만 호출하는지
+ *  - 지시 대상(메타 뮤즈/피클AI/서브 피클/Codex/닷/Gemini/안티그래비티 → 각 source, gate-off 대상은 disabled·미연결 미전송)에 따라 source 가 바뀌는지, 세션 토큰으로만 호출하는지
  *  - 답변 폴링 결과가 말풍선으로 표시되고 곧바로 ack 되는지
  *  - 에이전트 채팅방: 내 말풍선/상대 말풍선/날짜 구분선/대기 표시
  *  - "정리"가 화면에서만 비우고 서버 데이터를 건드리지 않는지
@@ -321,7 +321,8 @@ async function createEnv(config) {
           "dashboard-sryan": "sryan",
           "dashboard-chatgpt": "chatgpt",
           "dashboard-dot": "dot",
-          "dashboard-gemini": "gemini"
+          "dashboard-gemini": "gemini",
+          "dashboard-agy": "agy"
         };
         const target = CANONICAL_TARGETS[sendSource] || sendSource;
         const sentId = "msg_sent_" + server.sendCount;
@@ -457,12 +458,17 @@ async function createEnv(config) {
 
   SCRIPTS.forEach(function (file) {
     let source = fs.readFileSync(path.join(ROOT, file), "utf8");
-    /* gate-on 경로 테스트: dashboard.js 의 GEMINI_TARGET_READY 상수만 true 로 재정의해 실행합니다.
+    /* gate-on 경로 테스트: dashboard.js 의 GEMINI_TARGET_READY · AGY_TARGET_READY 상수를 각각 true 로 재정의해 실행합니다.
      * (기본 env 는 index.html·소스 그대로 gate-off 상태) */
     if (file === "assets/dashboard.js" && cfg.geminiReady === true) {
       const marker = "var GEMINI_TARGET_READY = false;";
       assert.ok(source.indexOf(marker) !== -1, "dashboard.js 에 GEMINI_TARGET_READY gate 상수가 있어야 합니다");
       source = source.replace(marker, "var GEMINI_TARGET_READY = true;");
+    }
+    if (file === "assets/dashboard.js" && cfg.agyReady === true) {
+      const marker = "var AGY_TARGET_READY = false;";
+      assert.ok(source.indexOf(marker) !== -1, "dashboard.js 에 AGY_TARGET_READY gate 상수가 있어야 합니다");
+      source = source.replace(marker, "var AGY_TARGET_READY = true;");
     }
     win.eval(source);
     /* 기본 설정 파일에 클라이언트 ID가 들어 있어도, 테스트는 필요한 경우 빈 값으로 재현합니다. */
@@ -2095,14 +2101,86 @@ async function test(name, fn) {
     }
   });
 
+  await test("대시보드: gate-on(AGY_TARGET_READY=true) 안티그래비티 대상 선택→전송 시 POST /api/muse-chat/send {source:'dashboard-agy'} 호출 · 🛸 안티그래비티 칩·답변 배지", async function () {
+    const env = await createEnv({ agyReady: true });
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      assert.strictEqual(win.PM.dashboard.agyTargetReady(), true, "AGY gate-on 상수 재정의");
+      assert.strictEqual(win.PM.dashboard.geminiTargetReady(), false, "Gemini gate 는 그대로 off");
+      const select = doc.getElementById("target-select");
+      const option = select.querySelector('option[value="agy"]');
+      assert.ok(option, "안티그래비티 선택지가 있어야 합니다");
+      assert.strictEqual(option.disabled, false, "gate-on 이면 안티그래비티 선택지는 활성이어야 합니다");
+      assert.strictEqual(option.textContent.trim(), "🛸 안티그래비티");
+      select.value = "agy";
+      fire(win, select, "change");
+      assert.ok(doc.getElementById("dash-hint").textContent.indexOf("🛸 안티그래비티") !== -1, "안티그래비티 힌트");
+      assert.ok(doc.getElementById("dash-input").placeholder.indexOf("안티그래비티") !== -1, "안티그래비티 placeholder");
+
+      type(win, doc.getElementById("dash-input"), "안티그래비티에게 보내는 지시");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(60);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 1, "안티그래비티 전송은 한 번이어야 합니다");
+      assert.strictEqual(calls[0].body.source, "dashboard-agy", "안티그래비티 대시보드 통로 source");
+      assert.strictEqual(calls[0].body.message, "안티그래비티에게 보내는 지시");
+      assert.strictEqual(calls[0].headers.Authorization, "Bearer session-test-token", "세션 토큰 인증");
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "안티그래비티에게 보내는 지시"; });
+      assert.strictEqual(stored.length, 1);
+      assert.strictEqual(stored[0].source, "dashboard-agy");
+      assert.strictEqual(stored[0].target, "agy", "응답의 정규화 target=agy 반영");
+      const chip = doc.querySelector("#dash-feed .msg--mine .chip");
+      assert.ok(chip, "안티그래비티 수신 칩");
+      assert.strictEqual(chip.textContent, "🛸 안티그래비티에게");
+      assert.ok(chip.classList.contains("chip--agy"), "chip--agy 톤");
+      assert.strictEqual(doc.getElementById("stat-pending").textContent, "1");
+
+      /* 서버가 agy_key 로 인증한 안티그래비티 답변이 도착하면 🛸 안티그래비티 말풍선으로 그립니다. */
+      const sentId = stored[0].id;
+      env.server.replies = [
+        {
+          id: sentId,
+          message: "안티그래비티에게 보내는 지시",
+          reply: "안티그래비티 답변입니다.",
+          source: "dashboard-agy",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "agy",
+          replied_by: "agy",
+          reply_auth_kind: "agy_key",
+          status: "done",
+          acked: false,
+          created_at: isoAgo(2),
+          replied_at: isoAgo(1)
+        }
+      ];
+      doc.getElementById("dash-refresh").click();
+      await wait(80);
+      const replyRow = doc.querySelector("#dash-feed .msg--theirs.msg--agy");
+      assert.ok(replyRow, "안티그래비티 답변 말풍선(msg--agy)이 있어야 합니다");
+      assert.strictEqual(replyRow.querySelector(".msg-name").textContent, "🛸 안티그래비티");
+      assert.strictEqual(replyRow.querySelector(".msg-avatar").textContent, "🛸");
+      assert.ok(replyRow.querySelector(".bubble--theirs.bubble--agy"), "bubble--agy 말풍선");
+      assert.ok(replyRow.textContent.indexOf("안티그래비티 답변입니다.") !== -1);
+      assert.strictEqual(replyRow.querySelector(".msg-target").textContent, "→ 대시보드 발신", "답변 수신 배지는 원본 발신자(세션) 기준");
+      assert.strictEqual(doc.getElementById("stat-replies").textContent, "1");
+    } finally {
+      env.win.close();
+    }
+  });
+
   await test("대시보드: 기본 gate-off — Gemini·안티그래비티는 disabled 선택지이고 제출해도 POST 하지 않는다", async function () {
     const env = await createEnv();
     try {
       const win = env.win;
       const select = env.doc.getElementById("target-select");
+      assert.strictEqual(select.querySelector('option[value="antigravity"]'), null, "기존 antigravity 선택지는 agy 로 승격·정리(중복 없음)");
       const blocked = [
         { value: "gemini", label: "Gemini", note: "미연결 · 준비 대기" },
-        { value: "antigravity", label: "안티그래비티", note: "미연결 · 수동 지원" }
+        { value: "agy", label: "안티그래비티", note: "미연결 · 준비 대기" }
       ];
       for (const item of blocked) {
         const option = select.querySelector('option[value="' + item.value + '"]');
@@ -2170,10 +2248,10 @@ async function test(name, fn) {
       doc.getElementById("multi-toggle").click();
       allButton.click();
       assert.deepStrictEqual(
-        ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"].map(function (key) {
+        ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini", "agy"].map(function (key) {
           return doc.getElementById("multi-target-" + key).checked;
         }),
-        [true, true, true, true, true, false],
+        [true, true, true, true, true, false, false],
         "gate-off ALL 은 활성 5명만 선택"
       );
       assert.strictEqual(
@@ -2186,10 +2264,11 @@ async function test(name, fn) {
       const calls = sendCalls(off.calls);
       assert.strictEqual(calls.length, 5, "gate-off ALL 은 정확히 5명만 호출");
       assert.ok(
-        calls.every(function (c) { return c.body.source !== "dashboard-gemini"; }),
-        "gate-off 에서는 dashboard-gemini 호출이 0건이어야 합니다"
+        calls.every(function (c) { return c.body.source !== "dashboard-gemini" && c.body.source !== "dashboard-agy"; }),
+        "gate-off 에서는 dashboard-gemini · dashboard-agy 호출이 0건이어야 합니다"
       );
       assert.strictEqual(doc.getElementById("multi-target-gemini").disabled, true, "전송 후에도 gate-off Gemini 는 disabled 유지");
+      assert.strictEqual(doc.getElementById("multi-target-agy").disabled, true, "전송 후에도 gate-off 안티그래비티는 disabled 유지");
       assert.strictEqual(doc.getElementById("multi-target-dot").disabled, false, "다른 체크박스는 전송 후 재활성화");
     } finally {
       off.win.close();
@@ -2208,7 +2287,73 @@ async function test(name, fn) {
       assert.ok(allButton.textContent.indexOf("활성 6명") !== -1, "gate-on ALL 라벨은 활성 6명");
       const select = doc.getElementById("target-select");
       assert.strictEqual(select.querySelector('option[value="gemini"]').disabled, false);
-      assert.strictEqual(select.querySelector('option[value="antigravity"]').disabled, true);
+      assert.strictEqual(select.querySelector('option[value="agy"]').disabled, true, "Gemini gate-on 만으로는 안티그래비티가 비활성 유지");
+    } finally {
+      on.win.close();
+    }
+  });
+
+  await test("대시보드: gate-off 기본 — 안티그래비티 다중 체크박스 disabled · ALL 은 활성 5명만 · gate-on 이면 안티그래비티 선택 가능", async function () {
+    /* gate-off 기본값 */
+    const off = await createEnv();
+    try {
+      const doc = off.doc;
+      const win = off.win;
+      assert.strictEqual(win.PM.dashboard.agyTargetReady(), false, "기본 AGY gate 는 false");
+      const box = doc.getElementById("multi-target-agy");
+      assert.ok(box, "안티그래비티 다중 체크박스가 있어야 합니다");
+      assert.strictEqual(box.disabled, true, "gate-off 에서 안티그래비티 체크박스는 disabled");
+      assert.ok(box.closest("label").textContent.indexOf("미연결 · 준비 대기") !== -1);
+      assert.ok(box.closest("label").classList.contains("is-unavailable"));
+      assert.strictEqual(doc.getElementById("multi-target-antigravity"), null, "기존 antigravity 체크박스 없음(중복 금지)");
+      const allButton = doc.getElementById("multi-all");
+      assert.ok(allButton.textContent.indexOf("활성 5명") !== -1, "gate-off ALL 라벨은 활성 5명");
+      doc.getElementById("multi-toggle").click();
+      allButton.click();
+      assert.deepStrictEqual(
+        ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini", "agy"].map(function (key) {
+          return doc.getElementById("multi-target-" + key).checked;
+        }),
+        [true, true, true, true, true, false, false],
+        "gate-off ALL 은 활성 5명만 선택"
+      );
+      assert.strictEqual(
+        doc.getElementById("multi-summary").textContent,
+        "발송 대상 5명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷"
+      );
+      /* 스크립트로 gate-off 안티그래비티 체크박스를 강제로 켜도 발송 대상에 포함되지 않습니다. */
+      box.disabled = false;
+      box.checked = true;
+      fire(win, box, "change");
+      type(win, doc.getElementById("dash-input"), "gate-off 안티그래비티 강제 선택");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(220);
+      const calls = sendCalls(off.calls);
+      assert.strictEqual(calls.length, 5, "gate-off ALL 은 정확히 5명만 호출");
+      assert.ok(
+        calls.every(function (c) { return c.body.source !== "dashboard-agy" && c.body.source !== "dashboard-gemini"; }),
+        "gate-off 에서는 dashboard-agy · dashboard-gemini 호출이 0건이어야 합니다"
+      );
+      assert.strictEqual(doc.getElementById("multi-target-agy").disabled, true, "전송 후에도 gate-off 안티그래비티는 disabled 유지");
+      assert.strictEqual(doc.getElementById("multi-target-dot").disabled, false, "다른 체크박스는 전송 후 재활성화");
+    } finally {
+      off.win.close();
+    }
+    /* gate-on 이면 안티그래비티 체크박스 활성·ALL 6명 */
+    const on = await createEnv({ agyReady: true });
+    try {
+      const doc = on.doc;
+      const win = on.win;
+      assert.strictEqual(win.PM.dashboard.agyTargetReady(), true, "gate-on 상수 재정의");
+      const box = doc.getElementById("multi-target-agy");
+      assert.strictEqual(box.disabled, false, "gate-on 에서 안티그래비티 체크박스 활성");
+      assert.ok(!box.closest("label").classList.contains("is-unavailable"));
+      assert.strictEqual(box.closest("label").textContent.trim(), "🛸 안티그래비티");
+      const allButton = doc.getElementById("multi-all");
+      assert.ok(allButton.textContent.indexOf("활성 6명") !== -1, "gate-on ALL 라벨은 활성 6명");
+      const select = doc.getElementById("target-select");
+      assert.strictEqual(select.querySelector('option[value="agy"]').disabled, false);
+      assert.strictEqual(select.querySelector('option[value="gemini"]').disabled, true, "AGY gate-on 만으로는 Gemini 비활성 유지");
     } finally {
       on.win.close();
     }
@@ -2234,6 +2379,15 @@ async function test(name, fn) {
         reason: "일치하지 않습니다"
       },
       {
+        name: "target 불일치 — legacy 서버가 dashboard-agy 를 그대로 반환(gate-on)",
+        agyReady: true,
+        value: "agy",
+        source: "dashboard-agy",
+        text: "안티그래비티에게 보내는 단일 지시",
+        payload: { ok: true, id: "msg_legacy_2b", status: "pending", source: "dashboard-agy", target: "dashboard-agy" },
+        reason: "일치하지 않습니다"
+      },
+      {
         name: "target 누락",
         value: "dot",
         source: "dashboard-dot",
@@ -2251,7 +2405,11 @@ async function test(name, fn) {
       }
     ];
     for (const item of cases) {
-      const env = await createEnv(item.geminiReady ? { geminiReady: true } : undefined);
+      const env = await createEnv(
+        item.geminiReady || item.agyReady
+          ? { geminiReady: item.geminiReady === true, agyReady: item.agyReady === true }
+          : undefined
+      );
       try {
         const win = env.win;
         const doc = env.doc;
@@ -3333,6 +3491,108 @@ async function test(name, fn) {
     }
   });
 
+  await test("공용 렌더러: 안티그래비티(agy_key·sender=agy) 발신자·통로(dashboard-agy→agy)·수신 배지를 해석한다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      assert.strictEqual(chat.actorFor("agy", "agy_key"), "agy");
+      assert.strictEqual(chat.actorFor("AGY", "AGY_KEY"), "agy", "대소문자는 무시합니다");
+      assert.strictEqual(chat.actorFor("agy", "api_key"), "bridge", "공용 키(api_key)가 sender=agy 보다 우선합니다");
+      assert.strictEqual(chat.actorFor("pickle", null), "unknown", "인증되지 않은 값은 여전히 미확인");
+      assert.strictEqual(chat.senderIdFor({ sender: "agy", authKind: "agy_key", source: "agent-chat" }), "agy");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "agy", replyAuthKind: "agy_key" }), "agy");
+      assert.strictEqual(chat.PARTNERS.agy.name, "🛸 안티그래비티");
+      assert.strictEqual(chat.PARTNERS.agy.avatar, "🛸");
+      assert.strictEqual(chat.targetKey("agy"), "agy");
+      assert.strictEqual(chat.targetKey("dashboard-agy"), "agy", "통로 정규화: dashboard-agy → agy");
+      assert.strictEqual(chat.targetLabel("agy"), "→ 안티그래비티");
+      assert.strictEqual(chat.targetLabel("dashboard-agy"), "→ 안티그래비티");
+      assert.strictEqual(chat.partnerFor({ target: "agy" }).key, "agy");
+      assert.strictEqual(chat.partnerFor({ target: "dashboard-agy" }).key, "agy");
+      assert.strictEqual(chat.responderForSource("dashboard-agy").key, "agy");
+      assert.strictEqual(chat.responderForSource("agy").key, "agy");
+      assert.strictEqual(chat.isAgySource("dashboard-agy"), true);
+      assert.strictEqual(chat.isAgySource("agy"), true);
+      assert.strictEqual(chat.isAgySource("gemini"), false);
+      assert.strictEqual(chat.isAgentPost({ source: "agy", reply: "안티그래비티 보고" }), true);
+      assert.strictEqual(chat.isAgentPost({ source: "dashboard-agy", reply: "질문의 답장" }), false, "대시보드 질문 통로는 에이전트 글과 구분");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "agy", authKind: "agy_key", target: "dot" }), "→ 안티그래비티");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "agy", authKind: "api_key", target: "dot" }), "→ 공용 릴레이", "공용 키는 안티그래비티로 추정하지 않음");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "agy" }), "🛸 안티그래비티");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("안티그래비티 인증 표시는 엄격 판정: agy_key+sender=agy 둘 다 일치할 때만 안티그래비티 — 무자격·다른 자격·충돌·누락은 unknown/확인 불가(회귀)", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      /* 정상 조합 */
+      assert.strictEqual(chat.actorFor("agy", "agy_key"), "agy");
+      assert.strictEqual(chat.actorFor("Agy", "Agy_Key"), "agy");
+      /* 없는 자격 */
+      assert.strictEqual(chat.actorFor("agy", ""), "unknown", "role 만 있고 자격 없음 → unknown");
+      assert.strictEqual(chat.actorFor("agy", null), "unknown", "role 만 있고 auth_kind 없음 → unknown");
+      assert.strictEqual(chat.actorFor("agy", "bogus_key"), "unknown", "미지원 자격 → unknown");
+      assert.strictEqual(chat.actorFor(null, "agy_key"), "unknown", "sender 없이 agy_key 만 → unknown");
+      assert.strictEqual(chat.actorFor("", "agy_key"), "unknown", "빈 sender + agy_key → unknown");
+      /* 충돌 */
+      assert.strictEqual(chat.actorFor("agy", "dot_key"), "unknown", "agy + dot_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("agy", "muse_key"), "unknown", "agy + muse_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("agy", "codex_key"), "unknown", "agy + codex_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("agy", "gemini_key"), "unknown", "agy + gemini_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("dot", "agy_key"), "unknown", "dot + agy_key → 어느 쪽도 단정 안 함");
+      assert.strictEqual(chat.actorFor("muse", "agy_key"), "unknown", "muse + agy_key → unknown");
+      assert.strictEqual(chat.actorFor("sryan", "agy_key"), "unknown", "sryan + agy_key → unknown");
+      assert.strictEqual(chat.actorFor("chatgpt", "agy_key"), "unknown", "chatgpt + agy_key → unknown");
+      assert.strictEqual(chat.actorFor("gemini", "agy_key"), "unknown", "gemini + agy_key → unknown");
+      /* 공용 자격은 역할과 무관하게 공용 분류 유지 */
+      assert.strictEqual(chat.actorFor("agy", "api_key"), "bridge", "공용 키(api_key) 우선");
+      assert.strictEqual(chat.actorFor("agy", "session"), "dashboard");
+      assert.strictEqual(chat.actorFor("agy", "relay"), "relay");
+      /* 기존 정상 조합은 유지 (특히 Gemini) */
+      assert.strictEqual(chat.actorFor("gemini", "gemini_key"), "gemini");
+      assert.strictEqual(chat.actorFor("dot", "dot_key"), "dot");
+      assert.strictEqual(chat.actorFor("muse", "muse_key"), "muse_key");
+      /* senderIdFor/replyIdFor 도 같은 엄격 규칙 */
+      assert.strictEqual(chat.senderIdFor({ sender: "agy", authKind: "" }), "unknown");
+      assert.strictEqual(chat.senderIdFor({ sender: "agy", authKind: "bogus_key" }), "unknown");
+      assert.strictEqual(chat.senderIdFor({ sender: "dot", authKind: "agy_key" }), "unknown");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "agy", replyAuthKind: "" }), "unknown");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "agy", replyAuthKind: "agy_key" }), "agy");
+      assert.strictEqual(chat.replyTargetLabel({ authKind: "agy_key", target: "dot" }), null);
+      assert.strictEqual(chat.replyTargetLabel({ sender: "agy", authKind: "bogus_key", target: "dot" }), null);
+      assert.strictEqual(chat.replyTargetLabel({ sender: "dot", authKind: "agy_key", target: "dot" }), null);
+      /* 읽음 배지: read_auth_kind=agy_key + read_by=agy 둘 다 일치할 때만 🛸 안티그래비티 */
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "agy" }), "🛸 안티그래비티");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "", readBy: "agy" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readBy: "agy" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "dot" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "dot_key", readBy: "agy" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "gemini_key", readBy: "agy" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "gemini" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key" }), "확인 불가");
+      /* 기존 정상 읽음 배지 유지 */
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "gemini_key", readBy: "gemini" }), "♊ Gemini");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "dot_key", readBy: "dot" }), "닷");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "공용 릴레이");
+      /* 읽음 배지 문구까지 엄격 규칙 반영 */
+      const now = new Date("2027-01-01T03:55:00.000Z");
+      assert.ok(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readAuthKind: "agy_key", readBy: "agy" }, now).text.indexOf("🛸 안티그래비티") !== -1
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readAuthKind: "dot_key", readBy: "agy" }, now).text,
+        "읽음 · 확인 불가 · 12:50 (처리 대기)",
+        "충돌한 읽음 주체는 단정하지 않고 확인 불가"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
   await test("에이전트 채팅방: Gemini(gemini_key) 발신자 말풍선 · → Gemini/→ 닷 수신 배지 · 공용 키 위장 방지", async function () {
     const env = await createEnv();
     try {
@@ -3425,6 +3685,105 @@ async function test(name, fn) {
       /* Gemini 가 남긴 글(source=gemini)은 에이전트 글로 왼쪽 말풍선 하나로 그립니다. */
       const postRow = rowWithBubble(".msg--theirs.msg--gemini:not(.msg--typing)", "Gemini 가 남긴 글입니다.");
       assert.ok(postRow, "Gemini 게시 글 말풍선");
+      assert.ok(!postRow.querySelector(".msg-note"), "본문과 reply 가 같으면 제목 줄 없음");
+      assert.strictEqual(postRow.querySelector(".msg-target").textContent, "→ 뮤즈", "target=muse 배지");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: 안티그래비티(agy_key) 발신자 말풍선 · → 안티그래비티/→ 닷 수신 배지 · 공용 키 위장 방지", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_agy_to_dot",
+          message: "닷에게 확인 요청입니다(AGY).",
+          reply: "닷 답변입니다.",
+          source: "agent-chat",
+          sender: "agy",
+          authenticated_source: "agy",
+          auth_kind: "agy_key",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(30),
+          replied_at: isoAgo(29)
+        },
+        {
+          id: "msg_bridge_spoof_agy",
+          message: "공용 키로 보낸 agy 요청입니다.",
+          reply: null,
+          source: "agent-chat",
+          sender: "agy",
+          authenticated_source: "agy",
+          auth_kind: "api_key",
+          target: "agy",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(10),
+          read_at: isoAgo(9),
+          read_by: "agy",
+          read_auth_kind: "agy_key",
+          replied_at: null
+        },
+        {
+          id: "msg_agy_post",
+          message: "안티그래비티가 남긴 글입니다.",
+          reply: "안티그래비티가 남긴 글입니다.",
+          source: "agy",
+          sender: "agy",
+          authenticated_source: "agy",
+          auth_kind: "agy_key",
+          target: "muse",
+          replied_by: null,
+          reply_auth_kind: null,
+          status: "done",
+          acked: true,
+          created_at: isoAgo(5),
+          replied_at: isoAgo(5)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(140);
+
+      const list = env.doc.getElementById("agent-list");
+      function rowWithBubble(selector, text) {
+        return Array.prototype.slice.call(list.querySelectorAll(selector)).filter(function (row) {
+          const bubble = row.querySelector(".bubble");
+          return bubble && bubble.textContent === text;
+        })[0];
+      }
+      /* 요청 말풍선: sender=agy·agy_key → 🛸 안티그래비티, target=dot → → 닷 */
+      const agyRows = list.querySelectorAll(".msg--theirs.msg--agy:not(.msg--typing)");
+      assert.strictEqual(agyRows.length, 2, "안티그래비티 요청 말풍선 1건 + 안티그래비티 게시 글 1건");
+      const requestRow = rowWithBubble(".msg--theirs.msg--agy:not(.msg--typing)", "닷에게 확인 요청입니다(AGY).");
+      assert.ok(requestRow, "안티그래비티 요청 말풍선");
+      assert.strictEqual(requestRow.querySelector(".msg-name").textContent, "🛸 안티그래비티");
+      assert.strictEqual(requestRow.querySelector(".msg-avatar").textContent, "🛸");
+      assert.ok(requestRow.querySelector(".bubble--theirs.bubble--agy"));
+      assert.strictEqual(requestRow.querySelector(".msg-target").textContent, "→ 닷", "요청 말풍선 수신 배지(target=dot)");
+
+      /* 닷 답변: 답변 수신 배지는 원본 발신자(agy·agy_key) 기준 → 안티그래비티 */
+      const dotReply = rowWithBubble(".msg--theirs.msg--dot:not(.msg--typing)", "닷 답변입니다.");
+      assert.ok(dotReply, "닷 답변 말풍선");
+      assert.strictEqual(dotReply.querySelector(".msg-target").textContent, "→ 안티그래비티", "답변 수신 배지는 원본 인증 발신자(agy) 기준");
+
+      /* 공용 키(api_key)가 sender=agy 를 적어 보내도 안티그래비티로 사칭하지 않고 공용 릴레이로 표시 */
+      const bridgeRow = rowWithBubble(".msg--theirs.msg--bridge:not(.msg--typing)", "공용 키로 보낸 agy 요청입니다.");
+      assert.ok(bridgeRow, "공용 키 말풍선");
+      assert.strictEqual(bridgeRow.querySelector(".msg-name").textContent, "공용 릴레이");
+      assert.strictEqual(bridgeRow.querySelector(".msg-target").textContent, "→ 안티그래비티");
+      assert.ok(bridgeRow.querySelector(".msg-read-receipt--read"), "읽음 배지");
+      assert.ok(bridgeRow.querySelector(".msg-read-receipt").textContent.indexOf("🛸 안티그래비티") !== -1, "읽은 주체(agy_key) 표시명 🛸 안티그래비티");
+
+      /* 안티그래비티가 남긴 글(source=agy)은 에이전트 글로 왼쪽 말풍선 하나로 그립니다. */
+      const postRow = rowWithBubble(".msg--theirs.msg--agy:not(.msg--typing)", "안티그래비티가 남긴 글입니다.");
+      assert.ok(postRow, "안티그래비티 게시 글 말풍선");
       assert.ok(!postRow.querySelector(".msg-note"), "본문과 reply 가 같으면 제목 줄 없음");
       assert.strictEqual(postRow.querySelector(".msg-target").textContent, "→ 뮤즈", "target=muse 배지");
     } finally {
@@ -5633,7 +5992,7 @@ async function test(name, fn) {
   }
 
   function selectedCount(doc) {
-    return ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"].filter(function (key) {
+    return ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini", "agy"].filter(function (key) {
       return doc.getElementById("multi-target-" + key).checked;
     }).length;
   }
@@ -5729,11 +6088,11 @@ async function test(name, fn) {
         assert.strictEqual(box.checked, true, key + " 가 ALL 로 선택되어야 합니다");
         assert.strictEqual(box.disabled, false, key + " 는 활성 대상");
       });
-      ["antigravity"].forEach(function (key) {
+      ["agy"].forEach(function (key) {
         const box = doc.getElementById("multi-target-" + key);
         assert.strictEqual(box.checked, false, key + " 는 선택되면 안 됩니다");
         assert.strictEqual(box.disabled, true, key + " 는 disabled 여야 합니다");
-        assert.ok(box.closest("label").textContent.indexOf("미연결 · 수동 지원") !== -1);
+        assert.ok(box.closest("label").textContent.indexOf("미연결 · 준비 대기") !== -1);
       });
       assert.strictEqual(doc.getElementById("multi-target-gemini").closest("label").textContent.trim(), "♊ Gemini", "Gemini 다중 발송 선택지는 활성 라벨");
       assert.strictEqual(allButton.getAttribute("aria-pressed"), "true");
@@ -5756,7 +6115,7 @@ async function test(name, fn) {
       );
       calls.forEach(function (c) {
         assert.notStrictEqual(c.body.source, "all", "가짜 source=all 금지");
-        assert.ok(!/antigravity/i.test(String(c.body.source)), "미연결 대상 source 금지");
+        assert.ok(!/antigravity/i.test(String(c.body.source)) && !/agy/i.test(String(c.body.source)), "미연결 대상 source 금지");
         assert.strictEqual(c.body.message, "ALL 공지 테스트");
       });
       const keys = calls.map(function (c) { return c.body.idempotency_key; });
@@ -5809,6 +6168,94 @@ async function test(name, fn) {
       assert.strictEqual(sendCalls(env.calls).length, before, "대상이 없으면 호출 0건");
       assert.strictEqual(doc.getElementById("dash-input").value, "대상 없이 제출", "대상이 없으면 입력을 지우지 않습니다");
       assert.ok(doc.getElementById("toasts").textContent.indexOf("1명 이상 선택") !== -1);
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("gate-on(AGY) ALL 전체 선택: 활성 6명에게만 각각 독립 fan-out — gate-off Gemini 호출 0건 · dashboard-agy → target=agy", async function () {
+    const env = await createEnv({ agyReady: true });
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      doc.getElementById("multi-toggle").click();
+      const allButton = doc.getElementById("multi-all");
+      assert.ok(/\bALL\b/.test(allButton.textContent), "ALL 버튼 라벨");
+      assert.ok(allButton.textContent.indexOf("활성 6명") !== -1, "ALL 버튼 라벨은 활성 6명");
+      allButton.click();
+
+      ["muse", "pickle", "sryan", "chatgpt", "dot", "agy"].forEach(function (key) {
+        const box = doc.getElementById("multi-target-" + key);
+        assert.strictEqual(box.checked, true, key + " 가 ALL 로 선택되어야 합니다");
+        assert.strictEqual(box.disabled, false, key + " 는 활성 대상");
+      });
+      const geminiBox = doc.getElementById("multi-target-gemini");
+      assert.strictEqual(geminiBox.checked, false, "gate-off Gemini 는 선택되면 안 됩니다");
+      assert.strictEqual(geminiBox.disabled, true, "gate-off Gemini 는 disabled 여야 합니다");
+      assert.ok(geminiBox.closest("label").textContent.indexOf("미연결 · 준비 대기") !== -1);
+      assert.strictEqual(doc.getElementById("multi-target-agy").closest("label").textContent.trim(), "🛸 안티그래비티", "안티그래비티 다중 발송 선택지는 활성 라벨");
+      assert.strictEqual(allButton.getAttribute("aria-pressed"), "true");
+      assert.strictEqual(
+        doc.getElementById("multi-summary").textContent,
+        "발송 대상 6명: 메타 뮤즈 · 피클AI · 서브 피클 · Codex · 닷 · 안티그래비티",
+        "전송 전 전체 발송 대상/개수 사전 표시"
+      );
+      assert.strictEqual(sendCalls(env.calls).length, 0, "선택만으로는 전송하지 않습니다");
+
+      type(win, doc.getElementById("dash-input"), "AGY ALL 공지 테스트");
+      submit(win, doc.getElementById("dash-composer"));
+      await wait(260);
+
+      const calls = sendCalls(env.calls);
+      assert.strictEqual(calls.length, 6, "ALL 은 정확히 활성 6명에게만 호출해야 합니다");
+      assert.deepStrictEqual(
+        calls.map(function (c) { return c.body.source; }),
+        ["dashboard", "dashboard-pickle", "dashboard-sryan", "dashboard-chatgpt", "dashboard-dot", "dashboard-agy"]
+      );
+      calls.forEach(function (c) {
+        assert.notStrictEqual(c.body.source, "all", "가짜 source=all 금지");
+        assert.notStrictEqual(c.body.source, "dashboard-gemini", "gate-off Gemini source 금지");
+        assert.strictEqual(c.body.message, "AGY ALL 공지 테스트");
+      });
+      const keys = calls.map(function (c) { return c.body.idempotency_key; });
+      assert.strictEqual(new Set(keys).size, 6, "6명 각각 독립 idempotency key");
+
+      const stored = storedDashboardFeed(win).filter(function (e) { return e.message === "AGY ALL 공지 테스트"; });
+      assert.strictEqual(stored.length, 6);
+      assert.strictEqual(new Set(stored.map(function (e) { return e.id; })).size, 6, "6명 각각 독립 메시지 ID");
+      assert.deepStrictEqual(
+        stored.map(function (e) { return e.target; }).sort(),
+        ["agy", "chatgpt", "dashboard", "dot", "pickle", "sryan"].sort(),
+        "안티그래비티는 정규화 target=agy"
+      );
+      assert.ok(
+        stored.every(function (e) { return String(e.id).indexOf("msg_sent_") === 0; }),
+        "모두 서버가 돌려준 독립 ID"
+      );
+      const chips = Array.prototype.map.call(doc.querySelectorAll("#dash-feed .msg--mine .chip"), function (el) {
+        return el.textContent;
+      });
+      assert.deepStrictEqual(chips, [
+        "✨ 메타 뮤즈에게",
+        "🥒 피클AI에게",
+        "🌿 피클(Sryan)에게",
+        "🤖 Codex에게",
+        "🔵 닷에게",
+        "🛸 안티그래비티에게"
+      ]);
+      const agyChip = doc.querySelector("#dash-feed .msg--mine .chip--agy");
+      assert.ok(agyChip, "안티그래비티 수신 칩은 chip--agy 톤");
+      assert.strictEqual(agyChip.textContent, "🛸 안티그래비티에게");
+      assert.ok(doc.getElementById("multi-result-summary").textContent.indexOf("성공 6명") !== -1);
+      assert.strictEqual(doc.getElementById("multi-retry").hidden, true);
+      const resultItems = doc.querySelectorAll("#multi-result-list .multi-result-item");
+      assert.strictEqual(resultItems.length, 6);
+      assert.ok(resultItems[5].textContent.indexOf("안티그래비티") !== -1, "안티그래비티 결과 항목 표시");
+
+      /* ALL 을 다시 누르면 활성 6명 전체 해제 */
+      allButton.click();
+      assert.strictEqual(selectedCount(doc), 0, "ALL 재클릭 시 전체 해제");
+      assert.strictEqual(allButton.getAttribute("aria-pressed"), "false");
     } finally {
       env.win.close();
     }
@@ -8395,6 +8842,10 @@ async function test(name, fn) {
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2h", message: "x", target: "dashboard-gemini" })), "gemini", "dashboard-gemini 도 gemini 그룹으로 정규화");
       assert.strictEqual(h.groupInfo("gemini").label, "Gemini");
       assert.strictEqual(h.groupInfo("gemini").icon, "♊");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2i", message: "x", target: "agy" })), "agy");
+      assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t2j", message: "x", target: "dashboard-agy" })), "agy", "dashboard-agy 도 agy 그룹으로 정규화");
+      assert.strictEqual(h.groupInfo("agy").label, "안티그래비티");
+      assert.strictEqual(h.groupInfo("agy").icon, "🛸");
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t3", message: "x", target: "agent-room" })), "other:agent-room");
       assert.strictEqual(h.groupKeyFor(h.normalize({ id: "msg_t4", message: "x", target: null })), "__none__");
 
