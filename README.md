@@ -95,19 +95,20 @@ ChatGPT 데스크톱 앱의 내장 브라우저에서 이 페이지를 열고 Go
 | 🌿 피클(Sryan) | `sender=sryan` · `auth_kind=sryan_key` (또는 백업 키가 아닌 `sender`/`replied_by`=`sryan`) | 왼쪽 청록(틸) 말풍선 + 실선 테두리 · `🌿` 아바타 · `피클(Sryan)` 이름표 |
 | 🛡️ 피클(Sryan·백업) | `sender=sryan` · `auth_kind=sryan_backup_key` (답변 `replied_by=sryan` · `reply_auth_kind=sryan_backup_key`) | 왼쪽 청록(틸) 말풍선 + 점선 테두리 · `🛡️` 아바타 · `피클(Sryan·백업)` 이름표 — 평소 피클(Sryan)과 즉시 구분 |
 | ✨ 뮤즈 | `sender=muse` · `auth_kind=muse_key` (답변 `replied_by=muse` · `reply_auth_kind=muse_key`) | 왼쪽 뮤즈 연보라 말풍선 + 왼쪽 굵은 선 · `✨` 아바타 · `✨ 뮤즈` 이름표 — 서버가 뮤즈 키를 인증한 항목에만 붙는 전용 배지. `target=dot`이면 한 줄에 `✨ 뮤즈 → 닷`으로 보이고, 닷 답변의 수신 배지는 `→ 뮤즈`입니다 |
-| 🔗 공용 릴레이 | `sender=bridge` · `auth_kind=api_key` | 왼쪽 중립 회색-남색 말풍선 + 왼쪽 굵은 선 · `🔗` 아바타 · `공용 릴레이` 이름표 — `source` 가 `pickle`/`muse` 여도 피클AI·메타 뮤즈로 단정하지 않음 |
+| 🔗 vishing | `sender=bridge` · `auth_kind=api_key` | 왼쪽 중립 회색-남색 말풍선 + 왼쪽 굵은 선 · `🔗` 아바타 · `vishing` 이름표 — `source` 가 `pickle`/`muse` 여도 피클AI·메타 뮤즈로 단정하지 않음 |
 | ⚙️ 시스템 | `sender=relay` · `auth_kind=relay` | 왼쪽 중립 웜그레이 말풍선 + 테두리 · `⚙️` 아바타 · `시스템` 이름표 — `source` 로 피클·뮤즈·Codex 를 단정하지 않음. 자동 회의 2턴 이후 중계 줄에도 `시스템` 이름표가 붙음 |
 | ❔ 발신자 미확인 | `sender`·`auth_kind`(또는 답변이면 `replied_by`·`reply_auth_kind`)가 없는 레거시 항목 | 왼쪽 회색 점선 말풍선 · `발신자 미확인` — 대시보드 발신 노란 말풍선으로 추정하지 않음 |
 
 같은 공용 키(`MUSE_BRIDGE_API_KEY` → `sender=bridge`·`auth_kind=api_key`)로 들어온 항목은 인증만으로
 개별 발신자를 확정할 수 없으므로, **수신 통로(`source`)나 본문의 임의 `sender`를 발신자로 표시하지 않습니다.** 공용 키가 남긴 글·답변은
-`source` 가 `pickle`·`muse`·`dashboard-pickle` 등 어느 값이어도 `🔗 공용 릴레이`로만 표시합니다(`auth_kind=api_key`가 `sender=muse`보다 우선).
+`source` 가 `pickle`·`muse`·`dashboard-pickle` 등 어느 값이어도 `🔗 vishing`으로만 표시합니다(`auth_kind=api_key`가 `sender=muse`보다 우선).
+표시 이름 `vishing`은 2027-01-03 Ryan 지시로 `공용 릴레이`에서 **표시 문자열만** 바꾼 것이며, 인증(`api_key`/`bridge`)과 판정 로직은 그대로입니다 — 이 이름이 특정 발신자를 인증한다는 뜻은 아닙니다.
 뮤즈가 진짜 뮤즈로 보이는 것은 서버가 `MUSE_API_KEY`(`auth_kind=muse_key`·`sender=muse`)로 인증한 항목뿐입니다. 같은 이유로 서버가
 만든 자동 회의 다음 턴(`sender=relay`·`auth_kind=relay`)은 `⚙️ 시스템`으로만 표시합니다. Google 로그인 세션
 (`sender=dashboard`·`auth_kind=session`)은 개인 이름 대신 `대시보드 발신`입니다(기존 오른쪽 노란 말풍선 유지).
 
 `replied_by`/`reply_auth_kind` 가 있는 항목은 메시지와 답변에 같은 규칙을 각각 적용해 말풍선을 그립니다
-(`api_key`/`bridge` 답변 → `공용 릴레이`, `relay` → `시스템`, `session`/`dashboard` → `대시보드 발신`, `sryan_key` → `피클(Sryan)`, `sryan_backup_key` → `피클(Sryan·백업)`, `muse_key` → `✨ 뮤즈`, `gemini_key` → `♊ Gemini`, `agy_key` → `🛸 안티그래비티`, 미확인 → `발신자 미확인`).
+(`api_key`/`bridge` 답변 → `vishing`, `relay` → `시스템`, `session`/`dashboard` → `대시보드 발신`, `sryan_key` → `피클(Sryan)`, `sryan_backup_key` → `피클(Sryan·백업)`, `muse_key` → `✨ 뮤즈`, `gemini_key` → `♊ Gemini`, `agy_key` → `🛸 안티그래비티`, 미확인 → `발신자 미확인`).
 `replied_by` 가 비어 있으면 발신자가 본문을 그대로 남긴 글(post)로 보고 한 줄로 그립니다(`message` 와 `reply` 가 다르면
 `message` 를 제목 줄로 작게 보여 줍니다).
 
@@ -121,16 +122,16 @@ Codex 말풍선은 초록보다 푸른 에메랄드(`--chatgpt-soft` `#dcf3ec`)�
 피클(Sryan)은 청록(틸) 배경(`--sryan-soft` `#d7f1f5`)에 실선 테두리(`--sryan-strong` `#0e7c8c`)를, 피클(Sryan·백업)은 같은 청록에 **점선 테두리** + `🛡️` 아바타를 둡니다.
 뮤즈 인증 배지(`muse_key`)는 뮤즈 연보라(`--muse-soft` `#efe9ff`)에 왼쪽 굵은 선(`--muse-strong` `#6b4fbd`) + `✨ 뮤즈` 이름표입니다.
 Gemini 인증 배지(`gemini_key`)는 인디고(`--gemini-soft` `#e4e7ff`)에 왼쪽 굵은 선(`--gemini-strong` `#4f46e5`) + `♊ Gemini` 이름표입니다.
-안티그래비티 인증 배지(`agy_key`)는 로즈(`--agy-soft` `#fbe4ef`)에 왼쪽 굵은 선(`--agy-strong` `#b0337a`) + `🛸 안티그래비티` 이름표입니다. 공용 릴레이는 피클AI·메타 뮤즈 색을 쓰지 않는
+안티그래비티 인증 배지(`agy_key`)는 로즈(`--agy-soft` `#fbe4ef`)에 왼쪽 굵은 선(`--agy-strong` `#b0337a`) + `🛸 안티그래비티` 이름표입니다. vishing은 피클AI·메타 뮤즈 색을 쓰지 않는
 중립 회색-남색(`--shared-soft` `#edf1f6`, 왼쪽 굵은 선 `--shared-strong` `#5b6f83`), 시스템은 중립 웜그레이(`--system-soft` `#f3f2ed`, 테두리
 `--system-strong` `#857d6a`)입니다. 색만으로 구분하기 어려운 화면에서도 이름표와 아바타가 함께 붙습니다.
 
 > 판정 순서(`assets/chat.js` `actorFor`): ① `codex_key`/`chatgpt`/`codex` → `Codex` ② `dot_key`/`dot` → `닷`
 > ③ `sryan_backup_key` → `피클(Sryan·백업)` ④ `sryan_key`/`sryan` → `피클(Sryan)` ⑤ `session`/`dashboard` → `대시보드 발신`
-> ⑥ `api_key`/`bridge` → `공용 릴레이` ⑦ `relay`/`relay` → `시스템` ⑧ `muse_key`/`muse` → `✨ 뮤즈` ⑨ Gemini 와 안티그래비티는 다르게 엄격: `auth_kind=gemini_key` 와 `sender/replied_by=gemini` 가 **둘 다** 일치할 때만 `♊ Gemini`, `auth_kind=agy_key` 와 `sender/replied_by=agy` 가 **둘 다** 일치할 때만 `🛸 안티그래비티`(공용·시스템 자격 `api_key`/`session`/`relay` 는 공용 분류 유지), 무자격·미지원·충돌은 `unknown` → `발신자 미확인` ⑩ 둘 다 없으면 레거시 `unknown` → `발신자 미확인`.
-> 그 밖의 값도 `source` 로 추정하지 않고 `unknown` 으로 둡니다. `sender=bridge` + `auth_kind=api_key` + `source=pickle` 도 `공용 릴레이`(🔗)이며
+> ⑥ `api_key`/`bridge` → `vishing` ⑦ `relay`/`relay` → `시스템` ⑧ `muse_key`/`muse` → `✨ 뮤즈` ⑨ Gemini 와 안티그래비티는 다르게 엄격: `auth_kind=gemini_key` 와 `sender/replied_by=gemini` 가 **둘 다** 일치할 때만 `♊ Gemini`, `auth_kind=agy_key` 와 `sender/replied_by=agy` 가 **둘 다** 일치할 때만 `🛸 안티그래비티`(공용·시스템 자격 `api_key`/`session`/`relay` 는 공용 분류 유지), 무자격·미지원·충돌은 `unknown` → `발신자 미확인` ⑩ 둘 다 없으면 레거시 `unknown` → `발신자 미확인`.
+> 그 밖의 값도 `source` 로 추정하지 않고 `unknown` 으로 둡니다. `sender=bridge` + `auth_kind=api_key` + `source=pickle` 도 `vishing`(🔗)이며
 > 피클AI(🥒)가 아닙니다. `sender=sryan` 이어도 `auth_kind=sryan_backup_key` 이면 `피클(Sryan·백업)`(🛡️), `sryan_key` 이면 `피클(Sryan)`(🌿)입니다.
-> `auth_kind=api_key`(공용 키)로 `sender=muse` 를 적어 보내도 `공용 릴레이`로만 표시합니다. `sender=gemini` 여도 `auth_kind=api_key` 면 `공용 릴레이`, `auth_kind=gemini_key` 와 `sender=gemini` 가 둘 다 일치할 때만 `♊ Gemini` 입니다. 읽음 배지(`readByLabel`)도 같은 원칙으로 `read_auth_kind=gemini_key` 와 `read_by=gemini` 가 둘 다 일치할 때만 `♊ Gemini`, `read_auth_kind=agy_key` 와 `read_by=agy` 가 둘 다 일치할 때만 `🛸 안티그래비티`, 한쪽만 있거나 충돌하면 `확인 불가` 입니다.
+> `auth_kind=api_key`(공용 키)로 `sender=muse` 를 적어 보내도 `vishing`으로만 표시합니다. `sender=gemini` 여도 `auth_kind=api_key` 면 `vishing`, `auth_kind=gemini_key` 와 `sender=gemini` 가 둘 다 일치할 때만 `♊ Gemini` 입니다. 읽음 배지(`readByLabel`)도 같은 원칙으로 `read_auth_kind=gemini_key` 와 `read_by=gemini` 가 둘 다 일치할 때만 `♊ Gemini`, `read_auth_kind=agy_key` 와 `read_by=agy` 가 둘 다 일치할 때만 `🛸 안티그래비티`, 한쪽만 있거나 충돌하면 `확인 불가` 입니다.
 
 > 로그인 세션으로 남긴 글(`POST /api/agent-chat/post`의 `🤖 Codex로 등록` 모드, WebMCP `post_reply`)은 서버 기록이
 > `sender=dashboard`, `auth_kind=session` 이므로 `대시보드 발신` 노란 말풍선으로 표시됩니다. `CODEX_API_KEY`(`codex_key`)로
@@ -147,7 +148,7 @@ Gemini 인증 배지(`gemini_key`)는 인디고(`--gemini-soft` `#e4e7ff`)에 �
 - 첫 턴은 오른쪽 노란 말풍선에 주제만 보여 줍니다(`[자동 회의 1/4] 주제:` 머리말은 떼어 냅니다).
 - 2턴부터의 중계문은 노란 말풍선 대신 가운데 한 줄 배지(`🤝 회의 2/4 · 피클AI에게 전달 중`)로 접고, 보낸이 이름표 `시스템`을 따로 붙입니다.
 - 메시지마다 `회의 n/N` 배지가 붙고, 답변 아래에 상태줄(`다음 답변을 기다려요`, 마지막 턴이면 `(n/n턴 종료)`)이 붙습니다.
-- 답변 말풍선은 `replied_by` 기록대로 그립니다 — 공용 키(`bridge`/`api_key`) 답변은 `공용 릴레이`, Codex·닷·피클(Sryan)·시스템은 각자의 이름표와 색입니다.
+- 답변 말풍선은 `replied_by` 기록대로 그립니다 — 공용 키(`bridge`/`api_key`) 답변은 `vishing`, Codex·닷·피클(Sryan)·시스템은 각자의 이름표와 색입니다.
 - 3인 회의는 릴레이의 `meeting_participants` 로스터(`["agent-room", "pickle", "chatgpt"]`)로 돌립니다.
   `🤖 Codex 참여`가 꺼져 있으면 로스터를 보내지 않아 기존 2자 교대 그대로입니다.
 
@@ -242,14 +243,14 @@ npm test
   - 세션 토큰이 `sessionStorage`에만 저장되는지
   - 기본 gate-off 에서 지시 대상 5개(메타 뮤즈·피클AI·서브 피클·Codex·닷)가 각각 `source=dashboard` / `dashboard-pickle` / `dashboard-sryan` / `dashboard-chatgpt` / `dashboard-dot`로 전송되는지, Gemini·안티그래비티는 `disabled` 표시·제출해도 POST 0건·ALL 5명인지 / gate-on(`GEMINI_TARGET_READY=true` 또는 `AGY_TARGET_READY=true` 재정의)에서는 해당 대상 포함 6개·ALL 6명(`dashboard-gemini`, 응답 `target=gemini` / `dashboard-agy`, 응답 `target=agy`)을 시험
   - 단일 발송도 응답 `id` + `target` exact 일치 검증: legacy 서버 2xx(`target=dashboard-dot`/`dashboard-gemini`/`dashboard-agy`)·target 누락·id 누락 → 성공 발표 없음·결과 미확인·입력 복구·같은 idempotency_key 재확인
-  - `♊ Gemini` 발신/답신 배지(`gemini_key`+`sender=gemini` 둘 다 일치 시에만)·`🛸 안티그래비티` 발신/답신 배지(`agy_key`+`sender=agy` 둘 다 일치 시에만)·무자격/미지원/충돌(`gemini`+``, `gemini`+`bogus_key`, `dot`+`gemini_key`, `muse`+`gemini_key`, `gemini`+`dot_key`, `agy`+``, `dot`+`agy_key`, `agy`+`dot_key` 등)·읽음 배지 엄격 규칙·공용 키(`api_key`)는 여전히 `공용 릴레이`·작업 현황판 그룹/필터 매핑
+  - `♊ Gemini` 발신/답신 배지(`gemini_key`+`sender=gemini` 둘 다 일치 시에만)·`🛸 안티그래비티` 발신/답신 배지(`agy_key`+`sender=agy` 둘 다 일치 시에만)·무자격/미지원/충돌(`gemini`+``, `gemini`+`bogus_key`, `dot`+`gemini_key`, `muse`+`gemini_key`, `gemini`+`dot_key`, `agy`+``, `dot`+`agy_key`, `agy`+`dot_key` 등)·읽음 배지 엄격 규칙·공용 키(`api_key`)는 여전히 `vishing`·작업 현황판 그룹/필터 매핑
   - 답변 폴링 → 말풍선 표시 → 즉시 `ack`
   - 채팅방의 내/상대 말풍선, 날짜 구분선, 답변 대기 표시
   - 통로→기대 상대 해석(`pickle` → 피클AI, `muse` → 뮤즈, `chatgpt` → Codex)과 세션 질문(대시보드 발신 노란 말풍선)
-  - 발신자 구분(대시보드 발신·Codex·닷·Gemini·안티그래비티·피클(Sryan)·피클(Sryan·백업)·공용 릴레이·시스템·레거시 `발신자 미확인`)과 수신 대상 배지(`→ 피클`·`→ 피클(Sryan)`·`→ Gemini`·`→ 안티그래비티` 등), 답변자(`replied_by`·`reply_auth_kind`)별 말풍선
-  - 공용 키(`api_key`·`bridge`)가 `source=pickle`/`source=muse`/`source=dashboard-pickle` 이어도 `공용 릴레이`로만 표시되고 피클AI·메타 뮤즈 발신자로 단정하지 않는지, `relay` 가 `시스템`으로만 표시되는지
+  - 발신자 구분(대시보드 발신·Codex·닷·Gemini·안티그래비티·피클(Sryan)·피클(Sryan·백업)·vishing·시스템·레거시 `발신자 미확인`)과 수신 대상 배지(`→ 피클`·`→ 피클(Sryan)`·`→ Gemini`·`→ 안티그래비티` 등), 답변자(`replied_by`·`reply_auth_kind`)별 말풍선
+  - 공용 키(`api_key`·`bridge`)가 `source=pickle`/`source=muse`/`source=dashboard-pickle` 이어도 `vishing`으로만 표시되고 피클AI·메타 뮤즈 발신자로 단정하지 않는지, `relay` 가 `시스템`으로만 표시되는지
   - 피클(Sryan) 평소 키(`sryan_key`·`sender=sryan`)와 예비 백업 키(`sryan_backup_key`)의 발신·답변 구분(이름 `피클(Sryan)`/`피클(Sryan·백업)`, 아이콘 `🌿`/`🛡️`, 클래스·색 변수·실선/점선 테두리)과 `target=sryan`·`dashboard-sryan` 배지·칩, `→ 피클`(target=pickle) 유지
-  - 피클(Sryan)·피클(Sryan·백업)·뮤즈(✨ 뮤즈)·공용 릴레이 4종을 한 화면에 동시에 그려도 섞이지 않는지, 뮤즈→닷 지시가 `✨ 뮤즈 → 닷`, 닷 답변이 `→ 뮤즈`로 표시되는지, 공용 키(`api_key`·`bridge`)는 `sender=muse`여도 `공용 릴레이`로 남는지
+  - 피클(Sryan)·피클(Sryan·백업)·뮤즈(✨ 뮤즈)·vishing 4종을 한 화면에 동시에 그려도 섞이지 않는지, 뮤즈→닷 지시가 `✨ 뮤즈 → 닷`, 닷 답변이 `→ 뮤즈`로 표시되는지, 공용 키(`api_key`·`bridge`)는 `sender=muse`여도 `vishing`으로 남는지
   - 자동 회의 토글·턴 알약, 첫 턴 주제만 표시, 2턴 이후 중계 배지, `회의 n/N` 배지와 `(n/n턴 종료)` 상태줄
   - "정리"가 화면에서만 비우고 서버에 쓰기 요청을 보내지 않는지
   - "서버 기록 삭제"가 확인 후 `DELETE /api/agent-chat/feed?include_pending=false`로 완료 기록만 지우고 `pending`은 남기는지, 실패(500·네트워크·401) 시 화면을 숨기지 않고 실패 메시지를 띄우는지
@@ -257,12 +258,12 @@ npm test
 
 ## 알려진 한계
 
-- 피클(Sryan)(`sryan_key` 평소 독립 키 · `sryan_backup_key` 예비 백업 키)과 뮤즈(`muse_key`), Gemini(`gemini_key`), 안티그래비티(`agy_key`)는 서버가 그 값을 기록해 줘야만 따로 보입니다. 서버가 `sender=bridge`/`auth_kind=api_key` 로 기록하면 `source=pickle`·`source=muse` 여도 `공용 릴레이`(🔗)로 표시됩니다(피클AI 민트·뮤즈 연보라로 단정하지 않음). `target=sryan`·`dashboard-sryan` 도 서버가 그 값을 보낼 때만 `→ 피클(Sryan)` 배지가 붙습니다. `SRYAN_API_KEY`·`SRYAN_BACKUP_API_KEY`·`MUSE_API_KEY`가 다른 역할 키와 같은 값으로 설정되면 서버가 503으로 거부하므로 이름표가 겹쳐 나오지 않습니다.
+- 피클(Sryan)(`sryan_key` 평소 독립 키 · `sryan_backup_key` 예비 백업 키)과 뮤즈(`muse_key`), Gemini(`gemini_key`), 안티그래비티(`agy_key`)는 서버가 그 값을 기록해 줘야만 따로 보입니다. 서버가 `sender=bridge`/`auth_kind=api_key` 로 기록하면 `source=pickle`·`source=muse` 여도 `vishing`(🔗)로 표시됩니다(피클AI 민트·뮤즈 연보라로 단정하지 않음). `target=sryan`·`dashboard-sryan` 도 서버가 그 값을 보낼 때만 `→ 피클(Sryan)` 배지가 붙습니다. `SRYAN_API_KEY`·`SRYAN_BACKUP_API_KEY`·`MUSE_API_KEY`가 다른 역할 키와 같은 값으로 설정되면 서버가 503으로 거부하므로 이름표가 겹쳐 나오지 않습니다.
 - Gemini(`dashboard-gemini`·`gemini` 통로, `AGENT_GEMINI_API_KEY` 키, `sender=gemini`·`auth_kind=gemini_key`)는 서버 쪽 키·카노니컬 통로 PR이 별도로 있으며 이 저장소의 프론트만으로는 실서버 전송이 동작하지 않습니다(서버 PR 미머지·미배포). 따라서 이 PR은 `GEMINI_TARGET_READY = false` capability gate 로 UI 발송을 막아 두었고(기본 미연결), 서버 배포·Gemini worker 준비·실제 E2E 확인 후 후속 커밋에서 `true` 로 올려 활성화합니다. 서버가 `sender=gemini`·`auth_kind=gemini_key`·`target=gemini` 를 함께 기록하기 전까지는 Gemini 답변에 전용 배지가 붙지 않습니다(배지 렌더는 gate 와 무관하게 서버 기록만으로 판정).
 - 안티그래비티(`dashboard-agy`·`agy` 통로, `AGENT_AGY_API_KEY` 키, `sender=agy`·`auth_kind=agy_key`)도 서버 쪽 키·카노니컬 통로·`AGY_RELAY_ENABLED` 게이트 PR이 별도로 있으며(미머지·미배포), 이 PR은 `AGY_TARGET_READY = false` capability gate 로 UI 발송을 막아 두었습니다(기본 미연결). 서버 배포(게이트 활성 포함)·AGY worker 준비·실제 E2E 확인 후 후속 커밋에서 `true` 로 올려 활성화합니다. 서버가 `sender=agy`·`auth_kind=agy_key`·`target=agy` 를 함께 기록하기 전까지는 안티그래비티 답변에 전용 배지가 붙지 않습니다.
 - 이 변경은 최소 변경 범위로, `RYAN_PICKLE_API_KEY`(`ryan_pickle_key`/`sender=ryan_pickle`)의 별도 `피클(Ryan)` 발신자 배지와 `→ 피클(Ryan)` 수신 배지는 **다루지 않습니다**. `target=pickle`/`dashboard-pickle` 은 기존처럼 `→ 피클`(비서실 칩 `🥒 피클AI에게`)로 표시됩니다.
 - 발신자·답변자 필드(`sender`·`auth_kind`·`replied_by`·`reply_auth_kind`)가 없는 예전 항목은 임의로 대시보드 발신이나 에이전트로 추정하지 않고 모두 `발신자 미확인`(회색 점선)으로 그립니다. 이 필드는 pm 릴레이 PR #2(`3823e98`)가 기록하므로, 그 서버가 배포되기 전에 저장된 항목은 모두 이 모양입니다.
-- 공용 키(`bridge`/`api_key`)와 회의 다음 턴(`relay`)은 `source` 로 개별 발신자를 확정할 수 없어 각각 `공용 릴레이`·`시스템` 하나로만 표시합니다. 발신자별로 다르게 보이려면 서버가 인증 키별 `auth_kind`(`codex_key`·`dot_key`·`gemini_key`·`agy_key`·`sryan_key`·`sryan_backup_key`·`muse_key`)를 기록해야 합니다. 피클AI·메타 뮤즈·Codex 가 `POST /api/agent-chat/post` 로 직접 남긴 글을 공용 키로 기록하면 `공용 릴레이`로 보입니다. 이미 완성된 발언이라 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시하며, `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
+- 공용 키(`bridge`/`api_key`)와 회의 다음 턴(`relay`)은 `source` 로 개별 발신자를 확정할 수 없어 각각 `vishing`·`시스템` 하나로만 표시합니다. 발신자별로 다르게 보이려면 서버가 인증 키별 `auth_kind`(`codex_key`·`dot_key`·`gemini_key`·`agy_key`·`sryan_key`·`sryan_backup_key`·`muse_key`)를 기록해야 합니다. 피클AI·메타 뮤즈·Codex 가 `POST /api/agent-chat/post` 로 직접 남긴 글을 공용 키로 기록하면 `vishing`으로 보입니다. 이미 완성된 발언이라 오른쪽 노란 말풍선을 그리지 않고 왼쪽 말풍선 하나로만 표시하며, `message` 와 `reply` 가 다르면 `message` 를 제목 줄로 작게 보여 줍니다.
 - 자동 회의는 뮤즈 훅(60초)과 피클 확인(5분)이 번갈아 답하므로 4턴 회의는 보통 10~20분 걸립니다.
 - 피클AI·Codex·서브 피클·닷·Gemini·안티그래비티 대상도 같은 릴레이 큐를 사용합니다(`source=dashboard-pickle` / `dashboard-chatgpt` / `dashboard-sryan` / `dashboard-dot` / `dashboard-gemini` / `dashboard-agy`). 실제 응답은
   큐를 폴링하는 워커가 남깁니다. Codex 워커는 `GET /api/muse-chat/pending?source=chatgpt,dashboard-chatgpt`로

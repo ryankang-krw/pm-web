@@ -20,7 +20,8 @@
  *    status=done 이지만 reply 가 없는 항목은 '종료 기록만 있음(답변 없음)'. 읽음은 read_at 유무로만 구분.
  *    ACK 는 별도 작은 배지. 응답 완료율은 답변 대상만 분모로 하고 조회 전체는 별도 표기.
  *    malformed feed 응답은 조회 오류로 표시하고 이전 성공 데이터를 보존합니다(정확한 [] 만 0건).
- *    공용 키(api_key/bridge) 발신은 '공용 릴레이'로 표시합니다. 민감 내용은 목록에서 짧은 발췌(48자,
+ *    공용 키(api_key/bridge) 발신은 표시 이름 'vishing'으로 표시합니다(2027-01-03 Ryan 지시로 표시 문자열만
+ *    변경 — 인증은 공용 키 그대로, 개별 발신자 단정 아님). 민감 내용은 목록에서 짧은 발췌(48자,
  *    URL은 '(링크)')로 최소 표시하고 원문은 보조 기록에서만 보여 줍니다.
  *    모든 텍스트 삽입은 textContent 로만 합니다(HTML 안전 이스케이프).
  */
@@ -855,7 +856,7 @@
     } else {
       parts.push("아직 불러오지 않음");
     }
-    parts.push("공용 키(api_key) 발신은 '공용 릴레이'로 표시 · 작업 진행률(%) 없음 · 읽기 전용");
+    parts.push("공용 키(api_key) 발신은 'vishing'으로 표시 · 작업 진행률(%) 없음 · 읽기 전용");
     els.scope.textContent = parts.join(" · ");
   }
 
@@ -1029,7 +1030,7 @@
     var ack = ackInfo(item);
     if (ack) meta.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
     if (needsAttention(item, now)) meta.appendChild(badge("board-badge--attention", "주의"));
-    if (isSharedKey(item)) meta.appendChild(badge("board-badge--shared", "공용 릴레이"));
+    if (isSharedKey(item)) meta.appendChild(badge("board-badge--shared", "vishing"));
     button.appendChild(meta);
 
     var foot = make("span", "task-card-foot");
@@ -1110,7 +1111,7 @@
     var ack = ackInfo(item);
     if (ack) badges.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
     if (needsAttention(item, now)) badges.appendChild(badge("board-badge--attention", "주의"));
-    if (isSharedKey(item)) badges.appendChild(badge("board-badge--shared", "공용 릴레이"));
+    if (isSharedKey(item)) badges.appendChild(badge("board-badge--shared", "vishing"));
     els.detailBody.appendChild(badges);
 
     if (workState && workState.source === "fallback") {
@@ -1158,7 +1159,7 @@
         make(
           "p",
           "board-detail-note",
-          "공용 키(api_key)로 인증된 항목입니다 — 개별 발신자를 단정하지 않고 '공용 릴레이'로 표시합니다."
+          "공용 키(api_key)로 인증된 항목입니다 — 표시 이름 vishing (2027-01-03 Ryan 지시로 표시만 변경, 인증은 공용 키 그대로이며 개별 발신자를 단정하지 않습니다)."
         )
       );
     }

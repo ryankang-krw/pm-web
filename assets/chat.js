@@ -21,13 +21,14 @@
  *   - 피클(Sryan)        : 왼쪽 청록(틸) + 실선 테두리 — sryan_key / (백업 키가 아닌) sender=sryan
  *   - 피클(Sryan·백업)   : 왼쪽 청록(틸) + 점선 테두리 — sryan_backup_key (피클 창구 대행)
  *   - 뮤즈(MUSE_API_KEY) : 왼쪽 뮤즈 연보라 + 왼쪽 굵은 선 — muse_key / sender=muse, 이름표 "✨ 뮤즈"
- *                          (서버가 인증한 뮤즈 키 전용. 공용 키는 여전히 "공용 릴레이"로만 표시)
+ *                          (서버가 인증한 뮤즈 키 전용. 공용 키는 여전히 "vishing"으로만 표시 — 표시 이름일 뿐 개별 발신자 인증 아님)
  *   - Gemini(AGENT_GEMINI_API_KEY) : 왼쪽 인디고 + 왼쪽 굵은 선 — gemini_key / sender=gemini, 이름표 "♊ Gemini"
- *                          (서버가 인증한 Gemini 키 전용. 공용 키는 여전히 "공용 릴레이"로만 표시)
+ *                          (서버가 인증한 Gemini 키 전용. 공용 키는 여전히 "vishing"으로만 표시 — 표시 이름일 뿐 개별 발신자 인증 아님)
  *   - 안티그래비티(AGENT_AGY_API_KEY) : 왼쪽 로즈 + 왼쪽 굵은 선 — agy_key / sender=agy, 이름표 "🛸 안티그래비티"
- *                          (서버가 인증한 AGY 키 전용. 공용 키는 여전히 "공용 릴레이"로만 표시)
- *   - 공용 릴레이        : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
- *                          (피클AI·메타 뮤즈로 단정하지 않습니다)
+ *                          (서버가 인증한 AGY 키 전용. 공용 키는 여전히 "vishing"으로만 표시 — 표시 이름일 뿐 개별 발신자 인증 아님)
+ *   - vishing            : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
+ *                          (공용 키(api_key)로 인증된 항목 — 표시 이름 vishing. 2027-01-03 Ryan 지시로
+ *                          표시 문자열만 변경했고 인증은 공용 키 그대로, 개별 발신자를 단정하지 않습니다)
  *   - 시스템             : 왼쪽 중립 웜그레이 + 테두리 — relay / sender=relay
  *                          (피클·뮤즈·Codex로 단정하지 않습니다)
  *   - 발신자 미확인      : 왼쪽 회색 점선 — sender/auth_kind 가 없는 레거시 항목
@@ -96,18 +97,19 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
     chatgpt: { key: "chatgpt", name: "Codex", avatar: "🤖" },
     dot: { key: "dot", name: "닷", avatar: "🔵" },
-    /* AGENT_GEMINI_API_KEY: 서버가 인증한 Gemini 전용 이름표(♊ Gemini). 공용 릴레이(bridge)와 구분합니다. */
+    /* AGENT_GEMINI_API_KEY: 서버가 인증한 Gemini 전용 이름표(♊ Gemini). 공용 키(bridge, 표시 이름 vishing)와 구분합니다. */
     gemini: { key: "gemini", name: "♊ Gemini", avatar: "♊" },
-    /* AGENT_AGY_API_KEY: 서버가 인증한 안티그래비티 전용 이름표(🛸 안티그래비티). 공용 릴레이(bridge)와 구분합니다. */
+    /* AGENT_AGY_API_KEY: 서버가 인증한 안티그래비티 전용 이름표(🛸 안티그래비티). 공용 키(bridge, 표시 이름 vishing)와 구분합니다. */
     agy: { key: "agy", name: "🛸 안티그래비티", avatar: "🛸" },
     /* SRYAN_API_KEY: 피클(Sryan) 평소 독립 키 — 피클AI(🥒 민트)와 다른 아이콘·색(청록 + 실선 테두리) */
     sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
     /* SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 평소 피클(Sryan)과 점선 테두리·🛡️ 로 즉시 구분 */
     sryan_backup: { key: "sryan_backup", name: "피클(Sryan·백업)", avatar: "🛡️" },
-    /* MUSE_API_KEY: 서버가 인증한 메타 뮤즈 전용 이름표(✨ 뮤즈). 공용 릴레이(bridge)와 구분합니다. */
+    /* MUSE_API_KEY: 서버가 인증한 메타 뮤즈 전용 이름표(✨ 뮤즈). 공용 키(bridge, 표시 이름 vishing)와 구분합니다. */
     muse_key: { key: "muse_key", name: "✨ 뮤즈", avatar: "✨" },
-    /* 공용 키(api_key / sender=bridge): 피클·뮤즈가 같은 키를 쓰므로 source 로 발신자를 단정하지 않습니다. */
-    bridge: { key: "bridge", name: "공용 릴레이", avatar: "🔗" },
+    /* 공용 키(api_key / sender=bridge): 피클·뮤즈가 같은 키를 쓰므로 source 로 발신자를 단정하지 않습니다.
+     * 표시 이름 vishing — 2027-01-03 Ryan 지시로 표시 문자열만 변경(인증은 공용 키 그대로, 개별 발신자 단정 아님). */
+    bridge: { key: "bridge", name: "vishing", avatar: "🔗" },
     /* 자동 회의 다음 턴(relay / sender=relay): 서버가 만든 중계문 */
     relay: { key: "relay", name: "시스템", avatar: "⚙️" },
     /* Google 로그인 세션(session / sender=dashboard): 오른쪽 노란 말풍선 + 이름표 */
@@ -160,11 +162,11 @@
    * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "gemini" | "agy" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
    *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 를 봐도 누가 썼는지
-   *     확정할 수 없어 그대로 "공용 릴레이" / "시스템" 으로 표시합니다.
+   *     확정할 수 없어 그대로 "vishing" / "시스템" 으로 표시합니다(표시 이름 vishing — 2027-01-03 Ryan 지시로 표시 문자열만 변경, 인증은 공용 키 그대로).
    *
    * 뮤즈 인증 키(MUSE_API_KEY)
    *   - muse_key 또는 서버 인증 sender/replied_by=muse → "muse_key" (이름표 "✨ 뮤즈")
-   *   - 공용 키(api_key/bridge)는 sender 가 muse 여도 절대 뮤즈로 단정하지 않고 "공용 릴레이"
+   *   - 공용 키(api_key/bridge)는 sender 가 muse 여도 절대 뮤즈로 단정하지 않고 "vishing"
    *
    * 피클(Sryan) 구분(pm 신규 키 계약)
    *   - 피클(Sryan)      : sryan_key, 또는 백업 키가 아닌 sender(replied_by)=sryan
@@ -284,7 +286,7 @@
     gemini: "Gemini",
     agy: "안티그래비티",
     dashboard: "대시보드 발신",
-    bridge: "공용 릴레이",
+    bridge: "vishing",
     relay: "시스템"
   };
 
@@ -374,8 +376,8 @@
     gemini: "♊ Gemini",
     agy_key: "🛸 안티그래비티",
     agy: "🛸 안티그래비티",
-    api_key: "공용 릴레이",
-    bridge: "공용 릴레이",
+    api_key: "vishing",
+    bridge: "vishing",
     session: "대시보드",
     dashboard: "대시보드",
     pickle: "피클AI",

@@ -891,7 +891,7 @@ p {
   border-color: transparent;
 }
 
-/* 공용 릴레이·시스템 이름표(회의 중계 줄) — 어느 한 에이전트 색을 쓰지 않는 중립색 */
+/* 공용 키(표시 이름 vishing)·시스템 이름표(회의 중계 줄) — 어느 한 에이전트 색을 쓰지 않는 중립색 */
 .msg-sender--bridge {
   color: var(--shared-strong);
   background: var(--shared-soft);
@@ -1208,7 +1208,7 @@ p {
 }
 
 /* 메타 뮤즈 인증 키(MUSE_API_KEY, auth_kind=muse_key / sender=muse): 뮤즈 연보라 + 왼쪽 굵은 선.
- * 공용 릴레이(api_key/bridge)와 달리 서버가 뮤즈 신원을 인증한 항목에만 붙는 전용 배지(✨ 뮤즈)입니다. */
+ * 공용 키(api_key/bridge, 표시 이름 vishing)와 달리 서버가 뮤즈 신원을 인증한 항목에만 붙는 전용 배지(✨ 뮤즈)입니다. */
 .bubble--theirs.bubble--muse_key {
   background: var(--muse-soft);
   color: var(--muse-ink);
@@ -1227,7 +1227,8 @@ p {
   color: var(--muse-strong);
 }
 
-/* 공용 릴레이(api_key / sender=bridge): 피클·뮤즈가 같은 공용 키를 써서 인증만으로 발신자를 확정할 수 없음.
+/* 공용 키(api_key / sender=bridge, 표시 이름 vishing — 2027-01-03 Ryan 지시로 표시 문자열만 변경):
+ * 피클·뮤즈가 같은 공용 키를 써서 인증만으로 발신자를 확정할 수 없음.
  * 피클AI 민트·메타 뮤즈 연보라를 쓰지 않는 중립 회색-남색 + 왼쪽 굵은 선 */
 .bubble--theirs.bubble--bridge {
   background: var(--shared-soft);
