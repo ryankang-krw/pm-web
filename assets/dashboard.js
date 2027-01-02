@@ -844,9 +844,9 @@
       message: String(raw.message || ""),
       source: raw.source || "dashboard",
       /* pm 릴레이 신규 키 계약: 서버가 인증 결과로 기록한 발신자·수신 통로·답변 주체
-       * (session→대시보드 발신, api_key/bridge→표시 이름 vishing (공용 키)(인증은 공용 키 그대로), relay→시스템,
+       * (session→대시보드 발신, api_key/bridge→표시 이름 '공용 키'(인증은 공용 키 그대로), relay→시스템,
        *  sryan_key/sryan→피클(Sryan), sryan_backup_key→피클(Sryan·백업),
-       *  muse_key/sender=muse→✨ 뮤즈, gemini_key/sender=gemini→♊ Gemini, agy_key/sender=agy→🛸 안티그래비티 — source 로 발신자를 추정하지 않습니다. 표시 규칙은 chat.js actorFor) */
+       *  muse_key/sender=muse→✨ 뮤즈, gemini_key/sender=gemini→♊ Gemini, agy_key/sender=agy→🛸 안티그래비티, vishing_key/sender=vishing→vishing — source 로 발신자를 추정하지 않습니다. 표시 규칙은 chat.js actorFor) */
       sender: raw.sender || null,
       authenticatedSource: raw.authenticated_source || raw.authenticatedSource || null,
       authKind: raw.auth_kind || raw.authKind || null,
@@ -917,6 +917,7 @@
     if (targetKey === "dot") return { text: "🔵 닷에게", tone: "dot" };
     if (targetKey === "gemini") return { text: "♊ Gemini에게", tone: "gemini" };
     if (targetKey === "agy") return { text: "🛸 안티그래비티에게", tone: "agy" };
+    if (targetKey === "vishing") return { text: "📞 vishing에게", tone: "vishing" };
     if (targetKey === "sryan") return { text: "🌿 피클(Sryan)에게", tone: "sryan" };
     if (targetKey === "muse") return { text: "✨ 메타 뮤즈에게", tone: "muse" };
     if (pair.source === TARGETS.pickle.source) return { text: "🥒 피클AI에게", tone: "pickle" };
@@ -926,6 +927,7 @@
     if (pair.source === "dot" || pair.source === "dashboard-dot") return { text: "🔵 닷에게", tone: "dot" };
     if (pair.source === "gemini" || pair.source === "dashboard-gemini") return { text: "♊ Gemini에게", tone: "gemini" };
     if (pair.source === "agy" || pair.source === "dashboard-agy") return { text: "🛸 안티그래비티에게", tone: "agy" };
+    if (pair.source === "vishing" || pair.source === "dashboard-vishing") return { text: "📞 vishing에게", tone: "vishing" };
     if (pair.source === "agent-room") return { text: "🤝 회의", tone: "room" };
     if (pair.source === "agent-chat") return { text: "💬 채팅방", tone: "room" };
     return { text: "✨ 메타 뮤즈에게", tone: "muse" };

@@ -11,8 +11,9 @@
  *                                    · muse(MUSE_API_KEY: 메타 뮤즈 인증 키 = ✨ 뮤즈)
  *                                    · gemini(AGENT_GEMINI_API_KEY: Gemini 인증 키 = ♊ Gemini)
  *                                    · agy(AGENT_AGY_API_KEY: 안티그래비티 인증 키 = 🛸 안티그래비티)
- *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key · muse_key · gemini_key · agy_key
- *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · gemini · agy · dashboard-sryan · dashboard-gemini · dashboard-agy · agent-chat · agent-room)
+ *                                    · vishing(VISHING_API_KEY: vishing 전용 인증 키 = vishing)
+ *   - auth_kind / reply_auth_kind  : session · api_key · codex_key · dot_key · relay · sryan_key · sryan_backup_key · muse_key · gemini_key · agy_key · vishing_key
+ *   - target                       : 받는 통로 (dashboard · pickle · muse · chatgpt · dot · sryan · gemini · agy · vishing · dashboard-sryan · dashboard-gemini · dashboard-agy · dashboard-vishing · agent-chat · agent-room)
  *
  * 발신자 표시
  *   - 대시보드 발신(세션) : 오른쪽 노란 말풍선 + "대시보드 발신" 이름표
@@ -21,19 +22,20 @@
  *   - 피클(Sryan)        : 왼쪽 청록(틸) + 실선 테두리 — sryan_key / (백업 키가 아닌) sender=sryan
  *   - 피클(Sryan·백업)   : 왼쪽 청록(틸) + 점선 테두리 — sryan_backup_key (피클 창구 대행)
  *   - 뮤즈(MUSE_API_KEY) : 왼쪽 뮤즈 연보라 + 왼쪽 굵은 선 — muse_key / sender=muse, 이름표 "✨ 뮤즈"
- *                          (서버가 인증한 뮤즈 키 전용. 공용 키는 여전히 "vishing (공용 키)"으로만 표시 — 표시 이름일 뿐 개별 발신자 인증 아님)
+ *                          (서버가 인증한 뮤즈 키 전용. 공용 키는 여전히 "공용 키"로만 표시 — 개별 발신자 인증 아님)
  *   - Gemini(AGENT_GEMINI_API_KEY) : 왼쪽 인디고 + 왼쪽 굵은 선 — gemini_key / sender=gemini, 이름표 "♊ Gemini"
- *                          (서버가 인증한 Gemini 키 전용. 공용 키는 여전히 "vishing (공용 키)"으로만 표시 — 표시 이름일 뿐 개별 발신자 인증 아님)
+ *                          (서버가 인증한 Gemini 키 전용. 공용 키는 여전히 "공용 키"로만 표시 — 개별 발신자 인증 아님)
  *   - 안티그래비티(AGENT_AGY_API_KEY) : 왼쪽 로즈 + 왼쪽 굵은 선 — agy_key / sender=agy, 이름표 "🛸 안티그래비티"
- *                          (서버가 인증한 AGY 키 전용. 공용 키는 여전히 "vishing (공용 키)"으로만 표시 — 표시 이름일 뿐 개별 발신자 인증 아님)
- *   - vishing (공용 키)  : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
- *                          (공용 키(api_key)로 인증된 항목 — 표시 이름 vishing (공용 키). 2027-01-03 Ryan 지시로
- *                          표시 문자열만 변경했고 인증은 공용 키 그대로, 개별 발신자를 단정하지 않습니다)
+ *                          (서버가 인증한 AGY 키 전용. 공용 키는 여전히 "공용 키"로만 표시 — 개별 발신자 인증 아님)
+ *   - vishing(VISHING_API_KEY) : 왼쪽 앰버(주황) + 왼쪽 굵은 선 — vishing_key / sender=vishing, 이름표 "vishing"
+ *                          (서버가 인증한 vishing 전용 키에만 붙는 배지. 공용 키(api_key/bridge)·과거 기록은 vishing으로 추정하지 않습니다)
+ *   - 공용 키            : 왼쪽 중립 회색-남색 + 왼쪽 굵은 선 — api_key / sender=bridge
+ *                          (공용 키(api_key)로 인증된 항목 — 2027-01-03 vishing 전용 키 도입으로 개별 발신자를 단정하지 않는 '공용 키' 표시로 되돌림)
  *   - 시스템             : 왼쪽 중립 웜그레이 + 테두리 — relay / sender=relay
  *                          (피클·뮤즈·Codex로 단정하지 않습니다)
  *   - 발신자 미확인      : 왼쪽 회색 점선 — sender/auth_kind 가 없는 레거시 항목
  *
- * 수신 대상(target)은 발신자와 섞지 않고 별도 배지(→ 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini · → 안티그래비티)로 붙입니다.
+ * 수신 대상(target)은 발신자와 섞지 않고 별도 배지(→ 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini · → 안티그래비티 · → vishing)로 붙입니다.
  *
  * 원본 요청 말풍선의 수신 배지는 서버가 기록한 target 을 그대로 쓰고,
  * 답변 말풍선의 수신 배지는 원본 요청의 실제 인증된 발신자(sender/auth_kind)로만 정합니다
@@ -97,19 +99,21 @@
     pickle: { key: "pickle", name: "피클AI", avatar: "🥒" },
     chatgpt: { key: "chatgpt", name: "Codex", avatar: "🤖" },
     dot: { key: "dot", name: "닷", avatar: "🔵" },
-    /* AGENT_GEMINI_API_KEY: 서버가 인증한 Gemini 전용 이름표(♊ Gemini). 공용 키(bridge, 표시 이름 'vishing (공용 키)')와 구분합니다. */
+    /* AGENT_GEMINI_API_KEY: 서버가 인증한 Gemini 전용 이름표(♊ Gemini). 공용 키(bridge, 표시 이름 '공용 키')와 구분합니다. */
     gemini: { key: "gemini", name: "♊ Gemini", avatar: "♊" },
-    /* AGENT_AGY_API_KEY: 서버가 인증한 안티그래비티 전용 이름표(🛸 안티그래비티). 공용 키(bridge, 표시 이름 'vishing (공용 키)')와 구분합니다. */
+    /* AGENT_AGY_API_KEY: 서버가 인증한 안티그래비티 전용 이름표(🛸 안티그래비티). 공용 키(bridge, 표시 이름 '공용 키')와 구분합니다. */
     agy: { key: "agy", name: "🛸 안티그래비티", avatar: "🛸" },
+    /* VISHING_API_KEY: 서버가 인증한 vishing 전용 이름표(vishing). 공용 키(bridge, 표시 이름 '공용 키')와 구분합니다. */
+    vishing: { key: "vishing", name: "vishing", avatar: "📞" },
     /* SRYAN_API_KEY: 피클(Sryan) 평소 독립 키 — 피클AI(🥒 민트)와 다른 아이콘·색(청록 + 실선 테두리) */
     sryan: { key: "sryan", name: "피클(Sryan)", avatar: "🌿" },
     /* SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행): 평소 피클(Sryan)과 점선 테두리·🛡️ 로 즉시 구분 */
     sryan_backup: { key: "sryan_backup", name: "피클(Sryan·백업)", avatar: "🛡️" },
-    /* MUSE_API_KEY: 서버가 인증한 메타 뮤즈 전용 이름표(✨ 뮤즈). 공용 키(bridge, 표시 이름 'vishing (공용 키)')와 구분합니다. */
+    /* MUSE_API_KEY: 서버가 인증한 메타 뮤즈 전용 이름표(✨ 뮤즈). 공용 키(bridge, 표시 이름 '공용 키')와 구분합니다. */
     muse_key: { key: "muse_key", name: "✨ 뮤즈", avatar: "✨" },
     /* 공용 키(api_key / sender=bridge): 피클·뮤즈가 같은 키를 쓰므로 source 로 발신자를 단정하지 않습니다.
-     * 표시 이름 'vishing (공용 키)' — 2027-01-03 Ryan 지시로 공용 키 provenance 가 드러나도록 변경(인증은 공용 키 그대로, 개별 발신자 단정 아님). */
-    bridge: { key: "bridge", name: "vishing (공용 키)", avatar: "🔗" },
+     * 2027-01-03 vishing 전용 키(VISHING_API_KEY) 도입으로 표시 이름을 '공용 키'로 되돌림(인증은 공용 키 그대로, 개별 발신자 단정 아님). */
+    bridge: { key: "bridge", name: "공용 키", avatar: "🔗" },
     /* 자동 회의 다음 턴(relay / sender=relay): 서버가 만든 중계문 */
     relay: { key: "relay", name: "시스템", avatar: "⚙️" },
     /* Google 로그인 세션(session / sender=dashboard): 오른쪽 노란 말풍선 + 이름표 */
@@ -138,11 +142,19 @@
     return !!chat.AGY_SOURCES[norm(source)];
   };
 
+  /* vishing 은 서버 정규화 통로(target)가 vishing 이고, 대시보드 질문 통로(source)는 dashboard-vishing 입니다. */
+  chat.VISHING_SOURCES = { vishing: true, "dashboard-vishing": true };
+
+  chat.isVishingSource = function (source) {
+    return !!chat.VISHING_SOURCES[norm(source)];
+  };
+
   /* 이 항목에 답하기를 기대하는 상대(수신 측)를 통로(source)로 추정합니다. 발신자 판정에는 쓰지 않습니다. */
   chat.responderForSource = function (source) {
     if (chat.isChatgptSource(source)) return chat.PARTNERS.chatgpt;
     if (chat.isGeminiSource(source)) return chat.PARTNERS.gemini;
     if (chat.isAgySource(source)) return chat.PARTNERS.agy;
+    if (chat.isVishingSource(source)) return chat.PARTNERS.vishing;
     var key = norm(source);
     if (key === "pickle") return chat.PARTNERS.pickle;
     if (key === "sryan" || key === "dashboard-sryan") return chat.PARTNERS.sryan;
@@ -159,14 +171,16 @@
   /*
    * 발신자 필드(sender 또는 replied_by)와 자격 종류(auth_kind 또는 reply_auth_kind)를
    * 실제 말한 주체로 해석합니다.
-   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "gemini" | "agy" | "bridge" | "relay" | "unknown" | null
+   * 반환값: "dashboard" | "chatgpt" | "dot" | "sryan" | "sryan_backup" | "muse_key" | "gemini" | "agy" | "vishing" | "bridge" | "relay" | "unknown" | null
    *   - null 은 "발신자 정보가 아예 없음(레거시)"이라는 뜻입니다.
    *   - "bridge"(공용 키) 와 "relay"(서버가 만든 회의 다음 턴)는 source 를 봐도 누가 썼는지
-   *     확정할 수 없어 그대로 "vishing (공용 키)" / "시스템" 으로 표시합니다(표시 이름 'vishing (공용 키)' — 인증은 공용 키 그대로).
+   *     확정할 수 없어 그대로 "공용 키" / "시스템" 으로 표시합니다(인증은 공용 키 그대로, 개별 발신자 단정 아님).
+   *   - "vishing"(VISHING_API_KEY)은 vishing_key 와 sender/replied_by=vishing 이 둘 다 일치할 때만.
+   *     과거 api_key/bridge 기록은 절대 vishing 으로 추정하지 않습니다(소급 identity 변경 금지, 본문 추정 금지).
    *
    * 뮤즈 인증 키(MUSE_API_KEY)
    *   - muse_key 또는 서버 인증 sender/replied_by=muse → "muse_key" (이름표 "✨ 뮤즈")
-   *   - 공용 키(api_key/bridge)는 sender 가 muse 여도 절대 뮤즈로 단정하지 않고 "vishing (공용 키)"
+   *   - 공용 키(api_key/bridge)는 sender 가 muse 여도 절대 뮤즈로 단정하지 않고 "공용 키"
    *
    * 피클(Sryan) 구분(pm 신규 키 계약)
    *   - 피클(Sryan)      : sryan_key, 또는 백업 키가 아닌 sender(replied_by)=sryan
@@ -201,6 +215,19 @@
       if (k === "relay" || r === "relay") return "relay";
       return "unknown";
     }
+    /* vishing 전용 키(VISHING_API_KEY)도 엄격 판정:
+     * auth_kind === "vishing_key" 와 sender/replied_by === "vishing" 이 둘 다 일치할 때만 "vishing".
+     *   - 무자격(('vishing','')·('vishing','bogus_key'))·sender 없는 vishing_key → unknown
+     *     (단, ('vishing','api_key')·('bridge','vishing_key') 같은 공용 키 자격은 공용 분류 "bridge" 유지 — 공용 키는 개별 발신자 아님)
+     *   - 역할과 자격이 서로 다른 주체를 가리키는 충돌(('dot','vishing_key')·('vishing','dot_key')·('muse','vishing_key') 등) → unknown
+     *   - 과거 api_key/bridge 기록은 여기서 vishing 으로 추정하지 않습니다(소급 identity 변경 금지). */
+    if (k === "vishing_key" || r === "vishing") {
+      if (k === "vishing_key" && r === "vishing") return "vishing";
+      if (k === "api_key" || r === "bridge") return "bridge";
+      if (k === "session" || r === "dashboard") return "dashboard";
+      if (k === "relay" || r === "relay") return "relay";
+      return "unknown";
+    }
     if (k === "codex_key" || r === "chatgpt" || r === "codex") return "chatgpt";
     if (k === "dot_key" || r === "dot") return "dot";
     /* 피클(Sryan·백업): SRYAN_BACKUP_API_KEY 예비 백업 키(피클 창구 대행). sender=sryan 과 auth_kind 로 갈립니다. */
@@ -221,7 +248,7 @@
     return chat.actorFor(role, kind);
   };
 
-  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | muse_key | gemini | agy | bridge | relay | unknown */
+  /* 본문(message)을 누가 썼는지: dashboard | chatgpt | dot | sryan | sryan_backup | muse_key | gemini | agy | vishing | bridge | relay | unknown */
   chat.senderIdFor = function (pair) {
     if (!pair) return "unknown";
     return chat.resolveActor(pair.sender, pair.authKind) || "unknown";
@@ -258,18 +285,21 @@
     /* 안티그래비티 정규화 통로 agy 와 대시보드 발신 통로 dashboard-agy */
     agy: "agy",
     "dashboard-agy": "agy",
+    /* vishing 정규화 통로 vishing 과 대시보드 발신 통로 dashboard-vishing */
+    vishing: "vishing",
+    "dashboard-vishing": "vishing",
     /* Sryan 평소 독립 통로 sryan 과 대시보드 발신 통로 dashboard-sryan */
     sryan: "sryan",
     "dashboard-sryan": "sryan"
   };
 
-  chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷", sryan: "피클(Sryan)", gemini: "Gemini", agy: "안티그래비티" };
+  chat.TARGET_NAMES = { pickle: "피클", muse: "뮤즈", chatgpt: "Codex", dot: "닷", sryan: "피클(Sryan)", gemini: "Gemini", agy: "안티그래비티", vishing: "vishing" };
 
   chat.targetKey = function (target) {
     return chat.TARGET_KEYS[norm(target)] || null;
   };
 
-  /* 화면에 붙이는 간결한 수신 대상 표시: "→ 피클" · "→ 뮤즈" · "→ Codex" · "→ 닷" · "→ 피클(Sryan)" · "→ Gemini" · "→ 안티그래비티" */
+  /* 화면에 붙이는 간결한 수신 대상 표시: "→ 피클" · "→ 뮤즈" · "→ Codex" · "→ 닷" · "→ 피클(Sryan)" · "→ Gemini" · "→ 안티그래비티" · "→ vishing" */
   chat.targetLabel = function (target) {
     var key = chat.targetKey(target);
     return key ? "→ " + chat.TARGET_NAMES[key] : null;
@@ -285,8 +315,9 @@
     muse_key: "뮤즈",
     gemini: "Gemini",
     agy: "안티그래비티",
+    vishing: "vishing",
     dashboard: "대시보드 발신",
-    bridge: "vishing (공용 키)",
+    bridge: "공용 키",
     relay: "시스템"
   };
 
@@ -328,7 +359,7 @@
   /* 에이전트가 자기 통로로 남기는 source (dashboard-* 는 내가 보낸 질문 통로입니다) */
   chat.isAgentChannel = function (source) {
     var key = norm(source);
-    return key === "pickle" || key === "sryan" || key === "chatgpt" || key === "chat-gpt" || key === "dot" || key === "gemini" || key === "agy";
+    return key === "pickle" || key === "sryan" || key === "chatgpt" || key === "chat-gpt" || key === "dot" || key === "gemini" || key === "agy" || key === "vishing";
   };
 
   /*
@@ -376,8 +407,10 @@
     gemini: "♊ Gemini",
     agy_key: "🛸 안티그래비티",
     agy: "🛸 안티그래비티",
-    api_key: "vishing (공용 키)",
-    bridge: "vishing (공용 키)",
+    vishing_key: "vishing",
+    vishing: "vishing",
+    api_key: "공용 키",
+    bridge: "공용 키",
     session: "대시보드",
     dashboard: "대시보드",
     pickle: "피클AI",
@@ -388,11 +421,16 @@
    * Gemini(gemini_key)는 read_auth_kind === "gemini_key" 와 read_by === "gemini" 가 둘 다 일치할 때만
    * "♊ Gemini" 이고, 한쪽만 있거나 다른 주체와 충돌하면 "확인 불가"로 단정하지 않습니다.
    * 안티그래비티(agy_key)도 read_auth_kind === "agy_key" 와 read_by === "agy" 가 둘 다 일치할 때만
-   * "🛸 안티그래비티" 이고, 한쪽만 있거나 충돌하면 "확인 불가" 입니다. */
+   * "🛸 안티그래비티" 이고, 한쪽만 있거나 충돌하면 "확인 불가" 입니다.
+   * vishing(vishing_key)도 read_auth_kind === "vishing_key" 와 read_by === "vishing" 이 둘 다 일치할 때만
+   * "vishing" 이고, 한쪽만 있거나 충돌하면 "확인 불가" 입니다. 공용 키(api_key/bridge)·과거 기록은 vishing 으로 추정하지 않습니다. */
   chat.readByLabel = function (pair) {
     if (!pair) return "";
     var kind = norm(pair.readAuthKind);
     var sender = norm(pair.readBy);
+    if (kind === "vishing_key" || sender === "vishing") {
+      return kind === "vishing_key" && sender === "vishing" ? "vishing" : "확인 불가";
+    }
     if (kind === "gemini_key" || sender === "gemini") {
       return kind === "gemini_key" && sender === "gemini" ? "♊ Gemini" : "확인 불가";
     }

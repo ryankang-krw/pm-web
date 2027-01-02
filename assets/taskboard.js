@@ -20,8 +20,9 @@
  *    status=done 이지만 reply 가 없는 항목은 '종료 기록만 있음(답변 없음)'. 읽음은 read_at 유무로만 구분.
  *    ACK 는 별도 작은 배지. 응답 완료율은 답변 대상만 분모로 하고 조회 전체는 별도 표기.
  *    malformed feed 응답은 조회 오류로 표시하고 이전 성공 데이터를 보존합니다(정확한 [] 만 0건).
- *    공용 키(api_key/bridge) 발신은 표시 이름 'vishing (공용 키)'로 표시합니다(2027-01-03 Ryan 지시로 표시 문자열만
- *    변경 — 인증은 공용 키 그대로, 개별 발신자 단정 아님). 민감 내용은 목록에서 짧은 발췌(48자,
+ *    공용 키(api_key/bridge) 발신은 표시 이름 '공용 키'로 표시합니다(2027-01-03 vishing 전용 키 도입으로
+ *    공용 키는 개별 발신자를 단정하지 않는 '공용 키' 표시로 되돌림). vishing 전용 표시(📞 vishing)는
+ *    vishing_key 인증과 sender/발신자 vishing 이 일치하는 항목에만 붙습니다. 민감 내용은 목록에서 짧은 발췌(48자,
  *    URL은 '(링크)')로 최소 표시하고 원문은 보조 기록에서만 보여 줍니다.
  *    모든 텍스트 삽입은 textContent 로만 합니다(HTML 안전 이스케이프).
  */
@@ -52,7 +53,10 @@
     /* 안티그래비티(AGY) 그룹도 작업 현황판의 표시·필터 전용(읽기 전용, 발송 없음).
      * 대시보드 발송 gate(dashboard.js AGY_TARGET_READY)와 무관하게 서버 feed 에 target=agy 항목이
      * 있으면 그룹/필터로 표시할 수 있도록 항상 포함합니다. */
-    { key: "agy", icon: "🛸", label: "안티그래비티" }
+    { key: "agy", icon: "🛸", label: "안티그래비티" },
+    /* vishing 그룹도 표시·필터 전용(읽기 전용, 발송 없음). 서버 feed 에 target=vishing/dashboard-vishing
+     * 항목이 있으면 그룹/필터로 표시합니다(과거 api_key/bridge 기록은 vishing 으로 추정하지 않음). */
+    { key: "vishing", icon: "📞", label: "vishing" }
   ];
 
   var EXTRA_TARGET_LABELS = {
@@ -856,7 +860,7 @@
     } else {
       parts.push("아직 불러오지 않음");
     }
-    parts.push("공용 키(api_key) 발신은 'vishing (공용 키)'로 표시 · 작업 진행률(%) 없음 · 읽기 전용");
+    parts.push("공용 키(api_key) 발신은 '공용 키'로 표시 · vishing_key 인증 발신만 'vishing'으로 표시 · 작업 진행률(%) 없음 · 읽기 전용");
     els.scope.textContent = parts.join(" · ");
   }
 
@@ -1030,7 +1034,7 @@
     var ack = ackInfo(item);
     if (ack) meta.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
     if (needsAttention(item, now)) meta.appendChild(badge("board-badge--attention", "주의"));
-    if (isSharedKey(item)) meta.appendChild(badge("board-badge--shared", "vishing (공용 키)"));
+    if (isSharedKey(item)) meta.appendChild(badge("board-badge--shared", "공용 키"));
     button.appendChild(meta);
 
     var foot = make("span", "task-card-foot");
@@ -1111,7 +1115,7 @@
     var ack = ackInfo(item);
     if (ack) badges.appendChild(badge("board-badge--ack-" + ack.key, ack.text));
     if (needsAttention(item, now)) badges.appendChild(badge("board-badge--attention", "주의"));
-    if (isSharedKey(item)) badges.appendChild(badge("board-badge--shared", "vishing (공용 키)"));
+    if (isSharedKey(item)) badges.appendChild(badge("board-badge--shared", "공용 키"));
     els.detailBody.appendChild(badges);
 
     if (workState && workState.source === "fallback") {
@@ -1159,7 +1163,7 @@
         make(
           "p",
           "board-detail-note",
-          "공용 키(api_key)로 인증된 항목입니다 — 개별 발신자를 단정하지 않고 표시 이름 'vishing (공용 키)'로 표시합니다(공용 키로 인증됐다는 사실만 드러내며, 공용 키 provenance 는 2027-01-03 닷 QA FIX 반영)."
+          "공용 키(api_key)로 인증된 항목입니다 — 개별 발신자를 단정하지 않고 표시 이름 '공용 키'로 표시합니다(공용 키로 인증됐다는 사실만 드러내며, 2027-01-03 vishing 전용 키 도입으로 공용 키 표시로 되돌림)."
         )
       );
     }

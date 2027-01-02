@@ -1375,7 +1375,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 공용 키(source=pickle·muse)는 vishing (공용 키)로만 표시하고 피클AI·메타 뮤즈로 단정하지 않는다", async function () {
+  await test("에이전트 채팅방: 공용 키(source=pickle·muse)는 공용 키로만 표시하고 피클AI·메타 뮤즈로 단정하지 않는다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -1435,18 +1435,18 @@ async function test(name, fn) {
       assert.strictEqual(list.querySelectorAll(".bubble--mine").length, 0, "피클·뮤즈 글에 노란 내 말풍선을 그리면 안 됩니다");
       assert.strictEqual(list.querySelectorAll(".msg--mine").length, 0);
 
-      /* 공용 키(api_key·bridge)는 누가 보냈는지 인증만으로 확정할 수 없어 source 가 pickle·muse 여도 vishing (공용 키)로만 표시합니다. */
+      /* 공용 키(api_key·bridge)는 누가 보냈는지 인증만으로 확정할 수 없어 source 가 pickle·muse 여도 공용 키로만 표시합니다. */
       const sharedRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
-      assert.strictEqual(sharedRows.length, 3, "vishing (공용 키) 말풍선은 3개(source=pickle 2 + source=muse 1)");
-      assert.strictEqual(sharedRows[0].querySelector(".msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(sharedRows.length, 3, "공용 키 말풍선은 3개(source=pickle 2 + source=muse 1)");
+      assert.strictEqual(sharedRows[0].querySelector(".msg-name").textContent, "공용 키");
       assert.strictEqual(sharedRows[0].querySelector(".msg-avatar").textContent, "🔗");
       assert.strictEqual(sharedRows[0].querySelector(".bubble").className, "bubble bubble--theirs bubble--bridge");
-      assert.ok(sharedRows[0].querySelector(".msg-note"), "제목이 있는 vishing (공용 키) 글은 제목 줄을 보여 줍니다");
+      assert.ok(sharedRows[0].querySelector(".msg-note"), "제목이 있는 공용 키 글은 제목 줄을 보여 줍니다");
       assert.strictEqual(sharedRows[0].querySelector(".msg-note").textContent, "야간 점검 결과");
 
       /* source=pickle/muse 만으로 피클AI(민트)·메타 뮤즈(연보라) 발신자로 단정하지 않습니다. */
       Array.prototype.forEach.call(sharedRows, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.ok(row.querySelector(".bubble").classList.contains("bubble--bridge"));
         assert.ok(!row.querySelector(".bubble").classList.contains("bubble--pickle"));
         assert.ok(!row.querySelector(".bubble").classList.contains("bubble--muse"));
@@ -1589,7 +1589,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 4턴 회의를 발신자 표기(대시보드 발신·vishing (공용 키)·시스템)·회의 배지·상태줄로 그린다", async function () {
+  await test("에이전트 채팅방: 4턴 회의를 발신자 표기(대시보드 발신·공용 키·시스템)·회의 배지·상태줄로 그린다", async function () {
     const env = await createEnv();
     try {
       const meetingId = "mtg_test_4";
@@ -1649,13 +1649,13 @@ async function test(name, fn) {
       });
       assert.strictEqual(list.querySelectorAll(".bubble--mine").length, 1, "중계문에 노란 말풍선을 그리면 안 됩니다");
 
-      /* 답변은 replied_by=bridge/api_key → 모두 vishing (공용 키) (source=pickle/agent-room 으로 피클/뮤즈를 단정하지 않음) */
+      /* 답변은 replied_by=bridge/api_key → 모두 공용 키 (source=pickle/agent-room 으로 피클/뮤즈를 단정하지 않음) */
       const shared = list.querySelectorAll(".msg--theirs.msg--bridge");
-      assert.strictEqual(shared.length, 4, "답변 4건 모두 vishing (공용 키)");
+      assert.strictEqual(shared.length, 4, "답변 4건 모두 공용 키");
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--pickle").length, 0, "source=pickle 이어도 피클AI 로 단정하지 않음");
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--muse").length, 0, "source=agent-room 이어도 메타 뮤즈로 단정하지 않음");
       Array.prototype.forEach.call(shared, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.ok(row.querySelector(".bubble").classList.contains("bubble--bridge"));
       });
 
@@ -1678,7 +1678,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 회의·답장도 발신자 표기(대시보드 발신·vishing (공용 키)·시스템)대로 그리고 질문은 노란색", async function () {
+  await test("대시보드: 회의·답장도 발신자 표기(대시보드 발신·공용 키·시스템)대로 그리고 질문은 노란색", async function () {
     const env = await createEnv();
     try {
       env.server.replies = [
@@ -1726,13 +1726,13 @@ async function test(name, fn) {
       assert.strictEqual(feed.querySelector(".msg--mine .msg-sender").textContent, "대시보드 발신");
       assert.strictEqual(feed.querySelectorAll(".relay-badge").length, 1);
       assert.strictEqual(feed.querySelector(".relay-row .msg-sender").textContent, "시스템");
-      /* replied_by=bridge/api_key 답장 2건은 source 와 무관하게 vishing (공용 키) */
+      /* replied_by=bridge/api_key 답장 2건은 source 와 무관하게 공용 키 */
       const shared = feed.querySelectorAll(".msg--theirs.msg--bridge");
-      assert.strictEqual(shared.length, 2, "공용 키 답장 2건은 vishing (공용 키)");
+      assert.strictEqual(shared.length, 2, "공용 키 답장 2건은 공용 키");
       assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--pickle").length, 0, "source=pickle 을 피클AI 로 단정하지 않습니다");
       assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--muse").length, 0, "source=dashboard 를 메타 뮤즈로 단정하지 않습니다");
       Array.prototype.forEach.call(shared, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.ok(row.querySelector(".bubble").classList.contains("bubble--bridge"));
       });
     } finally {
@@ -1853,10 +1853,10 @@ async function test(name, fn) {
         assert.ok(!row.querySelector(".bubble").classList.contains("bubble--mine"));
       });
 
-      /* Codex 글이 뮤즈·피클 말풍선으로 섞이면 안 됩니다. 공용 키(source=muse) 글은 vishing (공용 키)입니다. */
+      /* Codex 글이 뮤즈·피클 말풍선으로 섞이면 안 됩니다. 공용 키(source=muse) 글은 공용 키입니다. */
       const sharedRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
-      assert.strictEqual(sharedRows.length, 1, "공용 키(source=muse) 글 1건은 vishing (공용 키)");
-      assert.strictEqual(sharedRows[0].querySelector(".msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(sharedRows.length, 1, "공용 키(source=muse) 글 1건은 공용 키");
+      assert.strictEqual(sharedRows[0].querySelector(".msg-name").textContent, "공용 키");
       assert.ok(sharedRows[0].querySelector(".bubble").classList.contains("bubble--bridge"));
       const museRows = list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)");
       assert.strictEqual(museRows.length, 0, "source=muse 를 메타 뮤즈 발신자로 단정하지 않습니다");
@@ -3130,7 +3130,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.senderIdFor({ sender: "dashboard", authKind: "session", source: "agent-chat" }), "dashboard");
       assert.strictEqual(chat.senderIdFor({ sender: "chatgpt", authKind: "codex_key", source: "agent-chat" }), "chatgpt");
       assert.strictEqual(chat.senderIdFor({ sender: "dot", authKind: "dot_key", source: "muse" }), "dot");
-      /* 공용 키는 source 와 무관하게 vishing (공용 키) — 피클AI·메타 뮤즈로 단정하지 않습니다. */
+      /* 공용 키는 source 와 무관하게 공용 키 — 피클AI·메타 뮤즈로 단정하지 않습니다. */
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "pickle" }), "bridge");
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "dashboard-pickle" }), "bridge");
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "muse" }), "bridge");
@@ -3156,7 +3156,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.targetLabel("agent-chat"), null, "에이전트 채팅방 공통 통로는 대상 배지를 붙이지 않습니다");
       assert.strictEqual(chat.targetLabel("agent-room"), null, "자동 회의 공통 통로에도 대상 배지를 붙이지 않습니다");
       assert.strictEqual(chat.PARTNERS.dot.name, "닷");
-      assert.strictEqual(chat.PARTNERS.bridge.name, "vishing (공용 키)");
+      assert.strictEqual(chat.PARTNERS.bridge.name, "공용 키");
       assert.strictEqual(chat.PARTNERS.relay.name, "시스템");
       assert.strictEqual(chat.PARTNERS.dashboard.name, "대시보드 발신");
       assert.strictEqual(chat.PARTNERS.unknown.name, "발신자 미확인");
@@ -3192,7 +3192,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.isAgentPost({ source: "gemini", reply: "제미나이 보고" }), true);
       assert.strictEqual(chat.isAgentPost({ source: "dashboard-gemini", reply: "질문의 답장" }), false, "대시보드 질문 통로는 에이전트 글과 구분");
       assert.strictEqual(chat.replyTargetLabel({ sender: "gemini", authKind: "gemini_key", target: "dot" }), "→ Gemini");
-      assert.strictEqual(chat.replyTargetLabel({ sender: "gemini", authKind: "api_key", target: "dot" }), "→ vishing (공용 키)", "공용 키는 Gemini 로 추정하지 않음");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "gemini", authKind: "api_key", target: "dot" }), "→ 공용 키", "공용 키는 Gemini 로 추정하지 않음");
       assert.strictEqual(chat.readByLabel({ readAuthKind: "gemini_key", readBy: "gemini" }), "♊ Gemini");
     } finally {
       env.win.close();
@@ -3261,7 +3261,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.readByLabel({ readAuthKind: "dot_key", readBy: "dot" }), "닷");
       assert.strictEqual(chat.readByLabel({ readAuthKind: "muse_key", readBy: "muse" }), "✨ 뮤즈");
       assert.strictEqual(chat.readByLabel({ readAuthKind: "sryan_key", readBy: "sryan" }), "피클(Sryan)");
-      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "vishing (공용 키)");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "공용 키");
       /* 읽음 배지 문구까지 엄격 규칙 반영 */
       const now = new Date("2027-01-01T03:55:00.000Z");
       assert.ok(
@@ -3277,7 +3277,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 발신자 7종(대시보드 발신·Codex·닷·피클(Sryan·백업)·vishing (공용 키)·시스템·발신자 미확인)을 말풍선·이름·색으로 구분한다", async function () {
+  await test("에이전트 채팅방: 발신자 7종(대시보드 발신·Codex·닷·피클(Sryan·백업)·공용 키·시스템·발신자 미확인)을 말풍선·이름·색으로 구분한다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -3450,11 +3450,11 @@ async function test(name, fn) {
       });
       assert.strictEqual(dot[1].querySelector(".msg-target").textContent, "→ 뮤즈");
 
-      /* 4) 공용 키(bridge·api_key) → source=pickle / source=muse 여도 vishing (공용 키)로만 표시 */
+      /* 4) 공용 키(bridge·api_key) → source=pickle / source=muse 여도 공용 키로만 표시 */
       const shared = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
-      assert.strictEqual(shared.length, 2, "vishing (공용 키) 말풍선 2건(source=pickle, source=muse)");
+      assert.strictEqual(shared.length, 2, "공용 키 말풍선 2건(source=pickle, source=muse)");
       shared.forEach(function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
         assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
       });
@@ -3485,7 +3485,7 @@ async function test(name, fn) {
       assert.strictEqual(unknown[0].querySelector(".msg-note").textContent, "예전 질문");
       assert.ok(unknown[0].textContent.indexOf("예전 답변입니다.") !== -1);
 
-      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 1, "레거시·에이전트·vishing (공용 키)·시스템 글을 노란 말풍선으로 그리면 안 됩니다");
+      assert.strictEqual(list.querySelectorAll(".msg--mine").length, 1, "레거시·에이전트·공용 키·시스템 글을 노란 말풍선으로 그리면 안 됩니다");
     } finally {
       env.win.close();
     }
@@ -3517,7 +3517,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.isAgentPost({ source: "agy", reply: "안티그래비티 보고" }), true);
       assert.strictEqual(chat.isAgentPost({ source: "dashboard-agy", reply: "질문의 답장" }), false, "대시보드 질문 통로는 에이전트 글과 구분");
       assert.strictEqual(chat.replyTargetLabel({ sender: "agy", authKind: "agy_key", target: "dot" }), "→ 안티그래비티");
-      assert.strictEqual(chat.replyTargetLabel({ sender: "agy", authKind: "api_key", target: "dot" }), "→ vishing (공용 키)", "공용 키는 안티그래비티로 추정하지 않음");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "agy", authKind: "api_key", target: "dot" }), "→ 공용 키", "공용 키는 안티그래비티로 추정하지 않음");
       assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "agy" }), "🛸 안티그래비티");
     } finally {
       env.win.close();
@@ -3577,7 +3577,7 @@ async function test(name, fn) {
       /* 기존 정상 읽음 배지 유지 */
       assert.strictEqual(chat.readByLabel({ readAuthKind: "gemini_key", readBy: "gemini" }), "♊ Gemini");
       assert.strictEqual(chat.readByLabel({ readAuthKind: "dot_key", readBy: "dot" }), "닷");
-      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "vishing (공용 키)");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "공용 키");
       /* 읽음 배지 문구까지 엄격 규칙 반영 */
       const now = new Date("2027-01-01T03:55:00.000Z");
       assert.ok(
@@ -3674,10 +3674,10 @@ async function test(name, fn) {
       assert.ok(dotReply, "닷 답변 말풍선");
       assert.strictEqual(dotReply.querySelector(".msg-target").textContent, "→ Gemini", "답변 수신 배지는 원본 인증 발신자(gemini) 기준");
 
-      /* 공용 키(api_key)가 sender=gemini 를 적어 보내도 Gemini 로 사칭하지 않고 vishing (공용 키)로 표시 */
+      /* 공용 키(api_key)가 sender=gemini 를 적어 보내도 Gemini 로 사칭하지 않고 공용 키로 표시 */
       const bridgeRow = rowWithBubble(".msg--theirs.msg--bridge:not(.msg--typing)", "공용 키로 보낸 gemini 요청입니다.");
       assert.ok(bridgeRow, "공용 키 말풍선");
-      assert.strictEqual(bridgeRow.querySelector(".msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(bridgeRow.querySelector(".msg-name").textContent, "공용 키");
       assert.strictEqual(bridgeRow.querySelector(".msg-target").textContent, "→ Gemini");
       assert.ok(bridgeRow.querySelector(".msg-read-receipt--read"), "읽음 배지");
       assert.ok(bridgeRow.querySelector(".msg-read-receipt").textContent.indexOf("♊ Gemini") !== -1, "읽은 주체(gemini_key) 표시명 ♊ Gemini");
@@ -3773,10 +3773,10 @@ async function test(name, fn) {
       assert.ok(dotReply, "닷 답변 말풍선");
       assert.strictEqual(dotReply.querySelector(".msg-target").textContent, "→ 안티그래비티", "답변 수신 배지는 원본 인증 발신자(agy) 기준");
 
-      /* 공용 키(api_key)가 sender=agy 를 적어 보내도 안티그래비티로 사칭하지 않고 vishing (공용 키)로 표시 */
+      /* 공용 키(api_key)가 sender=agy 를 적어 보내도 안티그래비티로 사칭하지 않고 공용 키로 표시 */
       const bridgeRow = rowWithBubble(".msg--theirs.msg--bridge:not(.msg--typing)", "공용 키로 보낸 agy 요청입니다.");
       assert.ok(bridgeRow, "공용 키 말풍선");
-      assert.strictEqual(bridgeRow.querySelector(".msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(bridgeRow.querySelector(".msg-name").textContent, "공용 키");
       assert.strictEqual(bridgeRow.querySelector(".msg-target").textContent, "→ 안티그래비티");
       assert.ok(bridgeRow.querySelector(".msg-read-receipt--read"), "읽음 배지");
       assert.ok(bridgeRow.querySelector(".msg-read-receipt").textContent.indexOf("🛸 안티그래비티") !== -1, "읽은 주체(agy_key) 표시명 🛸 안티그래비티");
@@ -3791,7 +3791,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 답변자(replied_by·reply_auth_kind)별로 Codex·닷·vishing (공용 키)·시스템·미확인 답변을 구분한다", async function () {
+  await test("대시보드: 답변자(replied_by·reply_auth_kind)별로 Codex·닷·공용 키·시스템·미확인 답변을 구분한다", async function () {
     const env = await createEnv();
     try {
       function question(id, source, target, reply, repliedBy, replyKind) {
@@ -3839,11 +3839,11 @@ async function test(name, fn) {
       assert.strictEqual(feed.querySelector(".msg--theirs.msg--chatgpt .msg-name").textContent, "Codex");
       assert.ok(feed.querySelector(".msg--theirs.msg--chatgpt .bubble--chatgpt"));
 
-      /* replied_by=bridge·api_key 답변 2건은 source(dashboard / dashboard-pickle)와 무관하게 vishing (공용 키) */
+      /* replied_by=bridge·api_key 답변 2건은 source(dashboard / dashboard-pickle)와 무관하게 공용 키 */
       const shared = feed.querySelectorAll(".msg--theirs.msg--bridge");
       assert.strictEqual(shared.length, 2, "공용 키 답변 2건");
       shared.forEach(function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.ok(row.querySelector(".bubble--bridge"));
       });
       assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--pickle").length, 0, "공용 키를 피클AI 로 단정하지 않습니다");
@@ -4021,7 +4021,7 @@ async function test(name, fn) {
 
   /* ------------------------------------------------- 피클(Sryan) 독립 키 · 예비 백업 키 (sryan_key · sryan_backup_key) */
 
-  await test("공용 렌더러: sryan_key·sryan 은 피클(Sryan), sryan_backup_key 는 피클(Sryan·백업)으로 해석하고 공용 키(vishing (공용 키), api_key·bridge)와 구분한다", async function () {
+  await test("공용 렌더러: sryan_key·sryan 은 피클(Sryan), sryan_backup_key 는 피클(Sryan·백업)으로 해석하고 공용 키(공용 키, api_key·bridge)와 구분한다", async function () {
     const env = await createEnv();
     try {
       const chat = env.win.PM.chat;
@@ -4046,7 +4046,7 @@ async function test(name, fn) {
         chat.senderIdFor({ sender: "sryan", authKind: "sryan_backup_key", source: "agent-room" }),
         "sryan_backup"
       );
-      /* 공용 키는 source=pickle 이어도 피클AI 가 아니라 vishing (공용 키) */
+      /* 공용 키는 source=pickle 이어도 피클AI 가 아니라 공용 키 */
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "pickle" }), "bridge");
       assert.strictEqual(chat.senderIdFor({ sender: "bridge", authKind: "api_key", source: "dashboard-pickle" }), "bridge");
 
@@ -4058,7 +4058,7 @@ async function test(name, fn) {
       assert.strictEqual(
         chat.replyIdFor({ reply: "x", repliedBy: "bridge", replyAuthKind: "api_key", source: "dashboard-pickle" }),
         "bridge",
-        "공용 키로 단 답변은 vishing (공용 키)"
+        "공용 키로 단 답변은 공용 키"
       );
 
       assert.strictEqual(chat.PARTNERS.sryan.name, "피클(Sryan)");
@@ -4068,7 +4068,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.PARTNERS.sryan_backup.avatar, "🛡️");
       assert.notStrictEqual(chat.PARTNERS.sryan_backup.avatar, chat.PARTNERS.sryan.avatar, "평소 피클(Sryan)(🌿)과 다른 아이콘");
       assert.notStrictEqual(chat.PARTNERS.sryan_backup.avatar, chat.PARTNERS.pickle.avatar);
-      assert.strictEqual(chat.PARTNERS.bridge.name, "vishing (공용 키)");
+      assert.strictEqual(chat.PARTNERS.bridge.name, "공용 키");
       assert.strictEqual(chat.PARTNERS.relay.name, "시스템");
       assert.strictEqual(chat.PARTNERS.dashboard.name, "대시보드 발신");
 
@@ -4102,18 +4102,18 @@ async function test(name, fn) {
       assert.ok(/\.msg-avatar--sryan_backup\s*\{/.test(css));
       assert.ok(/\.chip--sryan\s*\{/.test(css));
 
-      /* vishing (공용 키)·시스템은 중립/별도 전용 스타일 (피클AI·뮤즈·Codex 색과 다름) */
+      /* 공용 키·시스템은 중립/별도 전용 스타일 (피클AI·뮤즈·Codex 색과 다름) */
       const sharedSoft = cssVar("--shared-soft");
       const systemSoft = cssVar("--system-soft");
       assert.ok(sharedSoft, "--shared-soft 색 변수");
       assert.ok(systemSoft, "--system-soft 색 변수");
-      assert.notStrictEqual(sharedSoft, systemSoft, "vishing (공용 키)와 시스템은 서로 다른 배경색");
-      assert.notStrictEqual(sharedSoft, cssVar("--pickle-soft"), "vishing (공용 키)는 피클AI 민트를 쓰지 않음");
-      assert.notStrictEqual(sharedSoft, cssVar("--muse-soft"), "vishing (공용 키)는 메타 뮤즈 연보라를 쓰지 않음");
+      assert.notStrictEqual(sharedSoft, systemSoft, "공용 키와 시스템은 서로 다른 배경색");
+      assert.notStrictEqual(sharedSoft, cssVar("--pickle-soft"), "공용 키는 피클AI 민트를 쓰지 않음");
+      assert.notStrictEqual(sharedSoft, cssVar("--muse-soft"), "공용 키는 메타 뮤즈 연보라를 쓰지 않음");
       assert.notStrictEqual(systemSoft, cssVar("--pickle-soft"));
       assert.notStrictEqual(systemSoft, cssVar("--muse-soft"));
       assert.notStrictEqual(systemSoft, cssVar("--chatgpt-soft"));
-      assert.ok(/\.bubble--theirs\.bubble--bridge\s*\{/.test(css), "vishing (공용 키) 말풍선 규칙");
+      assert.ok(/\.bubble--theirs\.bubble--bridge\s*\{/.test(css), "공용 키 말풍선 규칙");
       assert.ok(/\.bubble--theirs\.bubble--relay\s*\{[^}]*border:\s*1px solid/.test(css), "시스템 말풍선 규칙");
       assert.ok(/\.msg-name--bridge\s*\{/.test(css));
       assert.ok(/\.msg-name--relay\s*\{/.test(css));
@@ -4123,7 +4123,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 피클(Sryan)·피클(Sryan·백업) 말풍선을 피클AI(민트)·vishing (공용 키)와 구분하고 target=sryan 을 → 피클(Sryan)으로 그린다", async function () {
+  await test("에이전트 채팅방: 피클(Sryan)·피클(Sryan·백업) 말풍선을 피클AI(민트)·공용 키와 구분하고 target=sryan 을 → 피클(Sryan)으로 그린다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -4220,10 +4220,10 @@ async function test(name, fn) {
       assert.strictEqual(backup[0].querySelector(".bubble").textContent, "피클 창구 대리 응답입니다.");
       assert.strictEqual(backup[0].querySelector(".msg-target").textContent, "→ 피클", "target=pickle 대상 배지 유지");
 
-      /* 같은 source=pickle 이어도 공용 키(bridge/api_key)는 피클AI 가 아니라 vishing (공용 키) */
+      /* 같은 source=pickle 이어도 공용 키(bridge/api_key)는 피클AI 가 아니라 공용 키 */
       const shared = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
-      assert.strictEqual(shared.length, 1, "vishing (공용 키) 말풍선 1건");
-      assert.strictEqual(shared[0].querySelector(".msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(shared.length, 1, "공용 키 말풍선 1건");
+      assert.strictEqual(shared[0].querySelector(".msg-name").textContent, "공용 키");
       assert.strictEqual(shared[0].querySelector(".msg-avatar").textContent, "🔗");
       assert.ok(shared[0].querySelector(".bubble--theirs.bubble--bridge"));
       assert.ok(!shared[0].querySelector(".bubble--sryan"));
@@ -4245,7 +4245,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 피클(Sryan)·피클(Sryan·백업) 답변을 피클AI·vishing (공용 키)와 구분하고 target=sryan·dashboard-sryan 칩을 🌿 피클(Sryan)에게 로 그린다", async function () {
+  await test("대시보드: 피클(Sryan)·피클(Sryan·백업) 답변을 피클AI·공용 키와 구분하고 target=sryan·dashboard-sryan 칩을 🌿 피클(Sryan)에게 로 그린다", async function () {
     const env = await createEnv();
     try {
       function question(id, source, target, reply, repliedBy, replyKind, minutes) {
@@ -4296,8 +4296,8 @@ async function test(name, fn) {
       assert.strictEqual(backup[0].querySelector(".bubble").textContent, "Sryan 이 백업으로 답했습니다.");
 
       const shared = feed.querySelectorAll(".msg--theirs.msg--bridge");
-      assert.strictEqual(shared.length, 1, "공용 키(api_key·bridge) 답변 1건은 vishing (공용 키)");
-      assert.strictEqual(shared[0].querySelector(".msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(shared.length, 1, "공용 키(api_key·bridge) 답변 1건은 공용 키");
+      assert.strictEqual(shared[0].querySelector(".msg-name").textContent, "공용 키");
       assert.ok(shared[0].querySelector(".bubble--theirs.bubble--bridge"));
       assert.ok(!shared[0].querySelector(".bubble--sryan"));
       assert.ok(!shared[0].querySelector(".bubble--sryan_backup"));
@@ -4320,7 +4320,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("에이전트 채팅방: 피클(Sryan)·피클(Sryan·백업)·vishing (공용 키) 3종을 한 화면에 동시에 그려도 서로 섞이지 않고 → 피클(Sryan)과 → 피클(기존)을 함께 표시한다", async function () {
+  await test("에이전트 채팅방: 피클(Sryan)·피클(Sryan·백업)·공용 키 3종을 한 화면에 동시에 그려도 서로 섞이지 않고 → 피클(Sryan)과 → 피클(기존)을 함께 표시한다", async function () {
     const env = await createEnv();
     try {
       function question(id, target, reply, repliedBy, replyKind, minutes) {
@@ -4432,11 +4432,11 @@ async function test(name, fn) {
         assert.ok(!row.querySelector(".bubble--bridge"));
       });
 
-      /* vishing (공용 키): 답변 1건 + 게시 글 1건 — 피클(Sryan)·백업으로 세지 않음 */
+      /* 공용 키: 답변 1건 + 게시 글 1건 — 피클(Sryan)·백업으로 세지 않음 */
       const sharedRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
-      assert.strictEqual(sharedRows.length, 2, "vishing (공용 키) 말풍선 2건");
+      assert.strictEqual(sharedRows.length, 2, "공용 키 말풍선 2건");
       sharedRows.forEach(function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
         assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
         assert.ok(!row.querySelector(".bubble--sryan"));
@@ -4481,7 +4481,7 @@ async function test(name, fn) {
       assert.strictEqual(chat.replyTargetLabel({ sender: "sryan", authKind: "sryan_key", target: "pickle" }), "→ 피클(Sryan)");
       assert.strictEqual(chat.replyTargetLabel({ sender: "sryan", authKind: "sryan_backup_key", target: "pickle" }), "→ 피클(Sryan)", "예비 백업 키도 수신 배지 표시는 → 피클(Sryan)");
       assert.strictEqual(chat.replyTargetLabel({ sender: "dashboard", authKind: "session", target: "chatgpt" }), "→ 대시보드 발신");
-      assert.strictEqual(chat.replyTargetLabel({ sender: "bridge", authKind: "api_key", target: "pickle" }), "→ vishing (공용 키)");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "bridge", authKind: "api_key", target: "pickle" }), "→ 공용 키");
       assert.strictEqual(chat.replyTargetLabel({ sender: "relay", authKind: "relay", target: "pickle" }), "→ 시스템");
       /* sender 가 비어도 auth_kind 만으로 인증된 발신자를 씁니다. */
       assert.strictEqual(chat.replyTargetLabel({ authKind: "dot_key", target: "chatgpt" }), "→ 닷");
@@ -4579,11 +4579,11 @@ async function test(name, fn) {
       const repBackup = rowWithText(".msg--theirs.msg--dot", "q_sryan_backup_key 답변입니다.");
       assert.deepStrictEqual(badges(repBackup), ["→ 피클(Sryan)"], "백업 키로 보낸 요청의 답변 수신 배지");
 
-      /* 4) api_key → vishing (공용 키) 요청 → 답변 수신 배지 → vishing (공용 키) */
+      /* 4) api_key → 공용 키 요청 → 답변 수신 배지 → 공용 키 */
       const reqBridge = rowWithText(".msg--theirs.msg--bridge", "q_api_key 요청입니다.");
       assert.deepStrictEqual(badges(reqBridge), ["→ 뮤즈"], "요청 말풍선은 target 유지");
       const repBridge = rowWithText(".msg--theirs.msg--chatgpt", "q_api_key 답변입니다.");
-      assert.deepStrictEqual(badges(repBridge), ["→ vishing (공용 키)"]);
+      assert.deepStrictEqual(badges(repBridge), ["→ 공용 키"]);
 
       /* 5) session(대시보드 발신) 요청 → 답변 수신 배지 → 대시보드 발신 */
       const reqSession = rowWithText(".msg--mine.msg--dashboard", "q_session 요청입니다.");
@@ -4676,7 +4676,7 @@ async function test(name, fn) {
 
   /* ------------------------------------------------- 공용 키·회의 다음 턴: source 로 발신자를 단정하지 않음 */
 
-  await test("공용 키(api_key·bridge)는 source=pickle/muse 여도 vishing (공용 키)로만 표시하고 피클·뮤즈 발신자로 단정하지 않는다", async function () {
+  await test("공용 키(api_key·bridge)는 source=pickle/muse 여도 공용 키로만 표시하고 피클·뮤즈 발신자로 단정하지 않는다", async function () {
     const env = await createEnv();
     try {
       /* 해석 함수: bridge·api_key 는 source 와 무관하게 bridge, relay 는 relay */
@@ -4691,7 +4691,7 @@ async function test(name, fn) {
       assert.strictEqual(
         env.win.PM.chat.replyIdFor({ reply: "x", repliedBy: "bridge", replyAuthKind: "api_key", source: "muse" }),
         "bridge",
-        "공용 키 답변도 source=muse 여도 vishing (공용 키)"
+        "공용 키 답변도 source=muse 여도 공용 키"
       );
 
       /* 같은 픽스처를 에이전트 채팅방과 비서실 피드에서 공용 렌더러로 그려 확인 */
@@ -4767,9 +4767,9 @@ async function test(name, fn) {
 
       const list = env.doc.getElementById("agent-list");
       const sharedRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
-      assert.strictEqual(sharedRows.length, 3, "source=pickle·muse·agent-room 공용 키 3건 모두 vishing (공용 키)");
+      assert.strictEqual(sharedRows.length, 3, "source=pickle·muse·agent-room 공용 키 3건 모두 공용 키");
       Array.prototype.forEach.call(sharedRows, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
         assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
         assert.ok(!row.querySelector(".bubble--pickle"), "source=pickle 이어도 피클AI 민트로 그리지 않습니다");
@@ -4787,7 +4787,7 @@ async function test(name, fn) {
       assert.ok(system[0].querySelector(".bubble--theirs.bubble--relay"));
       assert.strictEqual(system[0].querySelector(".msg-target").textContent, "→ 피클", "수신자 배지는 발신자와 별도");
 
-      /* 대시보드 피드에서도 같은 규칙: reply=bridge/api_key + source=dashboard-pickle → vishing (공용 키) */
+      /* 대시보드 피드에서도 같은 규칙: reply=bridge/api_key + source=dashboard-pickle → 공용 키 */
       env.server.replies = [
         {
           id: "dash_shared_pickle",
@@ -4811,8 +4811,8 @@ async function test(name, fn) {
       await wait(150);
 
       const feed = env.doc.getElementById("dash-feed");
-      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--bridge").length, 1, "대시보드에서도 공용 키 답변은 vishing (공용 키)");
-      assert.strictEqual(feed.querySelector(".msg--theirs.msg--bridge .msg-name").textContent, "vishing (공용 키)");
+      assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--bridge").length, 1, "대시보드에서도 공용 키 답변은 공용 키");
+      assert.strictEqual(feed.querySelector(".msg--theirs.msg--bridge .msg-name").textContent, "공용 키");
       assert.strictEqual(feed.querySelectorAll(".msg--theirs.msg--pickle").length, 0, "source=dashboard-pickle 을 피클AI 발신자로 단정하지 않습니다");
       assert.strictEqual(feed.querySelector(".msg--mine .msg-sender").textContent, "대시보드 발신", "세션 질문의 발신자 이름표");
       assert.strictEqual(feed.querySelector(".msg--mine .chip").textContent, "🥒 피클AI에게", "수신 대상은 발신자와 분리된 칩");
@@ -4823,7 +4823,7 @@ async function test(name, fn) {
 
   /* ------------------------------------------------- 메타 뮤즈 인증 키 (MUSE_API_KEY · muse_key) */
 
-  await test("공용 렌더러: muse_key·sender=muse 는 ✨ 뮤즈로 해석하고 공용 키(api_key·bridge)는 vishing (공용 키)로 유지한다", async function () {
+  await test("공용 렌더러: muse_key·sender=muse 는 ✨ 뮤즈로 해석하고 공용 키(api_key·bridge)는 공용 키로 유지한다", async function () {
     const env = await createEnv();
     try {
       const chat = env.win.PM.chat;
@@ -4845,13 +4845,13 @@ async function test(name, fn) {
       assert.strictEqual(
         chat.replyIdFor({ reply: "x", repliedBy: "bridge", replyAuthKind: "api_key", source: "dashboard-dot" }),
         "bridge",
-        "공용 키 답변은 여전히 vishing (공용 키)"
+        "공용 키 답변은 여전히 공용 키"
       );
 
       assert.strictEqual(chat.PARTNERS.muse_key.name, "✨ 뮤즈");
       assert.strictEqual(chat.PARTNERS.muse_key.avatar, "✨");
       assert.strictEqual(chat.PARTNERS.muse_key.key, "muse_key");
-      assert.strictEqual(chat.PARTNERS.bridge.name, "vishing (공용 키)", "공용 키 배지 유지");
+      assert.strictEqual(chat.PARTNERS.bridge.name, "공용 키", "공용 키 배지 유지");
       assert.strictEqual(chat.PARTNERS.muse.name, "메타 뮤즈", "수신 대상 이름(메타 뮤즈)은 그대로");
 
       /* 뮤즈 → 닷: 수신 배지와 답변 수신 배지(닷 → 뮤즈) */
@@ -4864,7 +4864,7 @@ async function test(name, fn) {
       );
       assert.strictEqual(
         chat.replyTargetLabel({ sender: "muse", authKind: "api_key", target: "dot" }),
-        "→ vishing (공용 키)",
+        "→ 공용 키",
         "공용 키로 보낸 요청에는 뮤즈 수신 배지를 붙이지 않습니다"
       );
 
@@ -4872,14 +4872,14 @@ async function test(name, fn) {
       assert.ok(/\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--muse-soft\)/.test(css), "뮤즈 전용 말풍선 스타일");
       assert.ok(/\.msg-name--muse_key\s*\{/.test(css));
       assert.ok(/\.msg-avatar--muse_key\s*\{/.test(css));
-      assert.ok(/\.bubble--theirs\.bubble--bridge\s*\{/.test(css), "vishing (공용 키) 스타일 유지");
-      assert.ok(!/\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--shared-soft\)/.test(css), "뮤즈 배지는 vishing (공용 키) 색을 쓰지 않습니다");
+      assert.ok(/\.bubble--theirs\.bubble--bridge\s*\{/.test(css), "공용 키 스타일 유지");
+      assert.ok(!/\.bubble--theirs\.bubble--muse_key\s*\{[^}]*var\(--shared-soft\)/.test(css), "뮤즈 배지는 공용 키 색을 쓰지 않습니다");
     } finally {
       env.win.close();
     }
   });
 
-  await test("에이전트 채팅방: 뮤즈→닷 지시는 ✨ 뮤즈 → 닷으로 표시되고 닷 답변은 → 뮤즈로 이어지며 공용 키는 vishing (공용 키)로 남는다", async function () {
+  await test("에이전트 채팅방: 뮤즈→닷 지시는 ✨ 뮤즈 → 닷으로 표시되고 닷 답변은 → 뮤즈로 이어지며 공용 키는 공용 키로 남는다", async function () {
     const env = await createEnv();
     try {
       env.server.feed = [
@@ -4976,7 +4976,7 @@ async function test(name, fn) {
         assert.strictEqual(row.querySelector(".msg-name").textContent, "✨ 뮤즈");
         assert.strictEqual(row.querySelector(".msg-avatar").textContent, "✨");
         assert.ok(row.querySelector(".bubble--theirs.bubble--muse_key"));
-        assert.ok(!row.querySelector(".bubble--bridge"), "vishing (공용 키) 말풍선으로 그리면 안 됩니다");
+        assert.ok(!row.querySelector(".bubble--bridge"), "공용 키 말풍선으로 그리면 안 됩니다");
         assert.ok(!row.querySelector(".bubble--mine"), "노란 말풍선으로 그리면 안 됩니다");
       });
       assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--muse:not(.msg--typing)").length, 0, "수신자용 muse 클래스로 그리지 않습니다");
@@ -4997,11 +4997,11 @@ async function test(name, fn) {
       assert.strictEqual(dotRows[0].querySelector(".bubble").textContent, "닷 처리 완료입니다.");
       assert.strictEqual(dotRows[0].querySelector(".msg-target").textContent, "→ 뮤즈", "닷 답변의 수신 배지는 → 뮤즈");
 
-      /* 레거시 공용 키(post·source=dashboard-dot)와 api_key 사칭은 계속 vishing (공용 키)(🔗) */
+      /* 레거시 공용 키(post·source=dashboard-dot)와 api_key 사칭은 계속 공용 키(🔗) */
       const bridgeRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
       assert.strictEqual(bridgeRows.length, 2, "공용 키 2건(레거시 post + api_key 사칭)");
       Array.prototype.forEach.call(bridgeRows, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
         assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
         assert.ok(!row.querySelector(".bubble--muse_key"), "공용 키를 뮤즈로 단정하지 않습니다");
@@ -5012,7 +5012,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("대시보드: 뮤즈→닷 요청과 닷 답변이 ✨ 뮤즈 → 닷 · 닷 → 뮤즈로 표시되고 공용 키 레거시는 vishing (공용 키)로 남는다", async function () {
+  await test("대시보드: 뮤즈→닷 요청과 닷 답변이 ✨ 뮤즈 → 닷 · 닷 → 뮤즈로 표시되고 공용 키 레거시는 공용 키로 남는다", async function () {
     const env = await createEnv();
     try {
       env.server.replies = [
@@ -5067,9 +5067,9 @@ async function test(name, fn) {
       assert.strictEqual(dotRows[0].querySelector(".msg-target").textContent, "→ 뮤즈");
 
       const bridgeRows = feed.querySelectorAll(".msg--theirs.msg--bridge");
-      assert.strictEqual(bridgeRows.length, 2, "공용 키 질문·답변 모두 vishing (공용 키)");
+      assert.strictEqual(bridgeRows.length, 2, "공용 키 질문·답변 모두 공용 키");
       Array.prototype.forEach.call(bridgeRows, function (row) {
-        assert.strictEqual(row.querySelector(".msg-name").textContent, "vishing (공용 키)");
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
         assert.ok(row.querySelector(".bubble--theirs.bubble--bridge"));
         assert.ok(!row.querySelector(".bubble--muse_key"));
       });
@@ -5226,7 +5226,7 @@ async function test(name, fn) {
       /* 회의 중계 줄은 "중계 읽음" 으로 구분 */
       assert.strictEqual(
         chat.readReceiptState({ status: "done", readAt: "2027-01-01T03:50:00.000Z", readBy: "bridge", readAuthKind: "api_key" }, now, "relay").text,
-        "중계 읽음 · vishing (공용 키) · 12:50"
+        "중계 읽음 · 공용 키 · 12:50"
       );
       assert.strictEqual(
         chat.readReceiptState({ status: "done", readAt: null }, now, "relay").text,
@@ -5444,7 +5444,7 @@ async function test(name, fn) {
         chat.readElapsedLabel(readAtLong) + ")";
       const expectedDone = "읽음 · 피클(Sryan) · " + chat.kstShortLabel(readAtDone);
       const expectedOut = "읽음 · 닷 · " + chat.kstShortLabel(readAtOut);
-      const expectedMeetingRelay = "중계 읽음 · vishing (공용 키) · " + chat.kstShortLabel(readAtMeeting);
+      const expectedMeetingRelay = "중계 읽음 · 공용 키 · " + chat.kstShortLabel(readAtMeeting);
       const REPLY_NONE = "답변 읽음 기록 없음";
 
       env.doc.getElementById("tab-agent").click();
@@ -6477,8 +6477,8 @@ async function test(name, fn) {
       );
       assert.strictEqual(
         pickleRows[0].querySelector(".msg-read-receipt").textContent,
-        "읽음 · vishing (공용 키) · " + chat.kstShortLabel(readAtPickle),
-        "피클AI 대상의 공용 키 읽음은 vishing (공용 키)로 표시(위조 금지)"
+        "읽음 · 공용 키 · " + chat.kstShortLabel(readAtPickle),
+        "피클AI 대상의 공용 키 읽음은 공용 키로 표시(위조 금지)"
       );
       assert.strictEqual(
         dotRows[0].querySelector(".msg-read-receipt").textContent,
@@ -6498,8 +6498,8 @@ async function test(name, fn) {
       assert.strictEqual(museReplyRows[0].querySelector(".msg-name").textContent, "✨ 뮤즈");
       assert.strictEqual(
         pickleReplyRows[0].querySelector(".msg-name").textContent,
-        "vishing (공용 키)",
-        "공용 키 답변은 피클AI로 추정하지 않고 vishing (공용 키)로 표시"
+        "공용 키",
+        "공용 키 답변은 피클AI로 추정하지 않고 공용 키로 표시"
       );
       assert.strictEqual(dotReplyRows[0].querySelector(".msg-name").textContent, "닷");
 
@@ -8264,7 +8264,7 @@ async function test(name, fn) {
     }
   });
 
-  await test("작업 현황판 UX 2차: 공용 키(api_key/bridge)는 'vishing (공용 키)'로 표시 · 뮤즈 키는 ✨ 뮤즈로 구분", async function () {
+  await test("작업 현황판 UX 2차: 공용 키(api_key/bridge)는 '공용 키'로 표시 · 뮤즈 키는 ✨ 뮤즈로 구분", async function () {
     const env = await createEnv();
     try {
       const doc = env.doc;
@@ -8290,10 +8290,10 @@ async function test(name, fn) {
       const shared = taskCard(doc, "msg_shared_key00000000001");
       const muse = taskCard(doc, "msg_muse_key0000000000002");
       assert.ok(shared.querySelector(".board-badge--shared"), "공용 키 배지");
-      assert.strictEqual(shared.querySelector(".board-badge--shared").textContent, "vishing (공용 키)");
-      assert.strictEqual(muse.querySelector(".board-badge--shared"), null, "뮤즈 키는 vishing (공용 키) 아님");
+      assert.strictEqual(shared.querySelector(".board-badge--shared").textContent, "공용 키");
+      assert.strictEqual(muse.querySelector(".board-badge--shared"), null, "뮤즈 키는 공용 키 아님");
       shared.click();
-      assert.ok(doc.querySelector("#board-detail-body .board-detail-note").textContent.indexOf("vishing (공용 키)") !== -1);
+      assert.ok(doc.querySelector("#board-detail-body .board-detail-note").textContent.indexOf("공용 키") !== -1);
       const detailMeta = doc.querySelector("#board-detail-body .board-detail-meta").textContent;
       assert.ok(detailMeta.indexOf("api_key") !== -1 || detailMeta.indexOf("공용") !== -1, detailMeta);
     } finally {
@@ -10622,6 +10622,379 @@ async function test(name, fn) {
     }
   });
 
+
+  /* ------------------------------------------------ vishing 전용 키 표시 (VISHING_API_KEY / vishing_key) */
+
+  await test("공용 렌더러: vishing(vishing_key·sender=vishing) 발신자·통로(dashboard-vishing→vishing)·수신 배지를 해석한다", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      assert.strictEqual(chat.actorFor("vishing", "vishing_key"), "vishing");
+      assert.strictEqual(chat.actorFor("VISHING", "VISHING_KEY"), "vishing", "대소문자는 무시합니다");
+      assert.strictEqual(chat.actorFor("vishing", "api_key"), "bridge", "공용 키(api_key)가 sender=vishing 보다 우선합니다");
+      assert.strictEqual(chat.senderIdFor({ sender: "vishing", authKind: "vishing_key", source: "agent-chat" }), "vishing");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "vishing", replyAuthKind: "vishing_key" }), "vishing");
+      assert.strictEqual(chat.PARTNERS.vishing.name, "vishing");
+      assert.strictEqual(chat.PARTNERS.vishing.avatar, "📞");
+      assert.strictEqual(chat.PARTNERS.bridge.name, "공용 키", "공유 bridge 는 공용 키로 유지");
+      assert.strictEqual(chat.targetKey("vishing"), "vishing");
+      assert.strictEqual(chat.targetKey("dashboard-vishing"), "vishing", "통로 정규화: dashboard-vishing → vishing");
+      assert.strictEqual(chat.targetLabel("vishing"), "→ vishing");
+      assert.strictEqual(chat.targetLabel("dashboard-vishing"), "→ vishing");
+      assert.strictEqual(chat.partnerFor({ target: "vishing" }).key, "vishing");
+      assert.strictEqual(chat.partnerFor({ target: "dashboard-vishing" }).key, "vishing");
+      assert.strictEqual(chat.responderForSource("dashboard-vishing").key, "vishing");
+      assert.strictEqual(chat.responderForSource("vishing").key, "vishing");
+      assert.strictEqual(chat.isVishingSource("dashboard-vishing"), true);
+      assert.strictEqual(chat.isVishingSource("vishing"), true);
+      assert.strictEqual(chat.isVishingSource("agy"), false);
+      assert.strictEqual(chat.isAgentPost({ source: "vishing", reply: "vishing 보고" }), true);
+      assert.strictEqual(chat.isAgentPost({ source: "dashboard-vishing", reply: "질문의 답장" }), false, "대시보드 질문 통로는 에이전트 글과 구분");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "vishing", authKind: "vishing_key", target: "dot" }), "→ vishing");
+      assert.strictEqual(chat.replyTargetLabel({ sender: "vishing", authKind: "api_key", target: "dot" }), "→ 공용 키", "공용 키는 vishing 으로 추정하지 않음");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "vishing_key", readBy: "vishing" }), "vishing");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "공용 키");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("vishing 인증 표시는 엄격 판정: vishing_key+sender=vishing 둘 다 일치할 때만 vishing — 무자격·공용 키·충돌·과거 api_key 기록은 공용 키/unknown/확인 불가(회귀)", async function () {
+    const env = await createEnv();
+    try {
+      const chat = env.win.PM.chat;
+      /* 정상 조합 */
+      assert.strictEqual(chat.actorFor("vishing", "vishing_key"), "vishing");
+      assert.strictEqual(chat.actorFor("Vishing", "Vishing_Key"), "vishing");
+      /* 없는 자격 */
+      assert.strictEqual(chat.actorFor("vishing", ""), "unknown", "role 만 있고 자격 없음 → unknown");
+      assert.strictEqual(chat.actorFor("vishing", null), "unknown", "role 만 있고 auth_kind 없음 → unknown");
+      assert.strictEqual(chat.actorFor("vishing", "bogus_key"), "unknown", "미지원 자격 → unknown");
+      assert.strictEqual(chat.actorFor(null, "vishing_key"), "unknown", "sender 없이 vishing_key 만 → unknown");
+      assert.strictEqual(chat.actorFor("", "vishing_key"), "unknown", "빈 sender + vishing_key → unknown");
+      /* 충돌 */
+      assert.strictEqual(chat.actorFor("vishing", "dot_key"), "unknown", "vishing + dot_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("vishing", "muse_key"), "unknown", "vishing + muse_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("vishing", "codex_key"), "unknown", "vishing + codex_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("vishing", "gemini_key"), "unknown", "vishing + gemini_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("vishing", "agy_key"), "unknown", "vishing + agy_key 충돌 → unknown");
+      assert.strictEqual(chat.actorFor("dot", "vishing_key"), "unknown", "dot + vishing_key → 어느 쪽도 단정 안 함");
+      assert.strictEqual(chat.actorFor("muse", "vishing_key"), "unknown", "muse + vishing_key → unknown");
+      assert.strictEqual(chat.actorFor("sryan", "vishing_key"), "unknown", "sryan + vishing_key → unknown");
+      assert.strictEqual(chat.actorFor("chatgpt", "vishing_key"), "unknown", "chatgpt + vishing_key → unknown");
+      assert.strictEqual(chat.actorFor("gemini", "vishing_key"), "unknown", "gemini + vishing_key → unknown");
+      assert.strictEqual(chat.actorFor("agy", "vishing_key"), "unknown", "agy + vishing_key → unknown");
+      /* 공용 자격은 역할과 무관하게 공용 분류 유지 (과거 api_key/bridge 기록은 절대 vishing 이 아님) */
+      assert.strictEqual(chat.actorFor("vishing", "api_key"), "bridge", "api_key + sender=vishing 은 공용 키(bridge)");
+      assert.strictEqual(chat.actorFor("bridge", "vishing_key"), "bridge", "bridge + vishing_key 는 공용 키(bridge)");
+      assert.strictEqual(chat.actorFor("bridge", "api_key"), "bridge");
+      assert.strictEqual(chat.actorFor("vishing", "session"), "dashboard");
+      assert.strictEqual(chat.actorFor("vishing", "relay"), "relay");
+      /* 기존 정상 조합 유지 */
+      assert.strictEqual(chat.actorFor("gemini", "gemini_key"), "gemini");
+      assert.strictEqual(chat.actorFor("agy", "agy_key"), "agy");
+      assert.strictEqual(chat.actorFor("muse", "muse_key"), "muse_key");
+      assert.strictEqual(chat.actorFor("dot", "dot_key"), "dot");
+      /* senderIdFor/replyIdFor 도 같은 엄격 규칙 */
+      assert.strictEqual(chat.senderIdFor({ sender: "vishing", authKind: "" }), "unknown");
+      assert.strictEqual(chat.senderIdFor({ sender: "vishing", authKind: "api_key" }), "bridge");
+      assert.strictEqual(chat.senderIdFor({ sender: "dot", authKind: "vishing_key" }), "unknown");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "vishing", replyAuthKind: "" }), "unknown");
+      assert.strictEqual(chat.replyIdFor({ reply: "x", repliedBy: "vishing", replyAuthKind: "vishing_key" }), "vishing");
+      assert.strictEqual(chat.replyTargetLabel({ authKind: "vishing_key", target: "dot" }), null);
+      assert.strictEqual(chat.replyTargetLabel({ sender: "vishing", authKind: "bogus_key", target: "dot" }), null);
+      assert.strictEqual(chat.replyTargetLabel({ sender: "dot", authKind: "vishing_key", target: "dot" }), null);
+      /* 읽음 배지: read_auth_kind=vishing_key + read_by=vishing 둘 다 일치할 때만 vishing */
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "vishing_key", readBy: "vishing" }), "vishing");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "vishing_key", readBy: "" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "", readBy: "vishing" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readBy: "vishing" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "vishing_key", readBy: "dot" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "dot_key", readBy: "vishing" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "vishing" }), "확인 불가");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "vishing_key" }), "확인 불가");
+      /* 기존 정상 읽음 배지 유지 */
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "agy_key", readBy: "agy" }), "🛸 안티그래비티");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "gemini_key", readBy: "gemini" }), "♊ Gemini");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "dot_key", readBy: "dot" }), "닷");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "api_key", readBy: "bridge" }), "공용 키");
+      assert.strictEqual(chat.readByLabel({ readAuthKind: "bridge", readBy: "bridge" }), "공용 키");
+      /* 읽음 배지 문구까지 엄격 규칙 반영 */
+      const now = new Date("2027-01-01T03:55:00.000Z");
+      assert.ok(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readAuthKind: "vishing_key", readBy: "vishing" }, now).text.indexOf("vishing") !== -1
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readAuthKind: "api_key", readBy: "bridge" }, now).text,
+        "읽음 · 공용 키 · 12:50 (처리 대기)"
+      );
+      assert.strictEqual(
+        chat.readReceiptState({ status: "pending", readAt: "2027-01-01T03:50:00.000Z", readAuthKind: "vishing_key", readBy: "dot" }, now).text,
+        "읽음 · 확인 불가 · 12:50 (처리 대기)",
+        "일치하지 않는 읽음 주체는 단정하지 않고 확인 불가"
+      );
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("에이전트 채팅방: vishing_key 인증 행만 vishing(📞)으로 그리고 과거 api_key/bridge 행은 본문에 vishing 이 있어도 '공용 키'로 유지한다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.feed = [
+        {
+          id: "msg_vishing_to_dot",
+          message: "닷에게 vishing 지시입니다.",
+          reply: "닷 답변입니다.",
+          source: "agent-chat",
+          sender: "vishing",
+          authenticated_source: "vishing",
+          auth_kind: "vishing_key",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          read_at: "2027-01-01T03:50:00.000Z",
+          read_by: "dot",
+          read_auth_kind: "dot_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(30),
+          replied_at: isoAgo(29)
+        },
+        {
+          id: "msg_dot_to_vishing",
+          message: "vishing 에게 닷 질문입니다.",
+          reply: null,
+          source: "agent-chat",
+          sender: "dot",
+          authenticated_source: "dot",
+          auth_kind: "dot_key",
+          target: "vishing",
+          status: "pending",
+          acked: false,
+          created_at: isoAgo(10)
+        },
+        {
+          id: "msg_old_shared_vishing",
+          message: "[vishing → 닷] 공용 키로 보낸 과거 기록입니다.",
+          reply: "옛 공용 키 답변입니다.",
+          source: "pickle",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: null,
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
+          status: "done",
+          acked: true,
+          created_at: isoAgo(5),
+          replied_at: isoAgo(4)
+        }
+      ];
+      env.doc.getElementById("tab-agent").click();
+      await wait(100);
+      const list = env.doc.getElementById("agent-list");
+
+      /* 1) vishing_key + sender=vishing → 📞 vishing 전용 말풍선 */
+      const vishingRows = list.querySelectorAll(".msg--theirs.msg--vishing:not(.msg--typing)");
+      assert.strictEqual(vishingRows.length, 1, "vishing 인증 행 1건만 vishing 말풍선");
+      assert.strictEqual(vishingRows[0].querySelector(".msg-name").textContent, "vishing");
+      assert.strictEqual(vishingRows[0].querySelector(".msg-avatar").textContent, "📞");
+      assert.ok(vishingRows[0].querySelector(".bubble--theirs.bubble--vishing"));
+      assert.strictEqual(vishingRows[0].querySelector(".msg-target").textContent, "→ 닷");
+
+      /* 2) 닷 답변의 수신 배지는 원본 발신자 기준 → vishing */
+      const dotRows = list.querySelectorAll(".msg--theirs.msg--dot:not(.msg--typing)");
+      assert.strictEqual(dotRows.length, 2, "닷 답변 1건 + 닷 질문 1건");
+      assert.strictEqual(dotRows[0].querySelector(".msg-target").textContent, "→ vishing", "닷 답변 수신 배지 → vishing");
+      assert.strictEqual(dotRows[1].querySelector(".msg-target").textContent, "→ vishing", "target=vishing 수신 배지");
+
+      /* 3) 과거 공용 키(api_key/bridge)는 본문에 vishing 이 있어도 공용 키 유지 (소급 identity 변경 금지) */
+      const sharedRows = list.querySelectorAll(".msg--theirs.msg--bridge:not(.msg--typing)");
+      assert.strictEqual(sharedRows.length, 2, "공용 키 글·답변 2건");
+      Array.prototype.forEach.call(sharedRows, function (row) {
+        assert.strictEqual(row.querySelector(".msg-name").textContent, "공용 키");
+        assert.strictEqual(row.querySelector(".msg-avatar").textContent, "🔗");
+        assert.ok(row.querySelector(".bubble--bridge"));
+        assert.ok(!row.querySelector(".bubble--vishing"));
+      });
+      assert.strictEqual(list.querySelectorAll(".msg--theirs.msg--vishing:not(.msg--typing)").length, 1, "공용 키 기록이 vishing 으로 둔갑하지 않음");
+
+      /* 4) 읽음 배지도 인증 일치 기준 */
+      const receipt = vishingRows[0].querySelector(".msg-read-receipt");
+      assert.ok(receipt && receipt.textContent.indexOf("닷") !== -1, "vishing 행의 읽음은 read_auth_kind=dot_key/read_by=dot → 닷");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("대시보드: target=dashboard-vishing 질문 칩은 '📞 vishing에게' · vishing_key 발신/답변은 vishing 말풍선으로 그린다", async function () {
+    const env = await createEnv();
+    try {
+      env.server.replies = [
+        {
+          id: "msg_dash_vishing_reply",
+          message: "vishing 이 보낸 지시입니다.",
+          reply: "닷 답변입니다.",
+          source: "vishing",
+          sender: "vishing",
+          authenticated_source: "vishing",
+          auth_kind: "vishing_key",
+          target: "dot",
+          replied_by: "dot",
+          reply_auth_kind: "dot_key",
+          status: "done",
+          created_at: isoAgo(8),
+          replied_at: isoAgo(7)
+        },
+        {
+          id: "msg_dash_to_vishing",
+          message: "vishing 에게 질문합니다.",
+          reply: null,
+          source: "dashboard-vishing",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "vishing",
+          status: "pending",
+          created_at: isoAgo(1)
+        },
+        {
+          id: "msg_dash_shared_reply",
+          message: "옛 공용 키 질문입니다.",
+          reply: "[vishing] 공용 키 답변입니다.",
+          source: "dashboard",
+          sender: "dashboard",
+          authenticated_source: "dashboard",
+          auth_kind: "session",
+          target: "dashboard",
+          replied_by: "bridge",
+          reply_auth_kind: "api_key",
+          status: "done",
+          created_at: isoAgo(6),
+          replied_at: isoAgo(5)
+        }
+      ];
+      env.doc.getElementById("dash-refresh").click();
+      await wait(120);
+      const feed = env.doc.getElementById("dash-feed");
+      const vishingRows = feed.querySelectorAll(".msg--theirs.msg--vishing");
+      assert.strictEqual(vishingRows.length, 1, "vishing_key 발신 1건은 vishing 말풍선");
+      assert.strictEqual(vishingRows[0].querySelector(".msg-name").textContent, "vishing");
+      assert.strictEqual(vishingRows[0].querySelector(".msg-target").textContent, "→ 닷");
+      /* 닷 답변 수신 배지 → vishing */
+      const dotRow = feed.querySelector(".msg--theirs.msg--dot");
+      assert.ok(dotRow && dotRow.querySelector(".msg-target").textContent === "→ vishing", "닷 답변은 → vishing");
+      /* dashboard-vishing 질문 칩 */
+      const mine = feed.querySelectorAll(".msg--mine");
+      assert.strictEqual(mine.length, 2, "내 질문 2건");
+      const vishingChip = Array.prototype.filter.call(mine, function (row) {
+        return !!row.querySelector(".chip--vishing");
+      });
+      assert.strictEqual(vishingChip.length, 1, "dashboard-vishing 질문 1건에 vishing 칩");
+      assert.strictEqual(vishingChip[0].querySelector(".chip--vishing").textContent, "📞 vishing에게");
+      /* 공용 키 답변은 본문에 [vishing] 이 있어도 공용 키 유지 */
+      const shared = feed.querySelectorAll(".msg--theirs.msg--bridge");
+      assert.strictEqual(shared.length, 1);
+      assert.strictEqual(shared[0].querySelector(".msg-name").textContent, "공용 키");
+    } finally {
+      env.win.close();
+    }
+  });
+
+  await test("작업 현황판: target=vishing 그룹/필터(📞 vishing) · vishing_key 발신자만 vishing · 공용 키 기록은 '공용 키' 배지 유지", async function () {
+    const env = await createEnv();
+    try {
+      const win = env.win;
+      const doc = env.doc;
+      env.server.feed = [
+        boardFeedItem({
+          id: "msg_board_vishing_tgt001",
+          message: "vishing 에게 온 지시",
+          source: "dot",
+          sender: "dot",
+          auth_kind: "dot_key",
+          target: "vishing",
+          status: "pending"
+        }),
+        boardFeedItem({
+          id: "msg_board_vishing_auth002",
+          message: "vishing 이 보낸 지시",
+          source: "vishing",
+          sender: "vishing",
+          authenticated_source: "vishing",
+          auth_kind: "vishing_key",
+          target: "dot",
+          status: "pending"
+        }),
+        boardFeedItem({
+          id: "msg_board_shared_old00003",
+          message: "[vishing → 닷] 옛 공용 키 지시",
+          source: "pickle",
+          sender: "bridge",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: "dot",
+          status: "pending"
+        }),
+        boardFeedItem({
+          id: "msg_board_spoof_vish0004",
+          message: "api_key 로 sender=vishing 위장",
+          source: "pickle",
+          sender: "vishing",
+          authenticated_source: "bridge",
+          auth_kind: "api_key",
+          target: "dot",
+          status: "pending"
+        })
+      ];
+      await openBoard(env);
+
+      /* target=vishing 카드 그룹 라벨 */
+      const vishingTargetCard = taskCard(doc, "msg_board_vishing_tgt001");
+      assert.strictEqual(vishingTargetCard.getAttribute("data-target-key"), "vishing");
+      assert.strictEqual(vishingTargetCard.querySelector(".task-card-ai").textContent, "📞 vishing");
+      assert.strictEqual(vishingTargetCard.querySelector(".board-badge--shared"), null, "vishing 은 공용 키 배지 아님");
+
+      /* vishing_key 인증 발신 카드: 공용 키 배지 없음, 상세 발신자 vishing */
+      const vishingAuthCard = taskCard(doc, "msg_board_vishing_auth002");
+      assert.strictEqual(vishingAuthCard.querySelector(".board-badge--shared"), null, "vishing_key 는 공용 키 아님");
+      vishingAuthCard.click();
+      let detail = doc.getElementById("board-detail-body");
+      let detailText = detail.querySelector(".board-detail-meta").textContent;
+      assert.ok(detailText.indexOf("vishing (vishing_key)") !== -1, "상세 발신자: vishing (vishing_key) — " + detailText);
+      assert.strictEqual(detail.querySelector(".board-detail-note"), null, "vishing 항목에는 공용 키 안내 없음");
+
+      /* 과거 공용 키(target=dot) 카드: 공용 키 배지 + 상세 발신자 공용 키 (vishing 아님) */
+      const sharedCard = taskCard(doc, "msg_board_shared_old00003");
+      assert.strictEqual(sharedCard.getAttribute("data-target-key"), "dot");
+      assert.ok(sharedCard.querySelector(".board-badge--shared"));
+      assert.strictEqual(sharedCard.querySelector(".board-badge--shared").textContent, "공용 키");
+      sharedCard.click();
+      detail = doc.getElementById("board-detail-body");
+      detailText = detail.querySelector(".board-detail-meta").textContent;
+      assert.ok(detailText.indexOf("공용 키 (api_key)") !== -1, "발신자는 공용 키(api_key) — " + detailText);
+      assert.strictEqual(detailText.indexOf("vishing"), -1, "과거 api_key 기록에 vishing 을 붙이지 않음");
+      assert.ok(detail.querySelector(".board-detail-note").textContent.indexOf("공용 키") !== -1);
+
+      /* api_key + sender=vishing 위장도 공용 키로만 표시 */
+      const spoofCard = taskCard(doc, "msg_board_spoof_vish0004");
+      assert.strictEqual(spoofCard.querySelector(".board-badge--shared").textContent, "공용 키");
+      spoofCard.click();
+      detail = doc.getElementById("board-detail-body");
+      assert.ok(detail.querySelector(".board-detail-meta").textContent.indexOf("공용 키 (api_key)") !== -1);
+
+      /* AI 필터에 vishing 옵션 · target=vishing 항목만 남김 */
+      const targetSelect = doc.getElementById("board-target-select");
+      assert.ok(targetSelect.querySelector('option[value="vishing"]'), "현황판 AI 필터에 vishing 옵션");
+      assert.strictEqual(targetSelect.querySelector('option[value="vishing"]').textContent, "📞 vishing");
+      targetSelect.value = "vishing";
+      targetSelect.dispatchEvent(new win.Event("change", { bubbles: true }));
+      assert.deepStrictEqual(cardIds(doc), ["msg_board_vishing_tgt001"], "vishing 필터는 target=vishing 항목만");
+    } finally {
+      env.win.close();
+    }
+  });
 
   console.log("");
   console.log("통과 " + passes + "건" + (failures ? ", 실패 " + failures + "건" : ""));
