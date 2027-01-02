@@ -35,6 +35,9 @@
   --gemini-soft: #e4e7ff;
   --gemini-ink: #1f2566;
   --gemini-strong: #4f46e5;
+  --agy-soft: #fbe4ef;
+  --agy-ink: #5a1740;
+  --agy-strong: #b0337a;
   --sryan-soft: #d7f1f5;
   --sryan-ink: #0c3a43;
   --sryan-strong: #0e7c8c;
@@ -992,12 +995,17 @@ p {
   color: var(--gemini-strong);
 }
 
+.chip--agy {
+  background: var(--agy-soft);
+  color: var(--agy-strong);
+}
+
 .chip--sryan {
   background: var(--sryan-soft);
   color: var(--sryan-strong);
 }
 
-/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini */
+/* 수신 대상 배지: → 피클 · → 뮤즈 · → Codex · → 닷 · → 피클(Sryan) · → Gemini · → 안티그래비티 */
 .msg-target {
   font-size: 10.4px;
   font-weight: 800;
@@ -1137,6 +1145,25 @@ p {
 
 .view--dashboard .msg-name--gemini {
   color: var(--gemini-strong);
+}
+
+/* 안티그래비티(AGENT_AGY_API_KEY) 말풍선: 로즈 계열 + 왼쪽 굵은 선 */
+.bubble--theirs.bubble--agy {
+  background: var(--agy-soft);
+  color: var(--agy-ink);
+  box-shadow: var(--shadow-sm), inset 3px 0 0 var(--agy-strong);
+}
+
+.msg-avatar--agy {
+  background: var(--agy-soft);
+}
+
+.msg-name--agy {
+  color: var(--agy-strong);
+}
+
+.view--dashboard .msg-name--agy {
+  color: var(--agy-strong);
 }
 
 /* 피클(Sryan) — SRYAN_API_KEY 평소 독립 키: 피클AI 민트와 구분되는 청록(틸) 배경 + 실선 테두리 */

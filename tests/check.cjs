@@ -177,7 +177,7 @@ const expectedTargets = [
   { value: "chatgpt", label: "🤖 Codex", disabled: false },
   { value: "dot", label: "🔵 닷", disabled: false },
   { value: "gemini", label: "♊ Gemini — 미연결 · 준비 대기", disabled: true },
-  { value: "antigravity", label: "🛸 안티그래비티 — 미연결 · 수동 지원", disabled: true }
+  { value: "agy", label: "🛸 안티그래비티 — 미연결 · 준비 대기", disabled: true }
 ];
 if (JSON.stringify(targets) === JSON.stringify(expectedTargets)) {
   pass("지시 대상 선택지 7개(기본 gate-off: 활성 5명 + 미연결/준비 대기 disabled 2: Gemini·안티그래비티)");
@@ -185,19 +185,21 @@ if (JSON.stringify(targets) === JSON.stringify(expectedTargets)) {
   fail("지시 대상 선택지가 다릅니다: " + JSON.stringify(targets));
 }
 
-/* 미연결·준비 대기 대상은 disabled 선택지로만 남고, 대시보드 스크립트가 릴레이로 보내지 않아야 합니다. */
+/* 미연결·준비 대기 대상은 disabled 선택지로만 남고, 대시보드 스크립트가 릴레이로 보내지 않아야 합니다.
+ * 안티그래비티는 기존 disabled antigravity 항목을 AGY 대상(agy)으로 승격·정리했습니다(중복 노출 없음). */
 const unconnected = targets.filter(function (target) {
-  return target.value === "antigravity" || target.value === "gemini" || target.disabled === true || target.label.indexOf("미연결") !== -1;
+  return target.value === "agy" || target.value === "gemini" || target.disabled === true || target.label.indexOf("미연결") !== -1;
 });
 if (
   unconnected.length === 2 &&
   unconnected.every(function (target) {
-    return target.disabled === true && target.label.indexOf("미연결") !== -1;
+    return target.disabled === true && target.label.indexOf("미연결 · 준비 대기") !== -1;
   }) &&
   targets.filter(function (t) { return t.value === "gemini"; })[0].label.indexOf("미연결 · 준비 대기") !== -1 &&
-  targets.filter(function (t) { return t.value === "antigravity"; })[0].label.indexOf("미연결 · 수동 지원") !== -1
+  targets.filter(function (t) { return t.value === "agy"; })[0].label.indexOf("미연결 · 준비 대기") !== -1 &&
+  targets.filter(function (t) { return t.value === "antigravity"; }).length === 0
 ) {
-  pass("미연결 대상(Gemini — 미연결 · 준비 대기 / 안티그래비티 — 미연결 · 수동 지원)은 disabled · 정적 HTML 기본 gate-off");
+  pass("미연결 대상(Gemini — 미연결 · 준비 대기 / 안티그래비티(agy) — 미연결 · 준비 대기)은 disabled · 정적 HTML 기본 gate-off · antigravity 중복 없음");
 } else {
   fail("미연결 대상 표시가 잘못되었습니다: " + JSON.stringify(unconnected));
 }
@@ -219,8 +221,8 @@ const versionValues = versions.map(function (ref) {
   return match ? match[1] : null;
 });
 const uniqueVersions = Array.from(new Set(versionValues));
-if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-22") {
-  pass("캐시 무효화 값이 로컬 자산 모두 20270101-22 로 일치");
+if (uniqueVersions.length === 1 && uniqueVersions[0] === "20270101-23") {
+  pass("캐시 무효화 값이 로컬 자산 모두 20270101-23 로 일치");
 } else {
   fail("캐시 무효화 값이 다르거나 갱신되지 않았습니다: " + JSON.stringify(uniqueVersions));
 }
@@ -504,9 +506,10 @@ if (
     return b.disabled === true && b.label.indexOf("미연결") !== -1;
   }) &&
   disabledMulti.filter(function (b) { return b.value === "gemini"; })[0].label.indexOf("미연결 · 준비 대기") !== -1 &&
-  disabledMulti.filter(function (b) { return b.value === "antigravity"; })[0].label.indexOf("미연결 · 수동 지원") !== -1
+  disabledMulti.filter(function (b) { return b.value === "agy"; })[0].label.indexOf("미연결 · 준비 대기") !== -1 &&
+  multiBoxes.filter(function (b) { return b.value === "antigravity"; }).length === 0
 ) {
-  pass("다중 발송 대상 체크박스 7개(기본 gate-off: 활성 5명 + Gemini 미연결 · 준비 대기 disabled + 안티그래비티 disabled)");
+  pass("다중 발송 대상 체크박스 7개(기본 gate-off: 활성 5명 + Gemini·안티그래비티(agy) 미연결 · 준비 대기 disabled)");
 } else {
   fail("다중 발송 대상 체크박스가 잘못되었습니다: " + JSON.stringify(multiBoxes));
 }
@@ -566,6 +569,20 @@ if (
 } else {
   fail("chat.js 에 Gemini 발신자/통로 정규화/배지 규칙이 없습니다");
 }
+/* 안티그래비티 전용 키(AGENT_AGY_API_KEY) 배지: agy_key 와 sender=agy 가 둘 다 일치할 때만 🛸 안티그래비티 */
+if (
+  chatSource.indexOf('agy: { key: "agy", name: "🛸 안티그래비티"') !== -1 &&
+  /k === "agy_key" && r === "agy"/.test(chatSource) &&
+  /"dashboard-agy": "agy"/.test(chatSource) &&
+  /TARGET_NAMES = \{[^}]*agy: "안티그래비티"/.test(chatSource) &&
+  /chat\.AGY_SOURCES = \{ agy: true, "dashboard-agy": true \}/.test(chatSource) &&
+  /if \(k === "agy_key" \|\| r === "agy"\) \{[\s\S]*?return "unknown";/.test(chatSource) &&
+  /kind === "agy_key" \|\| sender === "agy"/.test(chatSource)
+) {
+  pass("chat.js: agy_key + sender=agy 둘 다 일치할 때만 🛸 안티그래비티(무자격·불일치·충돌은 unknown/확인 불가) · dashboard-agy→agy 정규화 · → 안티그래비티 배지");
+} else {
+  fail("chat.js 에 안티그래비티 발신자/통로 정규화/배지 규칙이 없습니다");
+}
 if (
   html.indexOf('<option value="gemini" disabled') !== -1 &&
   html.indexOf('♊ Gemini — 미연결 · 준비 대기</option>') !== -1 &&
@@ -577,6 +594,19 @@ if (
   pass("index.html: 기본 gate-off — Gemini 는 비서실 선택지·다중 체크박스에서 disabled(미연결 · 준비 대기), ALL 활성 5명, 현황판 필터에만 활성 option");
 } else {
   fail("index.html 의 Gemini gate-off 기본 상태가 잘못되었습니다");
+}
+if (
+  html.indexOf('<option value="agy" disabled') !== -1 &&
+  html.indexOf('🛸 안티그래비티 — 미연결 · 준비 대기</option>') !== -1 &&
+  html.indexOf('id="multi-target-agy" name="multi-target" value="agy" disabled') !== -1 &&
+  html.indexOf('<option value="agy">🛸 안티그래비티</option>') !== -1 &&
+  html.indexOf('<option value="agy">🛸 안티그래비티</option>') === html.lastIndexOf('<option value="agy">🛸 안티그래비티</option>') &&
+  html.indexOf('value="antigravity"') === -1 &&
+  html.indexOf('id="multi-target-antigravity"') === -1
+) {
+  pass("index.html: 안티그래비티는 agy 선택지로 승격(기본 gate-off — 비서실 선택지·다중 체크박스 disabled '미연결 · 준비 대기', 현황판 필터에만 활성 option) · antigravity 중복 없음");
+} else {
+  fail("index.html 의 안티그래비티(agy) gate-off 기본 상태가 잘못되었습니다");
 }
 const cssSource = fs.readFileSync(path.join(ROOT, "assets/styles.css"), "utf8");
 if (
@@ -619,6 +649,17 @@ if (
   pass("styles.css: ♊ Gemini 전용 배지 스타일(gemini · 칩 · 색 변수) 정의");
 } else {
   fail("styles.css 에 gemini 전용 스타일이 없습니다");
+}
+if (
+  /\.bubble--theirs\.bubble--agy\s*\{[^}]*var\(--agy-soft\)/.test(cssSource) &&
+  /\.msg-name--agy\s*\{/.test(cssSource) &&
+  /\.msg-avatar--agy\s*\{/.test(cssSource) &&
+  /\.chip--agy\s*\{/.test(cssSource) &&
+  /--agy-soft:\s*#[0-9a-fA-F]{6}/.test(cssSource)
+) {
+  pass("styles.css: 🛸 안티그래비티 전용 배지 스타일(agy · 칩 · 색 변수) 정의");
+} else {
+  fail("styles.css 에 agy 전용 스타일이 없습니다");
 }
 if (/\.bubble--theirs\.bubble--bridge\s*\{/.test(cssSource)) {
   pass("styles.css: 공용 릴레이 스타일 유지");
@@ -690,7 +731,7 @@ if (
   dashboardSource.indexOf("var GEMINI_TARGET_READY = false;") !== -1 &&
   dashboardSource.indexOf('source: "dashboard-gemini"') !== -1 &&
   dashboardSource.indexOf('target: "gemini"') !== -1 &&
-  dashboardSource.indexOf('var ALL_TARGET_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini"]') !== -1 &&
+  dashboardSource.indexOf('var ALL_TARGET_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini", "agy"]') !== -1 &&
   dashboardSource.indexOf('var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"]') !== -1 &&
   dashboardSource.indexOf('if (GEMINI_TARGET_READY) ACTIVE_KEYS.push("gemini")') !== -1 &&
   /if \(targetKey === "gemini"\) return \{ text: "♊ Gemini에게", tone: "gemini" \}/.test(dashboardSource) &&
@@ -701,6 +742,23 @@ if (
   pass("dashboard.js: Gemini 활성화 gate(GEMINI_TARGET_READY=false 기본) · dashboard-gemini → gemini · gate-on 시 ACTIVE_KEYS 6명 · ♊ Gemini에게 칩 · gate-off 선택/전송 차단");
 } else {
   fail("dashboard.js 에 Gemini gate/활성 대상 정의가 없습니다");
+}
+/* 안티그래비티(AGY) 활성화 gate — Gemini gate 와 대칭 · 기본 fail-closed */
+if (
+  dashboardSource.indexOf("var AGY_TARGET_READY = false;") !== -1 &&
+  dashboardSource.indexOf('source: "dashboard-agy"') !== -1 &&
+  dashboardSource.indexOf('target: "agy"') !== -1 &&
+  dashboardSource.indexOf('var ALL_TARGET_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot", "gemini", "agy"]') !== -1 &&
+  dashboardSource.indexOf('if (AGY_TARGET_READY) ACTIVE_KEYS.push("agy")') !== -1 &&
+  /if \(targetKey === "agy"\) return \{ text: "🛸 안티그래비티에게", tone: "agy" \}/.test(dashboardSource) &&
+  /UNAVAILABLE_TARGETS = \{[\s\S]*?agy: \{[^}]*note: "미연결 · 준비 대기"/.test(dashboardSource) &&
+  dashboardSource.indexOf('if (value === "agy" && AGY_TARGET_READY) return null;') !== -1 &&
+  dashboardSource.indexOf('antigravity: { key: "antigravity"') === -1 &&
+  dashboardSource.indexOf("agyTargetReady: function ()") !== -1
+) {
+  pass("dashboard.js: 안티그래비티 활성화 gate(AGY_TARGET_READY=false 기본) · dashboard-agy → agy · gate-on 시 ACTIVE_KEYS 6명 · 🛸 안티그래비티에게 칩 · gate-off 선택/전송 차단 · antigravity 승격 정리");
+} else {
+  fail("dashboard.js 에 안티그래비티(AGY) gate/활성 대상 정의가 없습니다");
 }
 /* 단일 발송도 다중과 동일한 응답 검증(validateSendResponse) + 결과 미확인·입력 복구·idemKey 유지 */
 if (
@@ -837,6 +895,7 @@ if (
 if (
   dashboardSource.indexOf('var ACTIVE_KEYS = ["muse", "pickle", "sryan", "chatgpt", "dot"]') !== -1 &&
   dashboardSource.indexOf('if (GEMINI_TARGET_READY) ACTIVE_KEYS.push("gemini")') !== -1 &&
+  dashboardSource.indexOf('if (AGY_TARGET_READY) ACTIVE_KEYS.push("agy")') !== -1 &&
   dashboardSource.indexOf("function sendMulti") !== -1 &&
   dashboardSource.indexOf("function retryFailed") !== -1 &&
   dashboardSource.indexOf("function toggleMultiAll") !== -1 &&
@@ -902,7 +961,8 @@ if (
   fail("refresh() vs optimistic 동일 server ID 병합 로직이 없습니다");
 }
 if (
-  /function setSending\(value\)[\s\S]*?els\.multiAll\.disabled = sending;[\s\S]*?if \(box\) box\.disabled = sending \|\| \(key === "gemini" && !GEMINI_TARGET_READY\);/.test(dashboardSource) &&
+  /function setSending\(value\)[\s\S]*?els\.multiAll\.disabled = sending;[\s\S]*?if \(box\) box\.disabled = sending \|\| gatedOff\(key\);/.test(dashboardSource) &&
+  /function gatedOff\(key\) \{[\s\S]*?key === "gemini" && !GEMINI_TARGET_READY[\s\S]*?key === "agy" && !AGY_TARGET_READY/.test(dashboardSource) &&
   dashboardSource.indexOf("function updateSendButton()") !== -1 &&
   dashboardSource.indexOf("els.send.disabled = sending || noTargets;") !== -1 &&
   dashboardSource.indexOf("var noTargets = multiMode && selectedMultiKeys().length === 0;") !== -1
